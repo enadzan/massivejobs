@@ -1,5 +1,6 @@
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -53,12 +54,26 @@ namespace MassiveJobs.Core.Tests
             MassiveJobsMediator.DefaultInstance.StopJobWorkers();
         }
 
+        /// <summary>
+        /// Polls until the condition holds or the timeout elapses. Use for "eventually" assertions:
+        /// worst-case pipeline latency (250 ms scheduler check + 100 ms receiver poll + thread wake-ups)
+        /// is larger than the fixed sleeps these tests used to rely on.
+        /// </summary>
+        private static void WaitFor(Func<bool> condition, int timeoutMs)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            while (!condition() && stopwatch.ElapsedMilliseconds < timeoutMs)
+            {
+                Thread.Sleep(20);
+            }
+        }
+
         [TestMethod]
         public void TestPublishInc()
         {
             MockJobInc.Publish(true);
 
-            Thread.Sleep(250);
+            WaitFor(() => _counter.Value == 1, 2000);
 
             Assert.AreEqual(1, _counter.Value);
         }
@@ -72,7 +87,7 @@ namespace MassiveJobs.Core.Tests
             Thread.Sleep(1000);
             Assert.AreEqual(0, _counter.Value);
 
-            Thread.Sleep(1250);
+            WaitFor(() => _counter.Value == 2, 3000);
             Assert.AreEqual(2, _counter.Value);
         }
 
@@ -81,7 +96,7 @@ namespace MassiveJobs.Core.Tests
         {
             MockJobInc.Publish(false);
 
-            Thread.Sleep(250);
+            WaitFor(() => _counter.Value == -1, 2000);
 
             Assert.AreEqual(-1, _counter.Value);
         }
@@ -92,7 +107,7 @@ namespace MassiveJobs.Core.Tests
             MockJobInc.Publish(true);
             MockJobFailed.Publish(true);
 
-            Thread.Sleep(250);
+            WaitFor(() => _counter.Value == 1 && _messages.GetCount() == 1, 2000);
 
             Assert.AreEqual(1, _counter.Value);
             Assert.AreEqual(1, _messages.GetCount());
@@ -104,7 +119,7 @@ namespace MassiveJobs.Core.Tests
             MockJobInc.Publish(true);
             MockAsyncJobFailed.Publish();
 
-            Thread.Sleep(250);
+            WaitFor(() => _counter.Value == 1 && _messages.GetCount() == 1, 2000);
 
             Assert.AreEqual(1, _counter.Value);
             Assert.AreEqual(1, _messages.GetCount());
@@ -116,7 +131,7 @@ namespace MassiveJobs.Core.Tests
             MockJobInc.Publish(true);
             MockAsyncJobCanceled.Publish();
 
-            Thread.Sleep(250);
+            WaitFor(() => _counter.Value == 1 && _messages.GetCount() == 1, 2000);
 
             Assert.AreEqual(1, _counter.Value);
             Assert.AreEqual(1,  _messages.GetCount());
@@ -127,7 +142,7 @@ namespace MassiveJobs.Core.Tests
         {
             Parallel.For(0, 100000, _ => MockJob.Publish());
 
-            Thread.Sleep(1000);
+            WaitFor(() => _counter.Value == 100000, 10000);
 
             Assert.AreEqual(100000, _counter.Value);
         }
@@ -143,7 +158,7 @@ namespace MassiveJobs.Core.Tests
                 }
             });
 
-            Thread.Sleep(1000);
+            WaitFor(() => _counter.Value == 100000, 10000);
 
             Assert.AreEqual(100000, _counter.Value);
         }
@@ -184,19 +199,23 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void TestPeriodicJob()
         {
+            var stopwatch = Stopwatch.StartNew();
             MockJob.PublishPeriodic("test_job", 1);
 
             Thread.Sleep(250);
             Assert.AreEqual(0, _counter.Value);
 
-            Thread.Sleep(1000);
+            WaitFor(() => _counter.Value == 1, 2000);
             Assert.AreEqual(1, _counter.Value);
 
-            Thread.Sleep(1000);
+            WaitFor(() => _counter.Value == 2, 2000);
             Assert.AreEqual(2, _counter.Value);
 
-            Thread.Sleep(1000);
+            WaitFor(() => _counter.Value == 3, 2000);
             Assert.AreEqual(3, _counter.Value);
+
+            // runs are due at 1 s, 2 s and 3 s: three runs must not come faster than that
+            Assert.IsTrue(stopwatch.ElapsedMilliseconds >= 2900, $"Ran too fast: {stopwatch.ElapsedMilliseconds} ms");
         }
 
         [TestMethod]
@@ -207,19 +226,11 @@ namespace MassiveJobs.Core.Tests
             Thread.Sleep(250);
             Assert.AreEqual(0, _counter.Value);
 
-            Thread.Sleep(1000);
-            Assert.AreEqual(1, _counter.Value);
-
-            Thread.Sleep(1000);
-            Assert.AreEqual(2, _counter.Value);
-
-            Thread.Sleep(1000);
-            Assert.AreEqual(3, _counter.Value);
-
-            Thread.Sleep(1000);
+            // runs due at 1, 2, 3 and 4 s; the end time (4.25 s) stops a fifth run
+            WaitFor(() => _counter.Value == 4, 6000);
             Assert.AreEqual(4, _counter.Value);
 
-            Thread.Sleep(1000);
+            Thread.Sleep(1500);
             Assert.AreEqual(4, _counter.Value);
         }
 
@@ -234,11 +245,11 @@ namespace MassiveJobs.Core.Tests
 
             MockJob.PublishPeriodic("test_job", "0/2 * * ? * *", null, startTime, endTime);
 
-            //Console.WriteLine("Start Time: " + startTime);
-            //Console.WriteLine("End Time: " + endTime);
+            // runs due at start, start + 2 s and start + 4 s; the end time (start + 4.25 s) stops a fourth run
+            WaitFor(() => _counter.Value == 3, 9000);
+            Assert.AreEqual(3, _counter.Value);
 
-            Thread.Sleep(7250);
-
+            Thread.Sleep(2500);
             Assert.AreEqual(3, _counter.Value);
         }
 
@@ -250,18 +261,21 @@ namespace MassiveJobs.Core.Tests
             Thread.Sleep(250);
             Assert.AreEqual(0, _counter.Value);
 
-            Thread.Sleep(1000);
+            WaitFor(() => _counter.Value == 1, 2000);
             Assert.AreEqual(1, _counter.Value);
 
             MockJobInc.CancelPeriodic("test_job");
 
-            Thread.Sleep(1000);
+            Thread.Sleep(1500);
             Assert.AreEqual(1, _counter.Value);
         }
 
         [TestMethod]
         public void TestLongRunningImmediateJob()
         {
+            // This tests routing only: stop the workers so the job stays in its queue to be counted.
+            CancelWorkers();
+
             MockJobInc.Publish(true, 10_000);
 
             var totalLongRunning = 0;
