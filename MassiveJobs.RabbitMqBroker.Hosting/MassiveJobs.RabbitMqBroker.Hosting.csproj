@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>netstandard2.0;net6;net7</TargetFrameworks>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
     <Description>Helper extensions for running MassiveJobs.RabbitMqBroker in a hosted environment</Description>
   </PropertyGroup>
 

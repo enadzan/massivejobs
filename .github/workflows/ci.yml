@@ -17,8 +17,13 @@ env:
 
 jobs:
   build:
-    name: Build, unit test, pack
-    runs-on: ubuntu-latest
+    name: Build and unit test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu: net10.0 + net11.0; windows additionally runs net481 (tests the netstandard2.0 asset on .NET Framework)
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,7 +31,10 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          # SDK 11 builds every TFM (global.json); the 10.0 SDK brings the runtime for net10.0 tests
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Restore
         run: dotnet restore MassiveJobs.slnx
@@ -41,14 +49,27 @@ jobs:
           --logger trx --results-directory TestResults
           --collect "XPlat Code Coverage"
 
-      - name: Pack
-        run: dotnet pack MassiveJobs.slnx --configuration Release --no-build --output artifacts
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-unit
+          name: test-results-unit-${{ matrix.os }}
           path: TestResults
+
+  pack:
+    name: Pack
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Pack
+        run: dotnet pack MassiveJobs.slnx --configuration Release --output artifacts
 
       - uses: actions/upload-artifact@v4
         with:
@@ -58,7 +79,7 @@ jobs:
   integration:
     name: RabbitMQ integration tests
     runs-on: ubuntu-latest
-    # The current integration tests depend on wall-clock timing and are flaky.
+    # These tests still assert on wall-clock timing (fixed sleeps, exact counts).
     # Non-blocking until Phase 5 replaces them with deterministic Testcontainers tests.
     continue-on-error: true
     services:
@@ -78,7 +99,9 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Integration tests
         run: >

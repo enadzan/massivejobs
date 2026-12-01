@@ -4,7 +4,7 @@ Guidance for coding agents (and humans) working in this repository.
 
 > **Status:** legacy codebase being revived. The last functional change was April 2023
 > (`637439a`, "Major refactor - using Microsoft.Extensions.DependencyInjection and Logging").
-> Phase 0 (tooling) is done. The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
+> Phases 0 (tooling) and 1 (target frameworks, dependencies) are done. The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
 > When a plan phase changes something described here (TFMs, commands, architecture), update this file in the same change.
 
 ## What this is
@@ -21,6 +21,19 @@ A SQL Server broker existed but was **deleted** in `637439a`. Its last version i
 Job kinds: immediate, long-running (timeout >= 10 s), scheduled (run at/in), periodic (repeat seconds or cron + time zone),
 plus automatic retries with Sidekiq-style backoff (25 retries max, then the "failed" queue).
 
+## Target frameworks
+
+| Projects | TFMs | Notes |
+|---|---|---|
+| Libraries | `net11.0;net10.0;netstandard2.0` | `netstandard2.0` serves .NET Framework 4.6.2+ and net8/net9 apps |
+| Tests | `net11.0;net10.0`, plus `net481` on Windows | net481 runs the `netstandard2.0` asset on .NET Framework |
+
+Both lists are defined once in `Directory.Build.props` (`LibraryTargetFrameworks`, `TestTargetFrameworks`).
+Code that needs APIs missing from `netstandard2.0` must use `#if NET` or a polyfill package (added only when it's actually used).
+Microsoft.Extensions.* packages use 10.0.x for `netstandard2.0`/`net10.0` and 11.0.x for `net11.0`.
+On net11.0 the `*.Abstractions` packages and System.Text.Json are part of Microsoft.NETCore.App, so NuGet prunes them
+and the net11.0 package groups list no Microsoft.Extensions dependencies. That's expected.
+
 ## Repository layout
 
 | Path | What it is |
@@ -31,39 +44,48 @@ plus automatic retries with Sidekiq-style backoff (25 retries max, then the "fai
 | `MassiveJobs.Core/Memory/` | In-memory broker (`InMemoryMessages`, publisher/consumer/receiver) |
 | `MassiveJobs.Core/ReflectionUtilities/` | Cached reflection for job constructors and `Perform` methods |
 | `MassiveJobs.Core.Hosting/` | `AddMassiveJobs()` + `MassiveJobsBackgroundService` for Generic Host / ASP.NET Core |
-| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport (RabbitMQ.Client 6.x, sync `IModel` API) |
+| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport (RabbitMQ.Client 6.8.1, sync `IModel` API; 7.x is Phase 3) |
 | `MassiveJobs.RabbitMqBroker.Hosting/` | `UseRabbitMqBroker()` for the hosting builder |
-| `MassiveJobs.Core.Tests/` | MSTest unit tests (cron, binary serializer, in-memory end-to-end) |
-| `MassiveJobs.RabbitMqBroker.Tests/` | MSTest **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests` |
+| `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, binary serializer, in-memory end-to-end) |
+| `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues |
 | `Examples/` | Separate solution. **Stale**: uses the pre-2023 API and NuGet 0.44.2 packages, does not compile against current source. Opted out of the root `Directory.*.props` |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols) |
 | `Directory.Packages.props` | Central Package Management: **every package version lives here**, csproj files use `<PackageReference Include="…" />` with no version |
-| `global.json` | SDK 10.0.100, `rollForward: latestMajor` (SDK 11 also works) |
+| `global.json` | SDK 11.0.100, `rollForward: latestFeature` (SDK 11 is required for `net11.0`) |
 | `icon.png` | Single package icon, packed into every library by `Directory.Build.props` |
-| `.github/workflows/ci.yml` | CI: build + unit tests + pack (blocking); RabbitMQ integration tests against a service container (non-blocking, flaky) |
+| `.github/workflows/ci.yml` | CI: build + unit tests on ubuntu and windows (windows adds net481), pack (blocking); RabbitMQ integration tests against a service container (non-blocking, timing-based) |
 
 ## Build and test
 
-Installed SDKs on the dev box: 10.0.x and 11.0.x. Runtimes: 8, 9, 10, 11. No .NET 6/7 runtime.
+Needs SDK 11 (installed on the dev box: SDKs 10.0.x and 11.0.x; runtimes 8, 9, 10, 11).
 
 ```bash
-dotnet build MassiveJobs.slnx                     # only NU1903 warnings (System.Text.Json 7.0.2, fixed in Phase 1)
-dotnet test MassiveJobs.Core.Tests                # test projects target net6.0 with RollForward=Major
+dotnet build MassiveJobs.slnx                     # no warnings expected
+dotnet test MassiveJobs.Core.Tests                # net11.0 and net10.0 (plus net481 on Windows)
+dotnet test MassiveJobs.Core.Tests -f net10.0     # one TFM
 dotnet pack MassiveJobs.slnx -c Release -o artifacts
 
-# Same as CI: warnings become errors (except NU1903) and ContinuousIntegrationBuild is on
+# Same as CI: warnings become errors and ContinuousIntegrationBuild is on
 CI=true dotnet build MassiveJobs.slnx -c Release
 
-# RabbitMQ integration tests (optional, need Docker)
-docker run --rm -d --name mj-rabbit -p 5672:5672 -e RABBITMQ_DEFAULT_VHOST=massivejobs.tests rabbitmq:4-management
+# RabbitMQ integration tests (optional, need Docker). Don't reuse the name while an old --rm container is still being removed.
+docker run -d --name mj-rabbit -p 5672:5672 -e RABBITMQ_DEFAULT_VHOST=massivejobs.tests rabbitmq:4-management
 dotnet test MassiveJobs.RabbitMqBroker.Tests
-docker stop mj-rabbit
+docker rm -f mj-rabbit
 ```
 
-Baseline (2026-12-01): build succeeds, `MassiveJobs.Core.Tests` 41/41 pass in about 45 s, and
-`MassiveJobs.RabbitMqBroker.Tests` 4/4 pass *most* runs (timing-dependent, so expect occasional failures).
-The tests are slow because they use real time and `Thread.Sleep`. Don't add more sleep-based tests.
+Baseline (2026-12-01): build has 0 warnings. `MassiveJobs.Core.Tests` 41/41 on net10.0 and net11.0, about 45 s per TFM.
+`MassiveJobs.RabbitMqBroker.Tests` 4/4 per TFM. The net481 leg compiles on Linux but has only run in CI (Windows).
+
+Testing notes:
+- The tests use real time. For "eventually" checks use the `WaitFor(condition, timeoutMs)` helper in
+  `InMemoryPublisherTest` instead of a fixed `Thread.Sleep` followed by an assert. Worst-case pipeline latency
+  (250 ms scheduler check + 100 ms receiver poll + thread wake-ups) is larger than the old fixed sleeps allowed for.
+  Fixed sleeps are fine only for "must not have happened yet" checks.
+- Don't add new sleep-based tests; Phase 5 moves the suite to `FakeTimeProvider`.
+- Building a test project with `-p:TestTargetFrameworks=…` re-restores `obj/` for only those TFMs.
+  A later `dotnet test --no-build` then silently runs **nothing**. Run a normal `dotnet build` afterwards.
 
 Adding a dependency: add a `<PackageVersion>` to `Directory.Packages.props`, then a version-less
 `<PackageReference>` to the project. Don't put package metadata (`Version`, `Authors`, `RepositoryUrl`, …) in csproj

@@ -11,11 +11,17 @@
     <!-- Nullable reference types are enabled per project in Phase 4 of docs/MODERNIZATION_PLAN.md. -->
   </PropertyGroup>
 
+  <!-- Target frameworks. netstandard2.0 is the asset .NET Framework 4.6.2+ and net8/net9 apps consume. -->
+  <PropertyGroup>
+    <LibraryTargetFrameworks>net11.0;net10.0;netstandard2.0</LibraryTargetFrameworks>
+    <TestTargetFrameworks>net11.0;net10.0</TestTargetFrameworks>
+    <!-- .NET Framework tests can only run on Windows; they exercise the netstandard2.0 asset there. -->
+    <TestTargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(TestTargetFrameworks);net481</TestTargetFrameworks>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true' or '$(CI)' == 'true'">
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- NU1903: System.Text.Json 7.0.2 advisory. Stays a visible warning until Phase 1 upgrades the package. -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1903</WarningsNotAsErrors>
   </PropertyGroup>
 
   <!-- Package metadata (the SDK ignores it for IsPackable=false projects) -->

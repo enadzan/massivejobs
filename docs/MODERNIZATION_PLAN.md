@@ -108,7 +108,7 @@ Each phase ends in a releasable state with green CI. Phases 3–5 make up **1.0.
 ### Phase 0: Repository hygiene and tooling (non-breaking) ✅ done 2026-12-01
 
 - `global.json`: SDK 10.0.100 with `rollForward: latestMajor`, so SDK 11 also works. CI installs 10.0.x.
-- `Directory.Build.props`: shared package metadata, `LangVersion latest`, `ImplicitUsings disable`, `AnalysisLevel latest`, `TreatWarningsAsErrors` + `ContinuousIntegrationBuild` in CI (NU1903 exempt until Phase 1), `Deterministic`, SourceLink, `.snupkg` symbols, `EnablePackageValidation` (no baseline yet, see release-line caveat). `Nullable` moves to Phase 4, because enabling it on this code means hundreds of warnings.
+- `Directory.Build.props`: shared package metadata, `LangVersion latest`, `ImplicitUsings disable`, `AnalysisLevel latest`, `TreatWarningsAsErrors` + `ContinuousIntegrationBuild` in CI (NU1903 was exempt until Phase 1 fixed it), `Deterministic`, SourceLink, `.snupkg` symbols, `EnablePackageValidation` (no baseline yet, see release-line caveat). `Nullable` moves to Phase 4, because enabling it on this code means hundreds of warnings.
 - `Directory.Packages.props` (Central Package Management) for all versions.
 - Remove the Release-config NuGet-reference swap. Always use `ProjectReference`; `dotnet pack` turns these into package dependencies automatically.
 - `.editorconfig` matching the existing style. `AnalysisLevel latest-recommended` and `Microsoft.CodeAnalysis.PublicApiAnalyzers` are deferred to Phase 4, when the API is reworked anyway; adding them now would mean baselining an API that is about to change.
@@ -116,15 +116,17 @@ Each phase ends in a releasable state with green CI. Phases 3–5 make up **1.0.
 - Rewrite CI (GitHub Actions): `actions/checkout@v4`, `actions/setup-dotnet@v4`. Build and unit tests on `ubuntu-latest`, plus RabbitMQ integration tests against a service container. The `windows-latest` leg for net481 tests is added in Phase 1, when test projects get that TFM. Add a pack job that uploads `.nupkg` artifacts. Add Dependabot or Renovate for NuGet and Actions.
 - **Exit criteria:** CI green on current code. AGENTS.md commands updated.
 
-### Phase 1: Target frameworks and dependencies
+### Phase 1: Target frameworks and dependencies ✅ done 2026-12-01
 
-- SDK: `net11.0` needs SDK 11, so bump `global.json` to 11.0.100 and have CI install `11.0.x` (plus the 10.0 runtime for net10.0 tests). Remove `RollForward=Major` from the test projects.
-- Library TFMs: `net11.0;net10.0;netstandard2.0`. Test TFMs: `net11.0;net10.0`, plus `net481` on Windows only.
-- Microsoft.Extensions.* abstractions: reference the **10.x** packages for all TFMs. They ship `netstandard2.0`, which avoids per-TFM version drift. Revisit 11.x once it is confirmed to still ship a .NET Framework asset.
-- System.Text.Json: **remove** the package reference on net8+ (it's in-box). Keep the patched 10.x package for `netstandard2.0` only. This fixes NU1903.
-- Polyfills for `netstandard2.0` only: `Microsoft.Bcl.AsyncInterfaces`, `System.Threading.Channels`, `Microsoft.Bcl.TimeProvider`, plus `PolySharp` (compile-time only) for `init`, `required` and nullable attributes.
-- Upgrade the test stack: MSTest 3.x (or xUnit v3, decision D3), current `Microsoft.NET.Test.Sdk`, `coverlet`, and `TimeZoneConverter` (still needed on net481 for IANA zones).
-- **Exit criteria:** 41/41 existing tests pass on net10, net11 and (Windows) net481. No vulnerable packages (`dotnet list package --vulnerable`).
+- SDK: `global.json` → 11.0.100 (`latestFeature`). CI installs 10.0.x + 11.0.x. `RollForward=Major` removed from the test projects.
+- Library TFMs `net11.0;net10.0;netstandard2.0`, test TFMs `net11.0;net10.0` + `net481` on Windows, both defined once in `Directory.Build.props`.
+- Microsoft.Extensions.* follow the TFM: 10.0.15 for `netstandard2.0`/`net10.0`, 11.0.0 for `net11.0`, so .NET 10 LTS apps aren't pushed onto 11.x. Finding: on .NET 11 the `*.Abstractions` packages (DI, Logging, Hosting, Options) and System.Text.Json are in Microsoft.NETCore.App, so NuGet prunes them and the net11.0 package groups have no Microsoft.Extensions dependencies.
+- System.Text.Json referenced for `netstandard2.0` only (10.0.15). NU1903 fixed; `dotnet list package --vulnerable --include-transitive` is clean.
+- RabbitMQ.Client 6.2.2 → 6.8.1 (last 6.x; ships `netstandard2.0` and `net462`). RabbitMQ.Client 7.3.0 also still ships `netstandard2.0`, so Phase 3 keeps .NET Framework support.
+- Test stack: MSTest 2.2.5 → 4.5.3, Microsoft.NET.Test.Sdk 18.12.0, coverlet.collector 10.1.1, TimeZoneConverter 8.0.1. No test code changes were needed for MSTest 4.
+- Polyfills (`Microsoft.Bcl.AsyncInterfaces`, `System.Threading.Channels`, `Microsoft.Bcl.TimeProvider`, PolySharp) were **not** added: nothing uses them yet. Phases 3–4 add each one with the code that needs it.
+- Test stabilization (not planned, but needed for a green CI). The in-memory tests were already flaky at the Phase 0 commit (2 of 3 runs failed when re-checked). Fixed-sleep asserts had less margin than the worst-case pipeline latency (250 ms scheduler check + 100 ms receiver poll). "Eventually" asserts now poll with a deadline (`WaitFor`), "not yet" asserts are unchanged, and `TestPeriodicJob` asserts elapsed time so the rate is still checked. `TestLongRunningImmediateJob` stops the workers before counting the queue (it tests routing). The RabbitMQ tests run their TFMs one after another because they share queues.
+- **Result:** 0 build warnings. Unit tests 41/41 on net10.0 and net11.0 in 6 of 6 runs, including 2 with both TFMs running at once. RabbitMQ tests 4/4 per TFM in 3 of 3 runs. The net481 tests compile on Linux; their first real run is the Windows CI leg.
 
 ### Phase 2: Critical and high fixes on the current architecture (ship as 0.46.0, see release-line caveat)
 
@@ -184,7 +186,7 @@ RabbitMQ.Client 7 removed the sync `IModel` API, so the transport abstraction ha
 |---|---|---|
 | D1 | ~~Keep a `netstandard2.0` asset?~~ | **Decided 2026-12-01:** keep `netstandard2.0`; drop net8/net9 |
 | D2 | Scheduling design for 1.0: tiered TTL/DLX delay queues, delayed-message plugin, or keep the hold-unacked design with `x-consumer-timeout`? | TTL/DLX tiers (no plugin, broker is the source of truth) |
-| D3 | Test framework: stay on MSTest (3.x/4.x) or move to xUnit v3? | Stay on MSTest. Least churn |
+| D3 | ~~Test framework~~ | **Done in Phase 1:** stayed on MSTest, upgraded to 4.x |
 | D4 | NuGet package IDs `MassiveJobs.*` and the GitHub origin belong to `enadzan`. Publish under the same IDs (need owner rights) or new IDs? | Same IDs if ownership can be shared, otherwise a new prefix |
 | D5 | Revive the SQL Server broker (deleted in `637439a`)? | Not for 1.0. Reconsider once the async transport contract is stable |
 | D6 | Keep the static `Job<T,A>.Publish` API in 1.0? | Keep as a facade over an ambient instance, steer docs to `IJobPublisher` |
