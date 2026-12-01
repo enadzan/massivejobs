@@ -1,0 +1,48 @@
+<Project>
+
+  <!-- Shared settings for every project in the main solution.
+       Examples/ has its own Directory.Build.props and does not inherit this file. -->
+
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <!-- Nullable reference types are enabled per project in Phase 4 of docs/MODERNIZATION_PLAN.md. -->
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true' or '$(CI)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- NU1903: System.Text.Json 7.0.2 advisory. Stays a visible warning until Phase 1 upgrades the package. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1903</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <!-- Package metadata (the SDK ignores it for IsPackable=false projects) -->
+  <PropertyGroup>
+    <VersionPrefix>0.46.0</VersionPrefix>
+    <Authors>MassiveJobs.NET</Authors>
+    <Copyright>Copyright © MassiveJobs.NET contributors</Copyright>
+    <PackageLicenseExpression>LGPL-3.0-only</PackageLicenseExpression>
+    <PackageProjectUrl>https://massivejobs.net/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/enadzan/massivejobs</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageIcon>icon.png</PackageIcon>
+
+    <!-- SourceLink is built into the .NET 8+ SDK for GitHub repositories -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+
+    <!-- Checks TFM consistency inside each package. Baseline validation against a published
+         version is off until 0.46.0 ships: master already holds unreleased breaking changes
+         relative to 0.45.1 (see the release-line caveat in docs/MODERNIZATION_PLAN.md). -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsPackable)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)icon.png" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+
+</Project>

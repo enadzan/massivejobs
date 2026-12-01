@@ -1,0 +1,197 @@
+# MassiveJobs modernization plan
+
+*Written 2026-12-01 against `master` @ `637439a` (version 0.45.1, last change April 2023).*
+
+## 1. Goals
+
+1. Ship on **.NET 11, .NET 10 and .NET Standard 2.0** (which covers .NET Framework 4.6.2+, including 4.8.1) from one codebase.
+2. Fix the defects that make the library unsafe in production today (section 3).
+3. Move to the current ecosystem: RabbitMQ.Client 7 (async-only), current Microsoft.Extensions, options pattern, async end-to-end.
+4. Keep **message wire compatibility** with 0.4x, so users can upgrade with messages still in their queues.
+5. Make it maintainable: green CI on every TFM, fast deterministic tests, an accurate README and samples.
+
+### Target framework decision
+
+| TFM | Support status on 2026-12-01 | Decision |
+|---|---|---|
+| `net11.0` | Current (STS, released Nov 2026) | Target |
+| `net10.0` | LTS, supported to Nov 2028 | Target. Primary dev and CI runtime |
+| `netstandard2.0` | Still the way to reach .NET Framework 4.6.2–4.8.1 | Target. **Feasible**: RabbitMQ.Client 7.3.0 ships `netstandard2.0` + `net8.0`, and Microsoft.Extensions.* 10.x ship `netstandard2.0` |
+| `net9.0`, `net8.0` | Both **out of support since Nov 10 2026** | Dropped (maintainer decision 2026-12-01). net8/net9 apps consume the `netstandard2.0` asset |
+
+Notes:
+- net8/net9 apps still work: NuGet picks the `netstandard2.0` asset. They lose only the net10-specific code paths (in-box System.Text.Json, `TimeProvider`, and so on come from packages instead).
+- To make sure the `netstandard2.0` asset actually works on .NET Framework, test projects also target `net481` (Windows CI leg only). Linux builds that TFM via `Microsoft.NETFramework.ReferenceAssemblies` but doesn't run it.
+- `netstandard2.0` code needs polyfills: `Microsoft.Bcl.AsyncInterfaces`, `System.Threading.Channels`, `Microsoft.Bcl.TimeProvider`, and PolySharp for language-feature attributes.
+
+Resulting property (in `Directory.Build.props`):
+
+```xml
+<!-- libraries -->
+<TargetFrameworks>net11.0;net10.0;netstandard2.0</TargetFrameworks>
+<!-- tests -->
+<TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(TargetFrameworks);net481</TargetFrameworks>
+```
+
+## 2. Current state
+
+- 4 packages: `MassiveJobs.Core`, `.Core.Hosting`, `.RabbitMqBroker`, `.RabbitMqBroker.Hosting`. About 5,000 lines of library code.
+- TFMs `netstandard2.0;net6;net7`: net6 and net7 are both long out of support.
+- Dependencies: `System.Text.Json 7.0.2` has a **known high-severity vulnerability** (NU1903, GHSA-hh2w-p6rv-4g7w). Also `RabbitMQ.Client 6.2.2`, `Microsoft.Extensions.Hosting.Abstractions 3.1.16` (mixed with 7.0 abstractions), and MSTest 2.2.5.
+- `dotnet build` succeeds on SDK 10/11. `MassiveJobs.Core.Tests` passes 41/41 (with `DOTNET_ROLL_FORWARD=Major`), taking about 45 s because the tests sleep.
+- CI is broken: it pins .NET Core 3.1 and builds the deleted `Logging.*` and `SqlServerBroker` projects.
+- README and `Examples/` describe the pre-refactor API (`JobsBuilder.Configure()` with no arguments, `.WithSettings`, `.WithSerilog`, `.Build()`), which no longer compiles.
+- Release builds swap project references for NuGet `MassiveJobs.Core 0.45.1`, so a Release build never tests the current Core.
+- The SQL Server broker was deleted in the last commit and the README no longer mentions it.
+
+## 3. Defects found
+
+Severity reflects production impact. Each fix needs a regression test (rule 3 in AGENTS.md).
+
+### Critical
+
+**C1. Scheduled, periodic and retry jobs break on current RabbitMQ.**
+`WorkerScheduled` keeps messages *unacknowledged* until they are due (`WorkerScheduled.cs`, `_scheduledJobs`). Two problems follow:
+- RabbitMQ's `consumer_timeout` (default 30 min) closes any channel that holds a delivery longer than that. Affected: any job scheduled more than 30 min ahead, any retry after the first few (backoff reaches 25⁴ s ≈ 4.5 days), and any periodic or cron job with an interval over 30 min.
+- `RabbitMqMessageConsumer.MessageReceiver` doesn't subscribe to `ModelShutdown`. Only connection shutdown reaches the coordinator. After a channel close the worker therefore **silently stops consuming** while the process looks healthy.
+
+**C2. Prefetch head-of-line blocking on scheduled queues.**
+`PrefetchCount` (default 100) also limits how many messages a scheduled worker can hold. Once 100 far-future jobs are held, a job due in 5 seconds sits undelivered behind them. Same for the error queue and for periodic queues with more than 100 periodic jobs.
+
+**C3. A poison message takes down every worker in a loop.**
+An unknown type tag, a type that can't be loaded, or a deserialization error throws inside `Worker.RunJobs` or `WorkerScheduled.ProcessMessageBatch`. That kills the batch processor, `WorkerCoordinator.OnWorkerError` stops **all** workers, and RabbitMQ redelivers the same message. The cycle repeats forever (backoff up to 120 s). `DefaultTypeProvider.TagToType` throws instead of returning null, so the `TryDeserializeJob` "false" path never runs.
+
+**C4. Publishing can fail permanently after one error.**
+`ModelPool.Return` puts channels back without checking `IsOpen`. `WaitForConfirmsOrDie` closes the channel on nack or timeout, `RabbitMqMessagePublisher.Publish` returns it in `finally`, and from then on publishes keep picking the dead channel (pool size 2). `ModelPool` can also be set to null by `CloseConnection` while a publish is running, which causes a `NullReferenceException`.
+
+### High
+
+**H1. Failure handling replays successful jobs.**
+If `RescheduleJob` throws in `DefaultJobRunner`'s catch block (for example, the broker is down), the exception escapes `Parallel.ForEach`. The batch is never acked, so the whole batch, including jobs that already succeeded, runs again. This also triggers the restart-all behaviour from C3.
+
+**H2. Job timeouts aren't enforced.**
+The timeout only cancels a token. Sync `Job<T>.Perform(args)` never sees it, and an async job that ignores it runs forever. Async jobs are executed with `GetAwaiter().GetResult()` on dedicated threads (sync-over-async).
+
+**H3. `JobBatch` is broken for nesting and async.**
+It uses `ThreadLocal`. A nested `JobBatch.Do` resets the value to `null`, so the outer `Do` throws `NullReferenceException` and the outer batch is lost. Batches also don't flow across `await`. Fix: switch to `AsyncLocal` and support nesting.
+
+**H4. Global static mediator.**
+`MassiveJobsMediator.DefaultInstance` captures the **first** `IServiceProvider` and `Initialize` ignores later calls. Two hosts in one process (integration tests, `WebApplicationFactory`, multi-tenant) share a provider that may already be disposed.
+
+**H5. Arbitrary type activation from messages (security).**
+`DefaultTypeProvider` calls `Type.GetType(tag)` on broker-supplied strings. `DefaultJobRunner` then constructs that type, resolving its constructor dependencies from DI, and invokes `Perform`. Anyone with publish rights on the exchange can run any loaded type that has a matching `Perform` method. Fix: an explicit job registry or allowlist (registered job types only), keeping `DefaultTypeProvider` behind an opt-in "legacy" switch.
+
+**H6. Vulnerable and out-of-support dependencies:** System.Text.Json 7.0.2 (NU1903), net6/net7 TFMs, and RabbitMQ.Client 6.x, which is legacy (7.x is the supported line).
+
+### Medium and low
+
+- **M1.** Jobs that implement `IDisposable`/`IAsyncDisposable` are never disposed. They're created via reflection, not DI.
+- **M2.** Constructor choice falls back to "first public constructor", which depends on reflection order. Use `ActivatorUtilities`.
+- **M3.** The consumer connection is closed asynchronously after a shutdown event, while the coordinator's reconnect can call `EnsureConnectionExists` first and reuse the dead connection. It self-heals after a backoff but logs noise.
+- **M4.** `MassiveJobsSettings.PeriodicWorkersCount = 0` throws `DivideByZeroException` in `GetRoutingKey`. `Math.Abs(int.MinValue)` can throw `OverflowException` for an unlucky group-key hash, and also once `Environment.TickCount` wraps.
+- **M5.** The error worker uses `ScheduledWorkersBatchSize`. The retry limit of 25 and the 10 s long-running threshold are hard-coded.
+- **M6.** The "failed" queue (dead jobs) is never consumed and has no inspection or requeue tooling. The "stats" queue is declared but unused.
+- **M7.** `x-queue-mode: lazy` has no effect on RabbitMQ 3.12+/4.x. Quorum queues aren't supported, though they're the RabbitMQ 4 recommendation for durability.
+- **M8.** `RabbitMqSettings` has no URI or connection-string support, defaults to `guest/guest`, and isn't bindable from configuration (`IOptions`).
+- **L1.** Logging uses string interpolation everywhere (allocations, no structured fields). The `#if DEBUG Console.WriteLine` in `BatchProcessor.OnError` should go.
+- **L2.** Public typo `WorkerType.Immedate`.
+- **L3.** `InMemoryMessageReceiver.Dispose` hangs if `Start` was never called.
+- **L4.** `UseInMemoryBroker` is duplicated in Core and Core.Hosting. The XML docs on `IMessageReceiver` reference the deleted `IJobServiceScope`.
+
+## 4. Phased plan
+
+Each phase ends in a releasable state with green CI. Phases 3–5 make up **1.0.0**, with breaking API changes listed in a migration guide.
+
+**Release-line caveat:** the last published version is 0.45.1 (2021-07-11, commit `0ce534b`, TFMs `net461;netstandard2.0`). `master` already holds **unreleased breaking changes** since then: the 2023 refactor replaced the custom DI and logging abstractions with Microsoft.Extensions, and the `Logging.*` and SQL Server packages were deleted. So a 0.46.0 cut after Phase 2 is *not* a drop-in update for 0.45.1 users. Its release notes must list those breaks. Package validation against the 0.45.1 baseline is therefore off until 0.46.0 ships; after that, 0.46.0 becomes the baseline.
+
+### Phase 0: Repository hygiene and tooling (non-breaking) ✅ done 2026-12-01
+
+- `global.json`: SDK 10.0.100 with `rollForward: latestMajor`, so SDK 11 also works. CI installs 10.0.x.
+- `Directory.Build.props`: shared package metadata, `LangVersion latest`, `ImplicitUsings disable`, `AnalysisLevel latest`, `TreatWarningsAsErrors` + `ContinuousIntegrationBuild` in CI (NU1903 exempt until Phase 1), `Deterministic`, SourceLink, `.snupkg` symbols, `EnablePackageValidation` (no baseline yet, see release-line caveat). `Nullable` moves to Phase 4, because enabling it on this code means hundreds of warnings.
+- `Directory.Packages.props` (Central Package Management) for all versions.
+- Remove the Release-config NuGet-reference swap. Always use `ProjectReference`; `dotnet pack` turns these into package dependencies automatically.
+- `.editorconfig` matching the existing style. `AnalysisLevel latest-recommended` and `Microsoft.CodeAnalysis.PublicApiAnalyzers` are deferred to Phase 4, when the API is reworked anyway; adding them now would mean baselining an API that is about to change.
+- Convert `MassiveJobs.sln` to `.slnx`, with src/tests folders. Isolate the stale `Examples/` from the root props (replaced by `samples/` in Phase 6). Single shared `icon.png`.
+- Rewrite CI (GitHub Actions): `actions/checkout@v4`, `actions/setup-dotnet@v4`. Build and unit tests on `ubuntu-latest`, plus RabbitMQ integration tests against a service container. The `windows-latest` leg for net481 tests is added in Phase 1, when test projects get that TFM. Add a pack job that uploads `.nupkg` artifacts. Add Dependabot or Renovate for NuGet and Actions.
+- **Exit criteria:** CI green on current code. AGENTS.md commands updated.
+
+### Phase 1: Target frameworks and dependencies
+
+- SDK: `net11.0` needs SDK 11, so bump `global.json` to 11.0.100 and have CI install `11.0.x` (plus the 10.0 runtime for net10.0 tests). Remove `RollForward=Major` from the test projects.
+- Library TFMs: `net11.0;net10.0;netstandard2.0`. Test TFMs: `net11.0;net10.0`, plus `net481` on Windows only.
+- Microsoft.Extensions.* abstractions: reference the **10.x** packages for all TFMs. They ship `netstandard2.0`, which avoids per-TFM version drift. Revisit 11.x once it is confirmed to still ship a .NET Framework asset.
+- System.Text.Json: **remove** the package reference on net8+ (it's in-box). Keep the patched 10.x package for `netstandard2.0` only. This fixes NU1903.
+- Polyfills for `netstandard2.0` only: `Microsoft.Bcl.AsyncInterfaces`, `System.Threading.Channels`, `Microsoft.Bcl.TimeProvider`, plus `PolySharp` (compile-time only) for `init`, `required` and nullable attributes.
+- Upgrade the test stack: MSTest 3.x (or xUnit v3, decision D3), current `Microsoft.NET.Test.Sdk`, `coverlet`, and `TimeZoneConverter` (still needed on net481 for IANA zones).
+- **Exit criteria:** 41/41 existing tests pass on net10, net11 and (Windows) net481. No vulnerable packages (`dotnet list package --vulnerable`).
+
+### Phase 2: Critical and high fixes on the current architecture (ship as 0.46.0, see release-line caveat)
+
+Tests first, using the in-memory broker. The order follows risk.
+
+1. **C3 poison messages.** Catch deserialization and type-resolution failures per message. Route the raw message to the `failed` queue with an error header, then ack it. Never fail the whole worker for a bad message.
+2. **H1.** Isolate per-message failure. If reschedule fails, nack/requeue only that message, not the batch.
+3. **C4.** `ModelPool.Return` discards closed channels. Capture `ModelPool` in a local. Retry the publish once on a fresh channel.
+4. **C1 and C2, minimal fix that keeps the design.** Declare scheduled, periodic and error queues with an unlimited per-consumer prefetch (`BasicQos(0, 0)`) bounded by `x-max-length`. Set **`x-consumer-timeout`** on those queues (RabbitMQ 3.12+, queue argument or policy). Subscribe to `ModelShutdown` in the receiver and raise `Disconnected` so the coordinator restarts. Document "RabbitMQ 3.12+ required". *(The structural fix is in Phase 3.)*
+5. **H3.** `JobBatch` on `AsyncLocal`, with a nesting-safe stack.
+6. **M1/M2.** Create jobs with `ActivatorUtilities.CreateInstance` from the job's scope and dispose them.
+7. M4, L3 and L4 quick fixes.
+- **Exit criteria:** a regression test per defect. A RabbitMQ integration test proving a job scheduled 40 min ahead survives with `consumer_timeout` lowered to 1 min in the test container.
+
+### Phase 3: Async core and RabbitMQ.Client 7 (breaking, 1.0)
+
+RabbitMQ.Client 7 removed the sync `IModel` API, so the transport abstraction has to go async. Do the core at the same time.
+
+- New transport contracts (async, `CancellationToken` everywhere):
+  `IMessagePublisher.PublishAsync(string routingKey, IReadOnlyList<RawMessage>, CancellationToken)`, an `IMessageReceiver` built on `ChannelReader<RawMessage>` or an async callback, `AckAsync`/`NackAsync`, and `IAsyncDisposable`.
+- RabbitMQ: `IConnection`/`IChannel`, `AsyncEventingBasicConsumer`, publisher confirms through `CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true)`. Use automatic recovery on both connections instead of the hand-rolled consumer reconnect, and keep the coordinator only for topology re-checks. Optionally support quorum queues (`QueueType = Classic | Quorum` setting).
+- Workers: replace `Thread` + `AutoResetEvent` + `Parallel.ForEach` with one `Channel<T>` per worker and N async consumers (`MaxDegreeOfParallelismPerWorker`). Await job tasks directly; no sync-over-async.
+- **Real timeouts (H2):** a linked CTS plus `Task.WaitAsync(timeout)`. A job that doesn't stop counts as failed and is retried, while its task is abandoned and logged. Document that cooperative cancellation is required for true termination.
+- **Scheduling redesign (C1/C2, structural)**, decision D2. Recommended: **don't hold deliveries**. A scheduled worker consumes a message, and if it isn't due within a short horizon (for example 60 s) it re-publishes the message to a tiered delay queue (TTL + dead-letter back to the scheduled queue, buckets such as 1 m / 10 m / 1 h / 6 h) and acks immediately. Only near-due jobs stay in memory. Periodic jobs keep single-active-consumer, with each next run published as its own delayed message. This makes RabbitMQ the source of truth, removes the prefetch and timeout limits, and makes restarts cheap. Alternative: the RabbitMQ delayed-message-exchange plugin. It's simpler but needs a plugin, which managed brokers may not offer.
+- Remove the static mediator from the core path (H4). `IJobPublisher` is the DI-first API. Keep `Job<T,A>.Publish(...)` statics as a thin facade over an ambient `MassiveJobs.Current` that the host sets, marked `[Obsolete]`-candidate in docs.
+- Add `PublishAsync` APIs. Keep sync `Publish` for .NET Framework and simple apps as a documented wrapper.
+
+### Phase 4: API and operational modernization (1.0)
+
+- **Configuration:** `services.AddMassiveJobs(o => …).UseRabbitMq(o => …)` returning a builder, built on `IOptions<MassiveJobsOptions>` / `IOptions<RabbitMqOptions>` with `Bind(configuration.GetSection("MassiveJobs"))`, `ValidateDataAnnotations` and `ValidateOnStart`. RabbitMQ `Uri` or connection-string support (M8). Fold `Core.Hosting` into Core (Hosting.Abstractions is tiny), and keep the two Hosting packages as empty type-forwarding shims for one release.
+- `IHostedService` that starts and stops workers with the host's lifetime, gracefully drains in-flight jobs within `HostOptions.ShutdownTimeout`, and doesn't poll every 10 s.
+- **Job registry (H5):** `o.AddJob<MyJob>()` / `o.AddJobsFromAssembly(...)` with stable tags. The default type provider resolves only registered types, plus `o.AllowUnregisteredTypes = true` for legacy compatibility.
+- **Observability:** an `ActivitySource("MassiveJobs")` that propagates W3C trace context in message headers (publish → consume spans). A `Meter("MassiveJobs")` with jobs published, succeeded, failed and retried, duration, and queue depth. Source-generated `LoggerMessage` logging (L1). `IHealthCheck` for broker connectivity and worker state (`AddMassiveJobsHealthChecks()`).
+- **Time:** inject `TimeProvider` everywhere (`DateTime.UtcNow` is used in 13 places). Tests use `FakeTimeProvider`, which removes `Thread.Sleep` from the suite.
+- **Failed jobs:** a small `IFailedJobs` API (peek, requeue, purge) over the failed queue (M6). Configurable `MaxRetries` and long-running threshold (M5). Remove the unused stats queue.
+- Clean up: rename `WorkerType.Immedate` → `Immediate` (L2), seal classes that aren't designed for inheritance, nullable annotations complete, `IMessageReceiver` docs fixed.
+- **Trimming/AOT:** annotate the reflection paths with `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`. A source generator for job invokers is a post-1.0 option.
+
+### Phase 5: Test suite
+
+- Unit tests run on all TFMs with `FakeTimeProvider`. Target under 10 s total.
+- **Golden wire-format tests:** commit byte fixtures produced by 0.45.1 (JSON and SimpleBinary, every job kind including periodic, cron and retry) and assert that 1.0 deserializes them. Also assert that 1.0 output deserializes in 0.45 logic, for rolling upgrades with mixed versions.
+- RabbitMQ integration tests on **Testcontainers** (`Testcontainers.RabbitMq`), parameterized over a RabbitMQ 3.13 and a 4.x image, classic and quorum queues. Scenarios: broker restart, channel kill, consumer timeout, poison message, publisher confirm timeout.
+- A hosting test with two hosts in one process (H4 regression).
+- Coverage gate in CI (start at the current level, ratchet up).
+
+### Phase 6: Docs, samples, release
+
+- README rewritten for the 1.0 API: quick start with Worker Service, ASP.NET Core minimal API, and .NET Framework 4.8.1 console. Supported matrix (TFMs, RabbitMQ 3.12+ / 4.x).
+- `samples/`: `WorkerService`, `AspNetCore`, `NetFramework481` (SDK-style project), and a `docker-compose.yml` for RabbitMQ.
+- `CHANGELOG.md` and `docs/MIGRATING-0.4x-to-1.0.md` (API changes, required RabbitMQ version, new queue arguments, and how to run 0.4x and 1.0 side by side during a rolling deploy).
+- Release workflow: tag → pack → push to NuGet with trusted publishing or an API key secret (needs the NuGet ownership decision D4).
+
+## 5. Decisions needed from the maintainer
+
+| # | Question | Recommendation |
+|---|---|---|
+| D1 | ~~Keep a `netstandard2.0` asset?~~ | **Decided 2026-12-01:** keep `netstandard2.0`; drop net8/net9 |
+| D2 | Scheduling design for 1.0: tiered TTL/DLX delay queues, delayed-message plugin, or keep the hold-unacked design with `x-consumer-timeout`? | TTL/DLX tiers (no plugin, broker is the source of truth) |
+| D3 | Test framework: stay on MSTest (3.x/4.x) or move to xUnit v3? | Stay on MSTest. Least churn |
+| D4 | NuGet package IDs `MassiveJobs.*` and the GitHub origin belong to `enadzan`. Publish under the same IDs (need owner rights) or new IDs? | Same IDs if ownership can be shared, otherwise a new prefix |
+| D5 | Revive the SQL Server broker (deleted in `637439a`)? | Not for 1.0. Reconsider once the async transport contract is stable |
+| D6 | Keep the static `Job<T,A>.Publish` API in 1.0? | Keep as a facade over an ambient instance, steer docs to `IJobPublisher` |
+
+## 6. Suggested order of work
+
+1. Phase 0 + Phase 1 (one PR each). Low risk and unblocks everything else.
+2. Phase 2 → release **0.46.0** (with notes on the unreleased 2023 breaking changes).
+3. Golden wire-format fixtures (from Phase 5) **before** starting Phase 3.
+4. Phase 3 (largest, split into transport, workers, scheduling and statics PRs) → Phase 4 → rest of Phase 5 → Phase 6 → **1.0.0**.
