@@ -103,7 +103,8 @@ namespace MassiveJobs.Core.Generators
         {
             for (var t = type.BaseType; t != null; t = t.BaseType)
             {
-                if (t.Name == "JobAsync" && t.ContainingNamespace?.ToDisplayString() == CoreNamespace) return true;
+                // JobBase<…> is the common base of Job<…> and JobAsync<…> (its constructor is private protected).
+                if (t.Name == "JobBase" && t.ContainingNamespace?.ToDisplayString() == CoreNamespace) return true;
             }
 
             return false;

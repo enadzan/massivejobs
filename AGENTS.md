@@ -116,11 +116,14 @@ is on NuGet.
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 133/133 on net10.0 and net11.0, about 10 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 138/138 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
-RabbitMQ 4.4 about 85,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
-job; in-memory about 740,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.
+RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
+job; in-memory about 780,000-900,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.
+The benchmark's job is a `JobAsync` that finishes synchronously, so the drain measures the library's overhead. A sync
+`Job<…>` runs on the thread pool (so its timeout can be enforced): 0.7 KB more per job, and on RabbitMQ about 15% more CPU
+per job at the same throughput (in memory about 470,000 jobs/s).
 On RabbitMQ 2 x 2 drains at about 72,000 and 1 x 4 at about 44,000: queues, not loops per queue, set no-op throughput. The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
@@ -218,7 +221,9 @@ and writes one class, `MassiveJobsGenerated.Jobs_{assembly}` (an `IGeneratedJobs
 `[GeneratedJobs]` attribute by `GeneratedJobRegistry`, once per assembly):
 - `jobs.Job<T>()` for each concrete, non-generic class derived from `Job`/`JobAsync` that generated code can name: the
   list `WithJobsFromAssembly` registers. Such a job runs through its base class (internal `IJobPerformer`, implemented
-  explicitly by `JobAsync<…>`; the sync `Job<…>` runs its `Perform` inside that override, inline).
+  explicitly by `JobAsync<…>`, or `ISyncJobPerformer`, implemented by the sync `Job<…>`, which the runner runs on the thread
+  pool like any synchronous `Perform`, so an explicit timeout can abandon it). Both derive from `JobBase<…>` (the static publish
+  methods; its constructor is `private protected`), which is what the generator looks for.
 - `jobs.PlainJob<T, TArgs>(isAsync, invoker)` for each plain class (a public `Perform`: `()`, `(CancellationToken)`,
   `(TArgs)`, `(TArgs, CancellationToken)`; void, `Task` or `ValueTask`) passed as a type argument marked `[JobTypeArgument]`:
   `WithJob<T>()`, `WithJob<T, TArgs>()` and the tests' `PeriodicJobDefinition.For`. A marked type parameter passes the

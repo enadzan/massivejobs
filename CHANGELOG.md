@@ -33,6 +33,14 @@
 
 ### Breaking changes
 
+- **`Job<…>` no longer derives from `JobAsync<…>`.** Both derive from `JobBase<…>`, which has the static `Publish` and
+  `PublishAsync` methods, so `MyJob.PublishAsync(…)` works as before. A sync job no longer inherits an async
+  `Perform(args, cancellationToken)` (overriding it bypassed the job's own `Perform`), and a `Job<…>` is no longer a
+  `JobAsync<…>`. Sync jobs now run on the thread pool, like sync plain classes, so their explicit timeouts are enforced:
+  that costs about 0.7 KB more per job, and on RabbitMQ about 15% more CPU per no-op job at the same throughput.
+- **A timeout must be positive.** Publishing a job with a timeout of 0 or less (`Timeout.Infinite` included) throws
+  `ArgumentOutOfRangeException`; leave it null for the default.
+
 Since 0.45.1, from the 2023 refactor (previously unreleased):
 
 - MassiveJobs' own DI and logging abstractions were replaced by `Microsoft.Extensions.DependencyInjection` and
@@ -174,6 +182,12 @@ In 1.0:
 - **The failed queue had no tooling (M6).** `IFailedJobs` peeks at it, requeues and purges it.
 - **A job that ran out of retries reached the failed queue only at its next retry time** (days later for the last retries),
   as a delayed message. It goes there at once now.
+- **An explicit timeout wasn't enforced for sync jobs derived from `Job<…>`**: they ran inline, so a hung one blocked its
+  queue. They run on the thread pool now.
+- **A timeout near `int.MaxValue` made every attempt fail** (the grace period overflowed).
+- **A local `DateTime` passed as the run time was read as UTC**, so the job ran hours early or late. It's converted now;
+  a `DateTime` without a kind (`Unspecified`) is taken as UTC.
+- **An abandoned job's services were disposed while it still ran**: its DI scope is disposed once the job ends.
 - **Job timeouts weren't enforced (H2).** A job published with an explicit timeout that ignores cancellation is abandoned
   after the timeout (plus 1 s grace) and retried. Jobs without an explicit timeout keep the cooperative 5 s token.
 - **`JobBatch` threw on nesting and didn't flow across `await` (H3).** Nested batches join the outer batch; `JobBatch.DoAsync` added.

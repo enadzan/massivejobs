@@ -14,8 +14,12 @@ a container on the same 4-vCPU machine:
 
 | Broker | Jobs per second | Allocated per job |
 |---|---|---|
-| RabbitMQ 4.4 | about 85,000–100,000 | 1.7 KB |
-| In memory | about 740,000 | 0.7 KB |
+| RabbitMQ 4.4 | about 95,000–100,000 | 1.7 KB |
+| In memory | about 800,000 | 0.7 KB |
+
+The job is a `JobAsync` that finishes at once, so these numbers are MassiveJobs' own overhead. A synchronous job
+(`Job<…>`, or a plain class with a synchronous `Perform`) runs on the thread pool, so that an explicit timeout can abandon
+it: that costs about 0.7 KB more per job, and on RabbitMQ about 15% more CPU per job at the same throughput.
 
 Single runs on RabbitMQ vary by up to 15%. Compare setups in alternating rounds, on the same machine.
 

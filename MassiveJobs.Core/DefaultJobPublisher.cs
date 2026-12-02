@@ -58,12 +58,31 @@ namespace MassiveJobs.Core
             PublishAsync(jobs).GetAwaiter().GetResult();
         }
 
+        // Every publish passes here: the static API, the extension methods, batches and retries.
+        private static void CheckAndNormalize(JobInfo jobInfo)
+        {
+            if (jobInfo.TimeoutMs <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(jobInfo), jobInfo.TimeoutMs,
+                    $"The timeout of job {jobInfo.JobType} must be a positive number of milliseconds (null for the default).");
+            }
+
+            // A local time is converted; an unspecified one is taken as UTC, as the name says. Read as UTC without
+            // converting, a local time ran hours early or late.
+            if (jobInfo.RunAtUtc is DateTime runAt && runAt.Kind != DateTimeKind.Utc)
+            {
+                jobInfo.RunAtUtc = runAt.Kind == DateTimeKind.Local ? runAt.ToUniversalTime() : DateTime.SpecifyKind(runAt, DateTimeKind.Utc);
+            }
+        }
+
         public async Task PublishAsync(IEnumerable<JobInfo> jobs, CancellationToken cancellationToken = default)
         {
             var jobsPerKey = new Dictionary<string, List<JobInfo>>();
 
             foreach (var jobInfo in jobs)
             {
+                CheckAndNormalize(jobInfo);
+
                 var routingKey = GetRoutingKey(jobInfo);
 
                 if (!jobsPerKey.TryGetValue(routingKey, out var jobList))

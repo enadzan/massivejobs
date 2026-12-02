@@ -160,8 +160,9 @@ window where one happened and the other didn't: see [Guarantees](../guarantees/)
 
 The `CancellationToken` a job gets is cancelled when:
 
-- **its timeout is over.** A job published with a timeout (`jobTimeoutMs`) that hasn't finished by then is abandoned a
-  second later and counts as failed (it's retried). Its task keeps running until it notices the cancellation.
+- **its timeout is over.** A job published with a timeout (`jobTimeoutMs`, a positive number of milliseconds) that hasn't
+  finished by then is abandoned a second later and counts as failed (it's retried). Its task keeps running until it
+  notices the cancellation, and its services (its DI scope) stay usable until it ends.
 - **the default 5 seconds are over**, for a job published without a timeout. That's only a signal: such a job isn't
   abandoned, and isn't failed for running longer.
 - **the app is stopping** and the job didn't finish in time: see [stopping](../failures-and-retries/#stopping).
@@ -173,3 +174,7 @@ await publisher.PublishAsync<ExportReport, int>(reportId, jobTimeoutMs: 10 * 60 
 
 Jobs published with a timeout of 10 seconds or more (`LongRunningThreshold`) go to the **long-running queues**, so they
 don't hold up short jobs. Pass the token to everything you await: a job that ignores it can't be stopped.
+
+A synchronous job (`Job<…>`, or a plain class with a synchronous `Perform`) runs on the thread pool. Past its timeout it's
+abandoned like any other. A `Job<…>` gets no token, though, so nothing can stop it early: if it may need stopping, make it
+a `JobAsync<…>`, or a plain class whose `Perform` takes a `CancellationToken`.
