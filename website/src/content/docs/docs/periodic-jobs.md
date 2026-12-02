@@ -43,6 +43,13 @@ public class SyncRegion(IRegionSync sync) : JobAsync<SyncRegion, string>
 Invalid attributes (a bad cron expression, an unknown time zone, a `Config` on a job without a string argument, a
 duplicate id) fail at startup.
 
+In a time zone with daylight saving time, the expression matches the zone's local times, like Hangfire and Quartz.NET:
+
+- **Clocks go forward:** the local times they skip run once, at the end of the gap. A job at 02:30 runs at 03:00 that day.
+- **Clocks go back:** a local time that occurs twice runs the first time. If the expression has an interval in its
+  seconds, minutes or hours (`*/15`, `1-3`), it runs both times, so the interval goes on: `0 */30 * * * *` still runs
+  every 30 minutes.
+
 ## How it runs
 
 Each run is a message in the **periodic queue**, delivered by RabbitMQ at the run's time. The app consuming the queue

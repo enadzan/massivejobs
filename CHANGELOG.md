@@ -203,6 +203,10 @@ In 1.0:
 - **`SimpleBinarySerializer` silently dropped `bool` (and other unsupported) properties and the error text (M9).** Fixed by removal.
 - **A job published after its `JobBatch` ended was lost**: a task started inside the batch, which inherits it, added the
   job to a batch already published. It's published directly now.
+- **Cron schedules in a time zone skipped the local times that daylight saving time skips**: a job at 02:30 didn't run
+  on the day the clocks went forward. Like Hangfire and Quartz.NET 4 now: those times run once, at the end of the gap; a
+  time that occurs twice runs the first time, and both times for an expression with an interval in its seconds, minutes
+  or hours (a range in a list now counts as one). The fix XactJobs made to the same code.
 - **Cron run times kept the sub-millisecond ticks of the clock reading they were computed from**, so apps could compute
   slightly different times for the same periodic run. They're whole seconds now (the fix XactJobs made to the same code).
 - **Cron day and month names failed to parse in some cultures** (in Turkish, `fri` didn't match `FRI`).
