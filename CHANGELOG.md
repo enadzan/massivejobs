@@ -203,6 +203,8 @@ In 1.0:
 - **`SimpleBinarySerializer` silently dropped `bool` (and other unsupported) properties and the error text (M9).** Fixed by removal.
 - **A job published after its `JobBatch` ended was lost**: a task started inside the batch, which inherits it, added the
   job to a batch already published. It's published directly now.
+- **Cron run times kept the sub-millisecond ticks of the clock reading they were computed from**, so apps could compute
+  slightly different times for the same periodic run. They're whole seconds now (the fix XactJobs made to the same code).
 - **Cron day and month names failed to parse in some cultures** (in Turkish, `fri` didn't match `FRI`).
 - **A `MaxDegreeOfParallelismPerWorker` above 65,535 wrapped the prefetch count** (70,000 held 4,464 messages). The
   options validator refuses it now.
