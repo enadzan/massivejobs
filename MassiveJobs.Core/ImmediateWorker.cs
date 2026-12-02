@@ -108,7 +108,11 @@ namespace MassiveJobs.Core
                 return;
             }
 
-            using (var scope = ServiceProvider.CreateScope())
+            var scope = ServiceProvider.CreateScope();
+
+            // Set when the job is abandoned: its task still uses the scope's services, so the scope is disposed after it.
+            Task? scopeInUseUntil = null;
+            try
             {
                 if (!TryDeserializeJob(message, scope, out var job, out var error))
                 {
@@ -131,7 +135,15 @@ namespace MassiveJobs.Core
                         try
                         {
                             var jobRunner = scope.ServiceProvider.GetRequiredService<IJobRunner>();
-                            await RunJobAsync(jobRunner, job, scope, jobsToken).ConfigureAwait(false);
+                            try
+                            {
+                                await RunJobAsync(jobRunner, job, scope, jobsToken).ConfigureAwait(false);
+                            }
+                            catch (JobAbandonedException abandoned)
+                            {
+                                scopeInUseUntil = abandoned.Ended;
+                                throw;
+                            }
                         }
                         catch (Exception ex) when (jobsToken.IsCancellationRequested)
                         {
@@ -178,6 +190,16 @@ namespace MassiveJobs.Core
 
                 await batcher.FinishedAsync(message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
             }
+            finally
+            {
+                if (scopeInUseUntil == null) scope.Dispose();
+                else DisposeAfter(scope, scopeInUseUntil);
+            }
+        }
+
+        private void DisposeAfter(IServiceScope scope, Task ended)
+        {
+            ended.ContinueWith(_ => scope.SafeDispose(Logger), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         /// <summary>

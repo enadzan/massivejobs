@@ -70,7 +70,7 @@ namespace MassiveJobs.Core
                 }
 
                 argsType = baseArgsType;
-                invoker = BaseClassInvoker;
+                invoker = typeof(ISyncJobPerformer).IsAssignableFrom(jobType) ? SyncBaseClassInvoker : AsyncBaseClassInvoker;
             }
             else
             {
@@ -109,8 +109,13 @@ namespace MassiveJobs.Core
             return generated.Jobs.Select(create => create()).ToList();
         }
 
-        // The job's base class calls its Perform (always a task: the sync Perform of Job<…> runs inside its override).
-        private static readonly JobInvoker BaseClassInvoker = new JobInvoker(true, (job, args, ct) => ((IJobPerformer)job).Perform(args, ct));
+        // A class derived from JobAsync<…> is awaited. One derived from Job<…> is synchronous: the runner runs it on the
+        // thread pool, like a plain class's synchronous Perform, so an explicit timeout can abandon it.
+        private static readonly JobInvoker AsyncBaseClassInvoker =
+            new JobInvoker(true, (job, args, ct) => ((IJobPerformer)job).Perform(args, ct));
+
+        private static readonly JobInvoker SyncBaseClassInvoker =
+            new JobInvoker(false, (job, args, ct) => { ((ISyncJobPerformer)job).Perform(args); return null; });
 
         private static PlainJobInvoker FindPlainJob(Type jobType, Type? argsType)
         {
@@ -147,8 +152,8 @@ namespace MassiveJobs.Core
                 if (!t.IsGenericType) continue;
 
                 var definition = t.GetGenericTypeDefinition();
-                if (definition == typeof(JobAsync<,>)) return t.GetGenericArguments()[1];
-                if (definition == typeof(JobAsync<>)) return typeof(VoidArgs);
+                if (definition == typeof(JobBase<,>)) return t.GetGenericArguments()[1];
+                if (definition == typeof(JobBase<>)) return typeof(VoidArgs);
             }
 
             return null;

@@ -103,6 +103,107 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public void Sync_job_ignoring_its_explicit_timeout_is_abandoned_and_retried()
+        {
+            UseFakeTime();
+            Build();
+
+            StubbornSyncJob.Started = 0;
+            StubbornSyncJob.Release = new ManualResetEventSlim();
+            try
+            {
+                StubbornSyncJob.Publish(500);
+                WaitFor(() => StubbornSyncJob.Started == 1, 2000);
+
+                Time.Advance(TimeSpan.FromMilliseconds(1499));
+                Assert.AreEqual(0, Messages.GetDelayedCount(ImmediateQueue), "not abandoned within the grace period");
+
+                Time.Advance(TimeSpan.FromMilliseconds(1));
+                WaitFor(() => Messages.GetDelayedCount(ImmediateQueue) == 1 && Messages.GetCount(ImmediateQueue) == 1, 2000);
+
+                Assert.AreEqual(1, Messages.GetDelayedCount(ImmediateQueue), "the abandoned job should be scheduled for a retry");
+                Assert.AreEqual(1, Messages.GetCount(ImmediateQueue), "the abandoned attempt is acknowledged");
+            }
+            finally
+            {
+                StubbornSyncJob.Release.Set();
+            }
+        }
+
+        [TestMethod]
+        public void An_abandoned_job_keeps_its_scope_until_it_ends()
+        {
+            UseFakeTime();
+            Build(services => services.AddScoped<TrackedService>());
+
+            ScopedStubbornJob.Started = 0;
+            ScopedStubbornJob.Release = new TaskCompletionSource<bool>();
+            try
+            {
+                ScopedStubbornJob.Publish(500);
+                WaitFor(() => ScopedStubbornJob.Started == 1, 2000);
+
+                Time.Advance(TimeSpan.FromMilliseconds(1500));
+                WaitFor(() => Messages.GetDelayedCount(ImmediateQueue) == 1, 2000);
+                Assert.AreEqual(1, Messages.GetDelayedCount(ImmediateQueue), "abandoned and rescheduled");
+
+                Assert.IsFalse(ScopedStubbornJob.Service.Disposed, "the abandoned job's services stay usable while it runs");
+            }
+            finally
+            {
+                ScopedStubbornJob.Release.TrySetResult(true);
+            }
+
+            WaitFor(() => ScopedStubbornJob.Service.Disposed, 2000);
+            Assert.IsTrue(ScopedStubbornJob.Service.Disposed, "the scope is disposed once the abandoned job ends");
+        }
+
+        [TestMethod]
+        public async Task A_timeout_that_is_not_positive_is_refused()
+        {
+            Build(startWorkers: false);
+
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => IncrementJob.Publish(true, Timeout.Infinite));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => IncrementJob.Publish(true, 0));
+            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => IncrementJob.PublishAsync(true, -5));
+
+            Assert.AreEqual(0, Messages.GetCount(), "nothing published");
+        }
+
+        [TestMethod]
+        public void A_very_long_explicit_timeout_runs_the_job()
+        {
+            Build();
+
+            // timeout + grace used to overflow an int
+            IncrementJob.Publish(true, int.MaxValue);
+
+            WaitFor(() => Counter.Value == 1, 3000);
+            Assert.AreEqual(1, Counter.Value);
+        }
+
+        [TestMethod]
+        public async Task A_local_run_time_is_converted_to_utc()
+        {
+            UseFakeTime();
+            Build();
+
+            var due = FakeStart.UtcDateTime.AddMinutes(10);
+            var job = JobInfo.For<IncrementJob, bool>(true, due.ToLocalTime());
+
+            await MassiveJobsMediator.DefaultInstance.PublishAsync(new[] { job });
+
+            // Read as UTC without converting, a local time ran hours early or late (on a server not on UTC).
+            Assert.AreEqual(DateTimeKind.Utc, job.RunAtUtc.Value.Kind);
+            Assert.AreEqual(due, job.RunAtUtc.Value);
+
+            WaitFor(() => Messages.GetDelayedCount(ImmediateQueue) == 1, 2000);
+            Time.Advance(TimeSpan.FromMinutes(10));
+            WaitFor(() => Counter.Value == 1, 3000);
+            Assert.AreEqual(1, Counter.Value);
+        }
+
+        [TestMethod]
         public void Nested_batches_join_the_outer_batch()
         {
             Build();
@@ -219,6 +320,47 @@ namespace MassiveJobs.Core.Tests
             {
                 // Runs inside the runner's call to Perform, before the job's first await.
                 Time?.Advance(TimeSpan.FromMilliseconds(1499));
+                Interlocked.Increment(ref Started);
+
+                // Ignores the token on purpose.
+                await Release.Task;
+            }
+        }
+
+        internal class StubbornSyncJob : Job<StubbornSyncJob>
+        {
+            public static int Started;
+            public static ManualResetEventSlim Release = new ManualResetEventSlim();
+
+            public override void Perform()
+            {
+                Interlocked.Increment(ref Started);
+
+                // Blocks its thread, and has no token to observe.
+                Release.Wait();
+            }
+        }
+
+        internal class TrackedService : IDisposable
+        {
+            public volatile bool Disposed;
+
+            public void Dispose() => Disposed = true;
+        }
+
+        internal class ScopedStubbornJob : JobAsync<ScopedStubbornJob>
+        {
+            public static int Started;
+            public static TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
+            public static TrackedService Service;
+
+            public ScopedStubbornJob(TrackedService service)
+            {
+                Service = service;
+            }
+
+            public override async Task Perform(CancellationToken cancellationToken)
+            {
                 Interlocked.Increment(ref Started);
 
                 // Ignores the token on purpose.

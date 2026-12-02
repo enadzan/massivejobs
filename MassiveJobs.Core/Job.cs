@@ -14,16 +14,26 @@ namespace MassiveJobs.Core
     }
 
     /// <summary>
-    /// A job with arguments. Its static <c>PublishAsync</c> and <c>Publish</c> methods publish it without an injected
-    /// <see cref="IJobPublisher"/>: through the active <see cref="JobBatch"/>'s publisher, else
-    /// <see cref="MassiveJobsMediator.DefaultInstance"/>. Inside a batch the job joins the batch (which publishes it when it
-    /// ends), even if a publisher is passed explicitly.
+    /// How a worker runs a job derived from <see cref="Job{TJob, TArgs}"/> or <see cref="Job{TJob}"/>: like any synchronous
+    /// Perform, on the thread pool, so that an explicit timeout can abandon it.
     /// </summary>
-    public abstract class JobAsync<TJob, TArgs> : IJobPerformer
+    internal interface ISyncJobPerformer
     {
-        public abstract Task Perform(TArgs args, CancellationToken cancellationToken);
+        void Perform(object? args);
+    }
 
-        Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform((TArgs)args!, cancellationToken);
+    /// <summary>
+    /// What <see cref="JobAsync{TJob, TArgs}"/> and <see cref="Job{TJob, TArgs}"/> share: the static <c>PublishAsync</c> and
+    /// <c>Publish</c> methods, which publish the job without an injected <see cref="IJobPublisher"/>: through the active
+    /// <see cref="JobBatch"/>'s publisher, else <see cref="MassiveJobsMediator.DefaultInstance"/>. Inside a batch the job joins
+    /// the batch (which publishes it when it ends), even if a publisher is passed explicitly. Derive jobs from
+    /// <see cref="JobAsync{TJob, TArgs}"/> or <see cref="Job{TJob, TArgs}"/>, not from this class.
+    /// </summary>
+    public abstract class JobBase<TJob, TArgs>
+    {
+        private protected JobBase()
+        {
+        }
 
         // Synchronous: blocks until the broker has confirmed (inside a batch: only adds the job).
 
@@ -186,79 +196,93 @@ namespace MassiveJobs.Core
     }
 
     /// <summary>
-    /// A job without arguments. See <see cref="JobAsync{TJob, TArgs}"/> for its static publish methods.
+    /// What <see cref="JobAsync{TJob}"/> and <see cref="Job{TJob}"/> (jobs without arguments) share: the static publish
+    /// methods. See <see cref="JobBase{TJob, TArgs}"/>.
     /// </summary>
-    public abstract class JobAsync<TJob> : IJobPerformer
+    public abstract class JobBase<TJob>
     {
-        public abstract Task Perform(CancellationToken cancellationToken);
-
-        Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform(cancellationToken);
+        private protected JobBase()
+        {
+        }
 
         public static void Publish(int? timeoutMs = null)
         {
-            JobAsync<TJob, VoidArgs>.Publish(null!, timeoutMs);
+            JobBase<TJob, VoidArgs>.Publish(null!, timeoutMs);
         }
 
         public static void Publish(TimeSpan runIn, int? timeoutMs = null)
         {
-            JobAsync<TJob, VoidArgs>.Publish(null!, runIn, timeoutMs);
+            JobBase<TJob, VoidArgs>.Publish(null!, runIn, timeoutMs);
         }
 
         public static void Publish(DateTime runAtUtc, int? timeoutMs = null)
         {
-            JobAsync<TJob, VoidArgs>.Publish(null!, runAtUtc, timeoutMs);
+            JobBase<TJob, VoidArgs>.Publish(null!, runAtUtc, timeoutMs);
         }
 
         public static Task PublishAsync(CancellationToken cancellationToken)
         {
-            return JobAsync<TJob, VoidArgs>.PublishAsync(null!, cancellationToken);
+            return JobBase<TJob, VoidArgs>.PublishAsync(null!, cancellationToken);
         }
 
         public static Task PublishAsync(int? timeoutMs = null, CancellationToken cancellationToken = default)
         {
-            return JobAsync<TJob, VoidArgs>.PublishAsync(null!, timeoutMs, cancellationToken);
+            return JobBase<TJob, VoidArgs>.PublishAsync(null!, timeoutMs, cancellationToken);
         }
 
         public static Task PublishAsync(TimeSpan runIn, CancellationToken cancellationToken)
         {
-            return JobAsync<TJob, VoidArgs>.PublishAsync(null!, runIn, cancellationToken);
+            return JobBase<TJob, VoidArgs>.PublishAsync(null!, runIn, cancellationToken);
         }
 
         public static Task PublishAsync(TimeSpan runIn, int? timeoutMs = null, CancellationToken cancellationToken = default)
         {
-            return JobAsync<TJob, VoidArgs>.PublishAsync(null!, runIn, timeoutMs, cancellationToken);
+            return JobBase<TJob, VoidArgs>.PublishAsync(null!, runIn, timeoutMs, cancellationToken);
         }
 
         public static Task PublishAsync(DateTime runAtUtc, CancellationToken cancellationToken)
         {
-            return JobAsync<TJob, VoidArgs>.PublishAsync(null!, runAtUtc, cancellationToken);
+            return JobBase<TJob, VoidArgs>.PublishAsync(null!, runAtUtc, cancellationToken);
         }
 
         public static Task PublishAsync(DateTime runAtUtc, int? timeoutMs = null, CancellationToken cancellationToken = default)
         {
-            return JobAsync<TJob, VoidArgs>.PublishAsync(null!, runAtUtc, timeoutMs, cancellationToken);
+            return JobBase<TJob, VoidArgs>.PublishAsync(null!, runAtUtc, timeoutMs, cancellationToken);
         }
     }
 
-    public abstract class Job<TJob, TArgs>: JobAsync<TJob, TArgs>
+    /// <summary>An asynchronous job with arguments.</summary>
+    public abstract class JobAsync<TJob, TArgs> : JobBase<TJob, TArgs>, IJobPerformer
+    {
+        public abstract Task Perform(TArgs args, CancellationToken cancellationToken);
+
+        Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform((TArgs)args!, cancellationToken);
+    }
+
+    /// <summary>An asynchronous job without arguments.</summary>
+    public abstract class JobAsync<TJob> : JobBase<TJob>, IJobPerformer
+    {
+        public abstract Task Perform(CancellationToken cancellationToken);
+
+        Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform(cancellationToken);
+    }
+
+    /// <summary>
+    /// A synchronous job with arguments. It runs on the thread pool; with an explicit timeout it's abandoned (not cancelled:
+    /// it gets no token) when the timeout passes.
+    /// </summary>
+    public abstract class Job<TJob, TArgs> : JobBase<TJob, TArgs>, ISyncJobPerformer
     {
         public abstract void Perform(TArgs args);
 
-        public override Task Perform(TArgs args, CancellationToken cancellationToken)
-        {
-            Perform(args);
-            return Task.CompletedTask;
-        }
+        void ISyncJobPerformer.Perform(object? args) => Perform((TArgs)args!);
     }
 
-    public abstract class Job<TJob>: JobAsync<TJob>
+    /// <summary>A synchronous job without arguments. See <see cref="Job{TJob, TArgs}"/>.</summary>
+    public abstract class Job<TJob> : JobBase<TJob>, ISyncJobPerformer
     {
         public abstract void Perform();
 
-        public override Task Perform(CancellationToken cancellationToken)
-        {
-            Perform();
-            return Task.CompletedTask;
-        }
+        void ISyncJobPerformer.Perform(object? args) => Perform();
     }
 }

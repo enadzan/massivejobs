@@ -17,7 +17,8 @@ await RemindAbandonedCart.PublishAsync(cartId, TimeSpan.FromMinutes(15));
 ```
 
 A `TimeSpan` is counted from the publisher's clock (`IJobPublisher.TimeProvider`, the system clock unless you register
-another `TimeProvider`). A time in the past runs now.
+another `TimeProvider`). A time in the past runs now. A local `DateTime` (`DateTime.Now`, `DateTimeKind.Local`) is
+converted to UTC; one without a kind (`DateTimeKind.Unspecified`) is taken as UTC.
 
 ## Where the job waits
 

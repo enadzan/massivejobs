@@ -9,6 +9,21 @@ using MassiveJobs.Core.Generated;
 
 namespace MassiveJobs.Core
 {
+    /// <summary>
+    /// A job that ignored its explicit timeout and was abandoned (H2): it counts as failed, but its task keeps running.
+    /// The job's scope must stay alive until <see cref="Ended"/> completes.
+    /// </summary>
+    internal sealed class JobAbandonedException : TimeoutException
+    {
+        public JobAbandonedException(string message, Task ended) : base(message)
+        {
+            Ended = ended;
+        }
+
+        /// <summary>Completes once the abandoned job has ended and been disposed.</summary>
+        public Task Ended { get; }
+    }
+
     public sealed class DefaultJobRunner : IJobRunner
     {
         /// <summary>
@@ -53,7 +68,7 @@ namespace MassiveJobs.Core
             using (var abandonSource = jobInfo.TimeoutMs.HasValue ? new CancellationTokenSource() : null)
             {
                 var abandonAfter = abandonSource != null
-                    ? _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), abandonSource.Token)
+                    ? _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs) + TimeSpan.FromMilliseconds(AbandonGraceMs), abandonSource.Token)
                     : null;
 
                 var task = Invoke(registration.Invoker, job, jobInfo.Args, jobSource.Token);
@@ -67,12 +82,13 @@ namespace MassiveJobs.Core
                         if (completed != task)
                         {
                             abandoned = true;
-                            ObserveAbandoned(task, job, jobInfo);
+                            var ended = ObserveAbandoned(task, job, jobInfo);
 
-                            cancellationToken.ThrowIfCancellationRequested();
-
-                            throw new TimeoutException(
-                                $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.");
+                            // Whoever owns the job's scope keeps it until the abandoned task has ended: the job still
+                            // uses the services it was created with.
+                            throw new JobAbandonedException(
+                                $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.",
+                                ended);
                         }
                     }
 
@@ -115,9 +131,10 @@ namespace MassiveJobs.Core
             return Task.Run(() => { invoker.Perform(job, args, cancellationToken); }, CancellationToken.None);
         }
 
-        private void ObserveAbandoned(Task task, object job, JobInfo jobInfo)
+        // Returns a task that completes once the abandoned job has ended and been disposed.
+        private Task ObserveAbandoned(Task task, object job, JobInfo jobInfo)
         {
-            task.ContinueWith(async t =>
+            return task.ContinueWith(async t =>
             {
                 if (t.IsFaulted)
                 {
@@ -136,7 +153,7 @@ namespace MassiveJobs.Core
                 {
                     Log.AbandonedJobDisposeFailed(_logger, ex, jobInfo.JobType);
                 }
-            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
         }
 
         // M1: jobs are created by the runner, not by the container, so the runner disposes them.

@@ -138,7 +138,9 @@ namespace MassiveJobs.Benchmarks
         }
     }
 
-    public sealed class NoopJob : Job<NoopJob>
+    // Async, like most real jobs (they do I/O), and finishes synchronously: the drain measures the library's overhead
+    // (queues, workers, acks). A sync Job<…> also pays for the thread pool hop that makes its timeout enforceable.
+    public sealed class NoopJob : JobAsync<NoopJob>
     {
         private readonly DrainCounter _counter;
 
@@ -147,9 +149,10 @@ namespace MassiveJobs.Benchmarks
             _counter = counter;
         }
 
-        public override void Perform()
+        public override Task Perform(CancellationToken cancellationToken)
         {
             _counter.Increment();
+            return Task.CompletedTask;
         }
     }
 
