@@ -48,6 +48,33 @@ const features = [
   { icon: 'clock' as const, title: 'Tested on fake time', text: 'The in-memory broker and a <code>FakeTimeProvider</code> run your scheduled jobs, retries and periodic jobs in a test, in milliseconds.', href: docs('testing') },
 ];
 
+const uses = [
+  { title: 'Emails and notifications', text: 'Welcome emails, receipts, push notifications, webhooks to your customers.' },
+  { title: 'Files and documents', text: 'Thumbnails, PDF invoices, exports and imports, video transcoding.' },
+  { title: 'Calls to other systems', text: 'Payment providers, shipping, search indexes: slow or flaky APIs, retried until they answer.' },
+  { title: 'Work that runs later', text: 'A reminder in three days, a trial that ends, a nightly cleanup or report.' },
+  { title: 'Work too big for one request', text: 'Recalculating a million prices: split into jobs, spread over every machine.' },
+];
+
+const timeline = {
+  inline: [
+    { name: 'save order', ms: 30 },
+    { name: 'send email', ms: 800, slow: true },
+    { name: 'render invoice PDF', ms: 1200, slow: true },
+    { name: 'book shipping', ms: 900, slow: true },
+  ],
+  jobs: [
+    { name: 'save order', ms: 30 },
+    { name: 'publish 3 jobs', ms: 10, publish: true },
+  ],
+  background: [
+    { name: 'send email', ms: 800 },
+    { name: 'render invoice PDF', ms: 1200 },
+    { name: 'book shipping', ms: 900 },
+  ],
+};
+const scale = (ms: number) => `${(ms / 2930) * 100}%`;
+
 const lifecycle = [
   { name: 'Published', text: 'confirmed by RabbitMQ' },
   { name: 'Queued', text: 'round robin over 4 queues' },
@@ -96,10 +123,74 @@ const retries = [
     </div>
   </section>
 
-  <section class="section" aria-labelledby="start-title">
+  <section class="section why" aria-labelledby="why-title">
     <div class="container">
       <header class="section-head">
-        <p class="label"><span class="label-num">01</span> Getting started</p>
+        <p class="label"><span class="label-num">01</span> Why background jobs</p>
+        <h2 id="why-title">Answer the request now. Do the slow work later.</h2>
+        <p class="lead">
+          A background job is work your app hands off instead of doing while someone waits: sending the email, rendering the PDF,
+          calling the shipping API. The request saves what it must, publishes a job for the rest, and answers. A worker runs
+          the job a moment later, or at the time you asked for, and tries again if it fails.
+        </p>
+      </header>
+
+      <div class="timelines" aria-label="An order placed with and without background jobs (illustrative times)">
+        <div class="timeline">
+          <p class="timeline-head"><span>Without jobs</span><strong>the customer waits ~2.9 s</strong></p>
+          <div class="lane" aria-hidden="true">
+            {timeline.inline.map((step) => (
+              <span class:list={['bar', { 'bar-slow': step.slow }]} style={`width:${scale(step.ms)}`}>{step.ms >= 100 && <em>{step.name}</em>}</span>
+            ))}
+          </div>
+          <p class="timeline-note">If the shipping API is down, the order fails, though the order itself was fine.</p>
+        </div>
+
+        <div class="timeline">
+          <p class="timeline-head"><span>With jobs</span><strong>the customer waits ~40 ms</strong></p>
+          <div class="lane" aria-hidden="true">
+            {timeline.jobs.map((step) => (
+              <span class:list={['bar', { 'bar-publish': step.publish }]} style={`width:${scale(step.ms)}`} />
+            ))}
+            <span class="lane-done">response sent</span>
+          </div>
+          <div class="lane lane-bg" aria-hidden="true">
+            <span class="lane-label">workers, in parallel</span>
+            {timeline.background.map((step) => (
+              <span class="bar bar-job" style={`width:${scale(step.ms)};margin-left:${scale(40)}`}><em>{step.name}</em></span>
+            ))}
+          </div>
+          <p class="timeline-note">If the shipping API is down, that one job is retried later. The order went through.</p>
+        </div>
+      </div>
+
+      <div class="why-grid">
+        <div>
+          <h3 class="why-sub">What people use them for</h3>
+          <ul class="uses" role="list">
+            {uses.map((use) => (
+              <li><strong>{use.title}</strong><span>{use.text}</span></li>
+            ))}
+          </ul>
+        </div>
+        <aside class="why-not">
+          <h3 class="why-sub">Why not just <code>Task.Run</code>?</h3>
+          <p>A task in memory is gone when the app restarts, crashes or is deployed, nothing retries it when it fails, and it runs only on the machine that started it.</p>
+          <p>A job is a message in RabbitMQ until it has run:</p>
+          <ul role="list">
+            <li>it <strong>survives</strong> restarts and deployments;</li>
+            <li>it's <strong>retried</strong> when it fails, and kept when it keeps failing;</li>
+            <li>it runs on <strong>any machine</strong> with workers, at the pace they set.</li>
+          </ul>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-rule" aria-labelledby="start-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="label"><span class="label-num">02</span> Getting started</p>
         <h2 id="start-title">A job, a line at startup, a publish.</h2>
       </header>
       <ol class="steps" role="list">
@@ -121,7 +212,7 @@ const retries = [
   <section class="section section-rule" aria-labelledby="features-title">
     <div class="container">
       <header class="section-head">
-        <p class="label"><span class="label-num">02</span> Features</p>
+        <p class="label"><span class="label-num">03</span> Features</p>
         <h2 id="features-title">The broker does the waiting. Your apps do the work.</h2>
       </header>
       <div class="features">
@@ -142,7 +233,7 @@ const retries = [
   <section class="section section-rule" aria-labelledby="life-title">
     <div class="container">
       <header class="section-head">
-        <p class="label"><span class="label-num">03</span> Life of a job</p>
+        <p class="label"><span class="label-num">04</span> Life of a job</p>
         <h2 id="life-title">At least once, and never silently dropped.</h2>
         <p class="lead">A job is acknowledged only after it ran. A failure is retried with growing delays, and a job that runs out of retries is kept for you to look at.</p>
       </header>
@@ -181,7 +272,7 @@ const retries = [
   <section class="section" aria-labelledby="status-title">
     <div class="container split">
       <div>
-        <p class="label"><span class="label-num">04</span> Status</p>
+        <p class="label"><span class="label-num">05</span> Status</p>
         <h2 id="status-title">1.0 is on its way.</h2>
         <p class="lead">
           MassiveJobs was first released in 2020. 1.0 rebuilds its core on async RabbitMQ.Client 7, quorum queues and the
