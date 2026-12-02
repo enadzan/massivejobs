@@ -1,0 +1,313 @@
+#nullable enable
+abstract MassiveJobs.Core.Job<TJob, TArgs>.Perform(TArgs args) -> void
+abstract MassiveJobs.Core.Job<TJob>.Perform() -> void
+abstract MassiveJobs.Core.JobAsync<TJob, TArgs>.Perform(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+abstract MassiveJobs.Core.JobAsync<TJob>.Perform(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+const MassiveJobs.Core.DefaultJobRunner.DefaultJobTimeoutMs = 5000 -> int
+const MassiveJobs.Core.MassiveJobsTelemetry.ActivitySourceName = "MassiveJobs" -> string!
+const MassiveJobs.Core.MassiveJobsTelemetry.MeterName = "MassiveJobs" -> string!
+const MassiveJobs.Core.QueueLength.Default = 50000 -> int
+const MassiveJobs.Core.QueueLength.NoLimit = -1 -> int
+MassiveJobs.Core.DefaultJobPublisher
+MassiveJobs.Core.DefaultJobPublisher.DefaultJobPublisher(MassiveJobs.Core.MassiveJobsOptions! options, MassiveJobs.Core.IMessagePublisher! messagePublisher, MassiveJobs.Core.JobRegistry! jobRegistry, MassiveJobs.Core.IJobSerializer! jobSerializer, System.TimeProvider! timeProvider, Microsoft.Extensions.Logging.ILogger<MassiveJobs.Core.DefaultJobPublisher!>! logger) -> void
+MassiveJobs.Core.DefaultJobPublisher.FormatRoutingKey(string! template, int workersCount, ref int workerIndex) -> string!
+MassiveJobs.Core.DefaultJobPublisher.Publish(System.Collections.Generic.IEnumerable<MassiveJobs.Core.JobInfo!>! jobs) -> void
+MassiveJobs.Core.DefaultJobPublisher.PublishAsync(System.Collections.Generic.IEnumerable<MassiveJobs.Core.JobInfo!>! jobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.DefaultJobPublisher.PublishJobsAsync(System.Collections.Generic.IReadOnlyList<MassiveJobs.Core.JobInfo!>! jobs, string! routingKey, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.DefaultJobPublisher.TimeProvider.get -> System.TimeProvider!
+MassiveJobs.Core.DefaultJobRunner
+MassiveJobs.Core.DefaultJobRunner.DefaultJobRunner(Microsoft.Extensions.Logging.ILogger<MassiveJobs.Core.DefaultJobRunner!>! logger, System.TimeProvider! timeProvider, MassiveJobs.Core.JobRegistry! jobs) -> void
+MassiveJobs.Core.DefaultJobRunner.RunJobAsync(MassiveJobs.Core.JobInfo! jobInfo, Microsoft.Extensions.DependencyInjection.IServiceScope! scope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.FailedJob
+MassiveJobs.Core.FailedJob.Body.get -> byte[]!
+MassiveJobs.Core.FailedJob.Error.get -> string?
+MassiveJobs.Core.FailedJob.Headers.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object?>!
+MassiveJobs.Core.FailedJob.Job.get -> MassiveJobs.Core.JobInfo?
+MassiveJobs.Core.FailedJob.JobTag.get -> string?
+MassiveJobs.Core.FailedJob.OriginalQueue.get -> string?
+MassiveJobs.Core.FailedJob.ReadError.get -> string?
+MassiveJobs.Core.Generated.GeneratedJobsAttribute
+MassiveJobs.Core.Generated.GeneratedJobsAttribute.GeneratedJobsAttribute(System.Type! registrar) -> void
+MassiveJobs.Core.Generated.GeneratedJobsAttribute.Registrar.get -> System.Type!
+MassiveJobs.Core.Generated.GeneratedJobsCollector
+MassiveJobs.Core.Generated.GeneratedJobsCollector.Job<TJob>() -> void
+MassiveJobs.Core.Generated.GeneratedJobsCollector.PlainJob<TJob, TArgs>(bool isAsync, System.Func<object!, object!, System.Threading.CancellationToken, object!>! perform) -> void
+MassiveJobs.Core.Generated.IGeneratedJobs
+MassiveJobs.Core.Generated.IGeneratedJobs.Register(MassiveJobs.Core.Generated.GeneratedJobsCollector! jobs) -> void
+MassiveJobs.Core.Generated.JobArgsTypeArgumentAttribute
+MassiveJobs.Core.Generated.JobArgsTypeArgumentAttribute.JobArgsTypeArgumentAttribute() -> void
+MassiveJobs.Core.Generated.JobTypeArgumentAttribute
+MassiveJobs.Core.Generated.JobTypeArgumentAttribute.JobTypeArgumentAttribute() -> void
+MassiveJobs.Core.IFailedJobs
+MassiveJobs.Core.IFailedJobs.CountAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+MassiveJobs.Core.IFailedJobs.PeekAsync(int maxCount = 100, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<MassiveJobs.Core.FailedJob!>!>!
+MassiveJobs.Core.IFailedJobs.PurgeAsync(System.Func<MassiveJobs.Core.FailedJob!, bool>? filter = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+MassiveJobs.Core.IFailedJobs.RequeueAsync(System.Func<MassiveJobs.Core.FailedJob!, bool>? filter = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
+MassiveJobs.Core.IJobPublisher
+MassiveJobs.Core.IJobPublisher.Publish(System.Collections.Generic.IEnumerable<MassiveJobs.Core.JobInfo!>! jobs) -> void
+MassiveJobs.Core.IJobPublisher.PublishAsync(System.Collections.Generic.IEnumerable<MassiveJobs.Core.JobInfo!>! jobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IJobPublisher.TimeProvider.get -> System.TimeProvider!
+MassiveJobs.Core.IJobRunner
+MassiveJobs.Core.IJobRunner.RunJobAsync(MassiveJobs.Core.JobInfo! job, Microsoft.Extensions.DependencyInjection.IServiceScope! scope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IJobSerializer
+MassiveJobs.Core.IJobSerializer.Deserialize(System.ReadOnlySpan<byte> data, System.Type! jobType, System.Type! argsType) -> MassiveJobs.Core.JobInfo!
+MassiveJobs.Core.IJobSerializer.Serialize(MassiveJobs.Core.JobInfo! jobInfo) -> byte[]!
+MassiveJobs.Core.IMessageConsumer
+MassiveJobs.Core.IMessageConsumer.ConnectAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IMessageConsumer.CreateReceiverAsync(string! queueName, MassiveJobs.Core.ReceiverOptions! options, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<MassiveJobs.Core.IMessageReceiver!>!
+MassiveJobs.Core.IMessagePublisher
+MassiveJobs.Core.IMessagePublisher.PublishAsync(string! routingKey, System.Collections.Generic.IReadOnlyList<MassiveJobs.Core.RawMessage!>! messages, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IMessageReceiver
+MassiveJobs.Core.IMessageReceiver.AckAsync(ulong deliveryTag, bool multiple = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IMessageReceiver.Messages.get -> System.Threading.Channels.ChannelReader<MassiveJobs.Core.RawMessage!>!
+MassiveJobs.Core.IMessageReceiver.RejectAsync(ulong deliveryTag, bool requeue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IQueueBrowser
+MassiveJobs.Core.IQueueBrowser.BrowseAsync(string! queueName, int maxCount, System.Func<System.Collections.Generic.IReadOnlyList<MassiveJobs.Core.RawMessage!>!, System.Func<MassiveJobs.Core.RawMessage!, System.Threading.Tasks.Task!>!, System.Threading.Tasks.Task!>! handle, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IQueueBrowser.GetReadyCountAsync(string! queueName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+MassiveJobs.Core.IQueueBrowser.PurgeAsync(string! queueName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+MassiveJobs.Core.IWorkerCoordinator
+MassiveJobs.Core.IWorkerCoordinator.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IWorkerCoordinator.StartJobWorkers() -> void
+MassiveJobs.Core.IWorkerCoordinator.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.IWorkerCoordinator.StopJobWorkers() -> void
+MassiveJobs.Core.Job<TJob, TArgs>
+MassiveJobs.Core.Job<TJob, TArgs>.Job() -> void
+MassiveJobs.Core.Job<TJob>
+MassiveJobs.Core.Job<TJob>.Job() -> void
+MassiveJobs.Core.JobAsync<TJob, TArgs>
+MassiveJobs.Core.JobAsync<TJob, TArgs>.JobAsync() -> void
+MassiveJobs.Core.JobAsync<TJob>
+MassiveJobs.Core.JobAsync<TJob>.JobAsync() -> void
+MassiveJobs.Core.JobBase<TJob, TArgs>
+MassiveJobs.Core.JobBase<TJob>
+MassiveJobs.Core.JobBatch
+MassiveJobs.Core.JobInfo
+MassiveJobs.Core.JobInfo.Args.get -> object?
+MassiveJobs.Core.JobInfo.Args.set -> void
+MassiveJobs.Core.JobInfo.ArgsType.get -> System.Type!
+MassiveJobs.Core.JobInfo.ArgsType.set -> void
+MassiveJobs.Core.JobInfo.Err.get -> string?
+MassiveJobs.Core.JobInfo.Err.set -> void
+MassiveJobs.Core.JobInfo.GroupKey.get -> string?
+MassiveJobs.Core.JobInfo.GroupKey.set -> void
+MassiveJobs.Core.JobInfo.HasErrors.get -> bool
+MassiveJobs.Core.JobInfo.HasErrors.set -> void
+MassiveJobs.Core.JobInfo.JobInfo() -> void
+MassiveJobs.Core.JobInfo.JobType.get -> System.Type!
+MassiveJobs.Core.JobInfo.JobType.set -> void
+MassiveJobs.Core.JobInfo.PeriodicRunInfo.get -> MassiveJobs.Core.PeriodicRunInfo?
+MassiveJobs.Core.JobInfo.PeriodicRunInfo.set -> void
+MassiveJobs.Core.JobInfo.Retries.get -> int?
+MassiveJobs.Core.JobInfo.Retries.set -> void
+MassiveJobs.Core.JobInfo.RunAtUtc.get -> System.DateTime?
+MassiveJobs.Core.JobInfo.RunAtUtc.set -> void
+MassiveJobs.Core.JobInfo.TimeoutMs.get -> int?
+MassiveJobs.Core.JobInfo.TimeoutMs.set -> void
+MassiveJobs.Core.JobInfo.ToImmediateJob() -> MassiveJobs.Core.JobInfo!
+MassiveJobs.Core.JobPublisherExtensions
+MassiveJobs.Core.JobRegistration
+MassiveJobs.Core.JobRegistration.ArgsType.get -> System.Type!
+MassiveJobs.Core.JobRegistration.JobType.get -> System.Type!
+MassiveJobs.Core.JobRegistration.Tag.get -> string!
+MassiveJobs.Core.JobRegistry
+MassiveJobs.Core.JobRegistry.Registrations.get -> System.Collections.Generic.IReadOnlyCollection<MassiveJobs.Core.JobRegistration!>!
+MassiveJobs.Core.JobRegistry.TryGetByTag(string? tag, out MassiveJobs.Core.JobRegistration? registration) -> bool
+MassiveJobs.Core.JobRegistry.TryGetByType(System.Type? jobType, out MassiveJobs.Core.JobRegistration? registration) -> bool
+MassiveJobs.Core.JobTagAttribute
+MassiveJobs.Core.JobTagAttribute.JobTagAttribute(string! tag) -> void
+MassiveJobs.Core.JobTagAttribute.Tag.get -> string!
+MassiveJobs.Core.MassiveJobsBuilder
+MassiveJobs.Core.MassiveJobsBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+MassiveJobs.Core.MassiveJobsBuilder.UseInMemoryBroker(MassiveJobs.Core.Memory.InMemoryMessages? messages = null) -> MassiveJobs.Core.MassiveJobsBuilder!
+MassiveJobs.Core.MassiveJobsBuilder.WithJob<TJob, TArgs>(string? tag = null) -> MassiveJobs.Core.MassiveJobsBuilder!
+MassiveJobs.Core.MassiveJobsBuilder.WithJob<TJob>(string? tag = null) -> MassiveJobs.Core.MassiveJobsBuilder!
+MassiveJobs.Core.MassiveJobsBuilder.WithJobsFromAssembly(System.Reflection.Assembly! assembly) -> MassiveJobs.Core.MassiveJobsBuilder!
+MassiveJobs.Core.MassiveJobsBuilder.WithJobsFromAssemblyOf<T>() -> MassiveJobs.Core.MassiveJobsBuilder!
+MassiveJobs.Core.MassiveJobsHealthCheck
+MassiveJobs.Core.MassiveJobsHealthCheck.CheckHealthAsync(Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult>!
+MassiveJobs.Core.MassiveJobsHealthCheck.MassiveJobsHealthCheck(MassiveJobs.Core.IWorkerCoordinator! coordinator) -> void
+MassiveJobs.Core.MassiveJobsMediator
+MassiveJobs.Core.MassiveJobsMediator.Dispose() -> void
+MassiveJobs.Core.MassiveJobsMediator.Publish(System.Collections.Generic.IEnumerable<MassiveJobs.Core.JobInfo!>! jobs) -> void
+MassiveJobs.Core.MassiveJobsMediator.PublishAsync(System.Collections.Generic.IEnumerable<MassiveJobs.Core.JobInfo!>! jobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.MassiveJobsMediator.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.MassiveJobsMediator.StartJobWorkers() -> void
+MassiveJobs.Core.MassiveJobsMediator.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.MassiveJobsMediator.StopJobWorkers() -> void
+MassiveJobs.Core.MassiveJobsMediator.TimeProvider.get -> System.TimeProvider!
+MassiveJobs.Core.MassiveJobsOptions
+MassiveJobs.Core.MassiveJobsOptions.BatchSize.get -> ushort
+MassiveJobs.Core.MassiveJobsOptions.BatchSize.set -> void
+MassiveJobs.Core.MassiveJobsOptions.FailedQueueName.get -> string!
+MassiveJobs.Core.MassiveJobsOptions.ImmediateQueueNameTemplate.get -> string!
+MassiveJobs.Core.MassiveJobsOptions.ImmediateWorkersCount.get -> int
+MassiveJobs.Core.MassiveJobsOptions.ImmediateWorkersCount.set -> void
+MassiveJobs.Core.MassiveJobsOptions.JsonTypeInfoResolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver?
+MassiveJobs.Core.MassiveJobsOptions.JsonTypeInfoResolver.set -> void
+MassiveJobs.Core.MassiveJobsOptions.LongRunningQueueNameTemplate.get -> string!
+MassiveJobs.Core.MassiveJobsOptions.LongRunningThreshold.get -> System.TimeSpan
+MassiveJobs.Core.MassiveJobsOptions.LongRunningThreshold.set -> void
+MassiveJobs.Core.MassiveJobsOptions.LongRunningWorkersCount.get -> int
+MassiveJobs.Core.MassiveJobsOptions.LongRunningWorkersCount.set -> void
+MassiveJobs.Core.MassiveJobsOptions.MassiveJobsOptions() -> void
+MassiveJobs.Core.MassiveJobsOptions.MaxDegreeOfParallelismPerWorker.get -> int
+MassiveJobs.Core.MassiveJobsOptions.MaxDegreeOfParallelismPerWorker.set -> void
+MassiveJobs.Core.MassiveJobsOptions.MaxQueueLength.get -> int
+MassiveJobs.Core.MassiveJobsOptions.MaxQueueLength.set -> void
+MassiveJobs.Core.MassiveJobsOptions.MaxRetries.get -> int
+MassiveJobs.Core.MassiveJobsOptions.MaxRetries.set -> void
+MassiveJobs.Core.MassiveJobsOptions.NamePrefix.get -> string!
+MassiveJobs.Core.MassiveJobsOptions.NamePrefix.set -> void
+MassiveJobs.Core.MassiveJobsOptions.PeriodicQueueName.get -> string!
+MassiveJobs.Core.MassiveJobsOptions.PeriodicSeedInterval.get -> System.TimeSpan
+MassiveJobs.Core.MassiveJobsOptions.PeriodicSeedInterval.set -> void
+MassiveJobs.Core.MassiveJobsOptions.PublishBatchSize.get -> ushort
+MassiveJobs.Core.MassiveJobsOptions.PublishBatchSize.set -> void
+MassiveJobs.Core.MassiveJobsOptions.ShutdownTimeout.get -> System.TimeSpan
+MassiveJobs.Core.MassiveJobsOptions.ShutdownTimeout.set -> void
+MassiveJobs.Core.MassiveJobsOptions.StartWorkers.get -> bool
+MassiveJobs.Core.MassiveJobsOptions.StartWorkers.set -> void
+MassiveJobs.Core.MassiveJobsOptions.UnknownJobTimeout.get -> System.TimeSpan
+MassiveJobs.Core.MassiveJobsOptions.UnknownJobTimeout.set -> void
+MassiveJobs.Core.MassiveJobsTelemetry
+MassiveJobs.Core.Memory.InMemoryMessageConsumer
+MassiveJobs.Core.Memory.InMemoryMessageConsumer.ConnectAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.Memory.InMemoryMessageConsumer.CreateReceiverAsync(string! queueName, MassiveJobs.Core.ReceiverOptions! options, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<MassiveJobs.Core.IMessageReceiver!>!
+MassiveJobs.Core.Memory.InMemoryMessageConsumer.Dispose() -> void
+MassiveJobs.Core.Memory.InMemoryMessageConsumer.InMemoryMessageConsumer(MassiveJobs.Core.MassiveJobsOptions! options, MassiveJobs.Core.Memory.InMemoryMessages! messages, Microsoft.Extensions.Logging.ILoggerFactory! loggerFactory) -> void
+MassiveJobs.Core.Memory.InMemoryMessagePublisher
+MassiveJobs.Core.Memory.InMemoryMessagePublisher.Dispose() -> void
+MassiveJobs.Core.Memory.InMemoryMessagePublisher.GetJobCount(string! queueName) -> int
+MassiveJobs.Core.Memory.InMemoryMessagePublisher.InMemoryMessagePublisher(MassiveJobs.Core.MassiveJobsOptions! options, MassiveJobs.Core.Memory.InMemoryMessages! messages) -> void
+MassiveJobs.Core.Memory.InMemoryMessagePublisher.PublishAsync(string! routingKey, System.Collections.Generic.IReadOnlyList<MassiveJobs.Core.RawMessage!>! messages, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.Memory.InMemoryMessages
+MassiveJobs.Core.Memory.InMemoryMessages.Dispose() -> void
+MassiveJobs.Core.Memory.InMemoryMessages.EnqueueMessage(string! routingKey, MassiveJobs.Core.RawMessage! rawMessage, int maxQueueLength) -> void
+MassiveJobs.Core.Memory.InMemoryMessages.GetCount() -> int
+MassiveJobs.Core.Memory.InMemoryMessages.GetCount(string! queueName) -> int
+MassiveJobs.Core.Memory.InMemoryMessages.InMemoryMessages(System.TimeProvider? timeProvider = null) -> void
+MassiveJobs.Core.Memory.InMemoryQueueBrowser
+MassiveJobs.Core.Memory.InMemoryQueueBrowser.BrowseAsync(string! queueName, int maxCount, System.Func<System.Collections.Generic.IReadOnlyList<MassiveJobs.Core.RawMessage!>!, System.Func<MassiveJobs.Core.RawMessage!, System.Threading.Tasks.Task!>!, System.Threading.Tasks.Task!>! handle, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+MassiveJobs.Core.Memory.InMemoryQueueBrowser.GetReadyCountAsync(string! queueName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+MassiveJobs.Core.Memory.InMemoryQueueBrowser.InMemoryQueueBrowser(MassiveJobs.Core.MassiveJobsOptions! options, MassiveJobs.Core.Memory.InMemoryMessages! messages) -> void
+MassiveJobs.Core.Memory.InMemoryQueueBrowser.PurgeAsync(string! queueName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+MassiveJobs.Core.PeriodicJobAttribute
+MassiveJobs.Core.PeriodicJobAttribute.Config.get -> string?
+MassiveJobs.Core.PeriodicJobAttribute.Config.set -> void
+MassiveJobs.Core.PeriodicJobAttribute.CronExpression.get -> string?
+MassiveJobs.Core.PeriodicJobAttribute.Id.get -> string!
+MassiveJobs.Core.PeriodicJobAttribute.IntervalSeconds.get -> int
+MassiveJobs.Core.PeriodicJobAttribute.PeriodicJobAttribute(string! id, int intervalSeconds) -> void
+MassiveJobs.Core.PeriodicJobAttribute.PeriodicJobAttribute(string! id, string! cronExpression) -> void
+MassiveJobs.Core.PeriodicJobAttribute.TimeoutMs.get -> int
+MassiveJobs.Core.PeriodicJobAttribute.TimeoutMs.set -> void
+MassiveJobs.Core.PeriodicJobAttribute.TimeZone.get -> string?
+MassiveJobs.Core.PeriodicJobAttribute.TimeZone.set -> void
+MassiveJobs.Core.PeriodicRunInfo
+MassiveJobs.Core.PeriodicRunInfo.CronExpression.get -> string?
+MassiveJobs.Core.PeriodicRunInfo.CronExpression.set -> void
+MassiveJobs.Core.PeriodicRunInfo.IntervalSeconds.get -> int
+MassiveJobs.Core.PeriodicRunInfo.IntervalSeconds.set -> void
+MassiveJobs.Core.PeriodicRunInfo.PeriodicRunInfo() -> void
+MassiveJobs.Core.PeriodicRunInfo.RunTimeUtc.get -> System.DateTime
+MassiveJobs.Core.PeriodicRunInfo.RunTimeUtc.set -> void
+MassiveJobs.Core.PeriodicRunInfo.TimeZoneId.get -> string?
+MassiveJobs.Core.PeriodicRunInfo.TimeZoneId.set -> void
+MassiveJobs.Core.PeriodicRunInfo.Version.get -> string!
+MassiveJobs.Core.PeriodicRunInfo.Version.set -> void
+MassiveJobs.Core.QueueLength
+MassiveJobs.Core.RawMessage
+MassiveJobs.Core.RawMessage.Body -> byte[]!
+MassiveJobs.Core.RawMessage.DeliverAtUtc -> System.DateTime?
+MassiveJobs.Core.RawMessage.DeliveryTag -> ulong
+MassiveJobs.Core.RawMessage.Headers -> System.Collections.Generic.IDictionary<string!, object?>?
+MassiveJobs.Core.RawMessage.IsPersistent -> bool
+MassiveJobs.Core.RawMessage.RawMessage() -> void
+MassiveJobs.Core.RawMessage.TypeTag -> string?
+MassiveJobs.Core.ReceiverLostException
+MassiveJobs.Core.ReceiverLostException.ReceiverLostException(string! message, System.Exception? innerException = null) -> void
+MassiveJobs.Core.ReceiverOptions
+MassiveJobs.Core.ReceiverOptions.PrefetchCount.get -> ushort
+MassiveJobs.Core.ReceiverOptions.PrefetchCount.set -> void
+MassiveJobs.Core.ReceiverOptions.ReceiverOptions() -> void
+MassiveJobs.Core.RetryTimeGenerator
+MassiveJobs.Core.Serialization.DefaultSerializer
+MassiveJobs.Core.Serialization.DefaultSerializer.DefaultSerializer(System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? resolver = null) -> void
+MassiveJobs.Core.Serialization.DefaultSerializer.Deserialize(System.ReadOnlySpan<byte> data, System.Type! jobType, System.Type! argsType) -> MassiveJobs.Core.JobInfo!
+MassiveJobs.Core.Serialization.DefaultSerializer.Serialize(MassiveJobs.Core.JobInfo! jobInfo) -> byte[]!
+MassiveJobs.Core.VoidArgs
+MassiveJobs.Core.VoidArgs.VoidArgs() -> void
+Microsoft.Extensions.DependencyInjection.MassiveJobsServiceCollectionExtensions
+override MassiveJobs.Core.JobRegistration.ToString() -> string!
+readonly MassiveJobs.Core.DefaultJobPublisher.JobRegistry -> MassiveJobs.Core.JobRegistry!
+readonly MassiveJobs.Core.DefaultJobPublisher.JobSerializer -> MassiveJobs.Core.IJobSerializer!
+readonly MassiveJobs.Core.DefaultJobPublisher.Logger -> Microsoft.Extensions.Logging.ILogger<MassiveJobs.Core.DefaultJobPublisher!>!
+readonly MassiveJobs.Core.DefaultJobPublisher.MessagePublisher -> MassiveJobs.Core.IMessagePublisher!
+readonly MassiveJobs.Core.DefaultJobPublisher.Options -> MassiveJobs.Core.MassiveJobsOptions!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.Publish(TArgs args, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob, TArgs>.Publish(TArgs args, MassiveJobs.Core.IJobPublisher! publisher, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob, TArgs>.Publish(TArgs args, System.DateTime runAtUtc, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob, TArgs>.Publish(TArgs args, System.DateTime runAtUtc, MassiveJobs.Core.IJobPublisher! publisher, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob, TArgs>.Publish(TArgs args, System.TimeSpan runIn, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob, TArgs>.Publish(TArgs args, System.TimeSpan runIn, MassiveJobs.Core.IJobPublisher! publisher, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, MassiveJobs.Core.IJobPublisher! publisher, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, MassiveJobs.Core.IJobPublisher! publisher, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.DateTime runAtUtc, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.DateTime runAtUtc, MassiveJobs.Core.IJobPublisher! publisher, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.DateTime runAtUtc, MassiveJobs.Core.IJobPublisher! publisher, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.DateTime runAtUtc, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.TimeSpan runIn, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.TimeSpan runIn, MassiveJobs.Core.IJobPublisher! publisher, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.TimeSpan runIn, MassiveJobs.Core.IJobPublisher! publisher, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob, TArgs>.PublishAsync(TArgs args, System.TimeSpan runIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob>.Publish(int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob>.Publish(System.DateTime runAtUtc, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob>.Publish(System.TimeSpan runIn, int? timeoutMs = null) -> void
+static MassiveJobs.Core.JobBase<TJob>.PublishAsync(int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob>.PublishAsync(System.DateTime runAtUtc, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob>.PublishAsync(System.DateTime runAtUtc, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob>.PublishAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob>.PublishAsync(System.TimeSpan runIn, int? timeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBase<TJob>.PublishAsync(System.TimeSpan runIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBatch.Do(System.Action! action) -> void
+static MassiveJobs.Core.JobBatch.Do(System.Action! action, MassiveJobs.Core.IJobPublisher! publisher) -> void
+static MassiveJobs.Core.JobBatch.DoAsync(System.Func<System.Threading.Tasks.Task!>! action, MassiveJobs.Core.IJobPublisher! publisher, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobBatch.DoAsync(System.Func<System.Threading.Tasks.Task!>! action, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobInfo.For<TJob, TJobArgs>(TJobArgs? jobArgs, string? groupKey = null, int? jobTimeoutMs = null, MassiveJobs.Core.PeriodicRunInfo? periodicRunInfo = null) -> MassiveJobs.Core.JobInfo!
+static MassiveJobs.Core.JobInfo.For<TJob, TJobArgs>(TJobArgs? jobArgs, System.DateTime? runAtUtc, string? groupKey = null, int? jobTimeoutMs = null, MassiveJobs.Core.PeriodicRunInfo? periodicRunInfo = null) -> MassiveJobs.Core.JobInfo!
+static MassiveJobs.Core.JobPublisherExtensions.Publish(this MassiveJobs.Core.IJobPublisher! publisher, MassiveJobs.Core.JobInfo! jobInfo) -> void
+static MassiveJobs.Core.JobPublisherExtensions.Publish<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, System.Collections.Generic.IEnumerable<TArgs>! jobArgs, System.DateTime? runAtUtc = null, int? jobTimeoutMs = null) -> void
+static MassiveJobs.Core.JobPublisherExtensions.Publish<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, System.Collections.Generic.IEnumerable<TArgs>! jobArgs, System.TimeSpan runIn, int? jobTimeoutMs = null) -> void
+static MassiveJobs.Core.JobPublisherExtensions.Publish<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, TArgs jobArgs, System.DateTime? runAtUtc = null, int? jobTimeoutMs = null) -> void
+static MassiveJobs.Core.JobPublisherExtensions.Publish<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, TArgs jobArgs, System.TimeSpan runIn, int? jobTimeoutMs = null) -> void
+static MassiveJobs.Core.JobPublisherExtensions.Publish<TJob>(this MassiveJobs.Core.IJobPublisher! publisher, System.DateTime? runAtUtc = null, int? jobTimeoutMs = null) -> void
+static MassiveJobs.Core.JobPublisherExtensions.Publish<TJob>(this MassiveJobs.Core.IJobPublisher! publisher, System.TimeSpan runIn, int? jobTimeoutMs = null) -> void
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync(this MassiveJobs.Core.IJobPublisher! publisher, MassiveJobs.Core.JobInfo! jobInfo, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, System.Collections.Generic.IEnumerable<TArgs>! jobArgs, System.DateTime? runAtUtc = null, int? jobTimeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, System.Collections.Generic.IEnumerable<TArgs>! jobArgs, System.DateTime? runAtUtc, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, System.Collections.Generic.IEnumerable<TArgs>! jobArgs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, System.Collections.Generic.IEnumerable<TArgs>! jobArgs, System.TimeSpan runIn, int? jobTimeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, System.Collections.Generic.IEnumerable<TArgs>! jobArgs, System.TimeSpan runIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, TArgs jobArgs, System.DateTime? runAtUtc = null, int? jobTimeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, TArgs jobArgs, System.DateTime? runAtUtc, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, TArgs jobArgs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, TArgs jobArgs, System.TimeSpan runIn, int? jobTimeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob, TArgs>(this MassiveJobs.Core.IJobPublisher! publisher, TArgs jobArgs, System.TimeSpan runIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob>(this MassiveJobs.Core.IJobPublisher! publisher, System.DateTime? runAtUtc = null, int? jobTimeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob>(this MassiveJobs.Core.IJobPublisher! publisher, System.DateTime? runAtUtc, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob>(this MassiveJobs.Core.IJobPublisher! publisher, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob>(this MassiveJobs.Core.IJobPublisher! publisher, System.TimeSpan runIn, int? jobTimeoutMs = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.PublishAsync<TJob>(this MassiveJobs.Core.IJobPublisher! publisher, System.TimeSpan runIn, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.JobPublisherExtensions.RescheduleJobAsync(this MassiveJobs.Core.IJobPublisher! publisher, MassiveJobs.Core.JobInfo! jobInfo, System.Exception! ex, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static MassiveJobs.Core.MassiveJobsMediator.DefaultInstance.get -> MassiveJobs.Core.MassiveJobsMediator!
+static MassiveJobs.Core.MassiveJobsMediator.Deinitialize() -> void
+static MassiveJobs.Core.MassiveJobsMediator.Deinitialize(MassiveJobs.Core.MassiveJobsMediator? mediator) -> void
+static MassiveJobs.Core.MassiveJobsMediator.Initialize(System.IServiceProvider! serviceProvider) -> MassiveJobs.Core.MassiveJobsMediator!
+static MassiveJobs.Core.MassiveJobsMediator.IsInitialized.get -> bool
+static MassiveJobs.Core.RetryTimeGenerator.GetNextRetryTime(int retryCount, System.DateTime fromUtc) -> System.DateTime
+static Microsoft.Extensions.DependencyInjection.MassiveJobsServiceCollectionExtensions.AddMassiveJobs(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<MassiveJobs.Core.MassiveJobsOptions!>? configure = null) -> MassiveJobs.Core.MassiveJobsBuilder!
+static readonly MassiveJobs.Core.MassiveJobsHealthCheck.UnhealthyAfter -> System.TimeSpan
+virtual MassiveJobs.Core.DefaultJobPublisher.Dispose() -> void
+virtual MassiveJobs.Core.DefaultJobPublisher.GetRoutingKey(MassiveJobs.Core.JobInfo! jobInfo) -> string!

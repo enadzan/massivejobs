@@ -159,7 +159,7 @@ namespace MassiveJobs.Core
         {
             if (_runTask == null) return;
 
-            _stopSource!.Cancel();
+            await _stopSource!.CancelAsync().ConfigureAwait(false);
             try
             {
                 await _runTask.ConfigureAwait(false);

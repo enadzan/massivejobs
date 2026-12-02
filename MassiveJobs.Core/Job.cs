@@ -10,7 +10,9 @@ namespace MassiveJobs.Core
     /// </summary>
     internal interface IJobPerformer
     {
+#pragma warning disable VSTHRD200 // Perform is the job's method, as in the sync Job<…>
         Task Perform(object? args, CancellationToken cancellationToken);
+#pragma warning restore VSTHRD200
     }
 
     /// <summary>
@@ -244,17 +246,23 @@ namespace MassiveJobs.Core
     }
 
     /// <summary>An asynchronous job with arguments.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0022", Justification = "Jobs derive from Job and JobAsync; JobBase's private protected constructor keeps everything else out.")]
     public abstract class JobAsync<TJob, TArgs> : JobBase<TJob, TArgs>, IJobPerformer
     {
+#pragma warning disable VSTHRD200 // Perform is the job's method, as in the sync Job<…>
         public abstract Task Perform(TArgs args, CancellationToken cancellationToken);
+#pragma warning restore VSTHRD200
 
         Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform((TArgs)args!, cancellationToken);
     }
 
     /// <summary>An asynchronous job without arguments.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0022", Justification = "Jobs derive from Job and JobAsync; JobBase's private protected constructor keeps everything else out.")]
     public abstract class JobAsync<TJob> : JobBase<TJob>, IJobPerformer
     {
+#pragma warning disable VSTHRD200 // Perform is the job's method, as in the sync Job<…>
         public abstract Task Perform(CancellationToken cancellationToken);
+#pragma warning restore VSTHRD200
 
         Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform(cancellationToken);
     }
@@ -263,6 +271,7 @@ namespace MassiveJobs.Core
     /// A synchronous job with arguments. It runs on the thread pool; with an explicit timeout it's abandoned (not cancelled:
     /// it gets no token) when the timeout passes.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0022", Justification = "Jobs derive from Job and JobAsync; JobBase's private protected constructor keeps everything else out.")]
     public abstract class Job<TJob, TArgs> : JobBase<TJob, TArgs>, ISyncJobPerformer
     {
         public abstract void Perform(TArgs args);
@@ -271,6 +280,7 @@ namespace MassiveJobs.Core
     }
 
     /// <summary>A synchronous job without arguments. See <see cref="Job{TJob, TArgs}"/>.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0022", Justification = "Jobs derive from Job and JobAsync; JobBase's private protected constructor keeps everything else out.")]
     public abstract class Job<TJob> : JobBase<TJob>, ISyncJobPerformer
     {
         public abstract void Perform();

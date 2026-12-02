@@ -180,7 +180,9 @@ namespace MassiveJobs.Core.Memory
                     {
                         // Taken before Take, so a message that arrives in between still completes it: everything that makes
                         // a message ready (enqueue, delayed delivery, requeue) signals the queue.
+#pragma warning disable VSTHRD002 // the pump's own dedicated thread (see the constructor)
                         waitTask.Wait(token);
+#pragma warning restore VSTHRD002
                         continue;
                     }
 
@@ -264,8 +266,10 @@ namespace MassiveJobs.Core.Memory
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-            _stopSource.Cancel();
+            await _stopSource.CancelAsync().ConfigureAwait(false);
+#pragma warning disable VSTHRD003 // the pump this receiver started
             await _pumpTask.ConfigureAwait(false);
+#pragma warning restore VSTHRD003
 
             _channel.Writer.TryComplete();
 

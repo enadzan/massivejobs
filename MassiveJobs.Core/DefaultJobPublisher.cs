@@ -55,7 +55,9 @@ namespace MassiveJobs.Core
         {
             // Sync-over-async by design (documented on IJobPublisher.Publish). Library code uses ConfigureAwait(false)
             // throughout, so this doesn't deadlock under a SynchronizationContext.
+#pragma warning disable VSTHRD002 // a documented sync wrapper
             PublishAsync(jobs).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
         }
 
         // Every publish passes here: the static API, the extension methods, batches and retries.

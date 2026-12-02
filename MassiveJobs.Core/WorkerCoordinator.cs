@@ -94,11 +94,13 @@ namespace MassiveJobs.Core
             }
         }
 
+#pragma warning disable VSTHRD002 // documented sync wrappers
         // Starting doesn't do I/O (workers connect in the background), so blocking here is short.
         public void StartJobWorkers() => StartAsync().GetAwaiter().GetResult();
 
         // Sync-over-async by design: callers expect the workers to be stopped when this returns.
         public void StopJobWorkers() => StopAsync().GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
 
         /// <summary>
         /// Stops the workers without waiting for running jobs: they're cancelled at once (and redelivered).
@@ -108,7 +110,9 @@ namespace MassiveJobs.Core
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
             // The semaphore isn't disposed: a late Stop from another owner (e.g. the static mediator) must still work.
+#pragma warning disable VSTHRD002 // a documented sync wrapper
             StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
         }
 
         private CancellationTokenSource CreateShutdownTimeoutSource()
