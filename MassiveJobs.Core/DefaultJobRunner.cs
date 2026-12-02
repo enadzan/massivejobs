@@ -51,7 +51,9 @@ namespace MassiveJobs.Core
                         // An explicit timeout is enforced (H2): a job that ignores its cancellation token is abandoned
                         // and counts as failed, so it doesn't block a worker slot forever. The job's task keeps
                         // running in the background; only cooperative cancellation actually stops it.
-                        using (var delaySource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                        // Not linked to cancellationToken: a job cancelled by the shutdown is awaited like any other
+                        // (the worker decides how long to wait), not left running while it's disposed.
+                        using (var delaySource = new CancellationTokenSource())
                         {
                             // Grace period, so a job that honours cancellation right at the timeout isn't abandoned.
                             var delay = _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), delaySource.Token);
@@ -60,10 +62,10 @@ namespace MassiveJobs.Core
 
                             if (completed != task)
                             {
-                                cancellationToken.ThrowIfCancellationRequested();
-
                                 abandoned = true;
                                 ObserveAbandoned(task, job, jobInfo);
+
+                                cancellationToken.ThrowIfCancellationRequested();
 
                                 throw new TimeoutException(
                                     $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.");

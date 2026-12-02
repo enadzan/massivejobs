@@ -231,7 +231,14 @@ hosting, failed jobs, observability, trimming.
   defaults stay: RabbitMQ accepts guest only from localhost). `Core.Hosting` and `RabbitMqBroker.Hosting` folded into Core
   and RabbitMqBroker: 2 packages. `JobsBuilder` removed. Tests: a real host (`HostingTests`), configuration binding,
   validation, connection strings.
-- **Hosting:** stop drains running jobs within the host's shutdown timeout.
+- **Graceful stop** ✅. Stopping takes no new jobs and lets the running ones finish, like XactJobs: for
+  `MassiveJobsOptions.ShutdownTimeout` (default 20 s, so that with the 5 s below it fits the host's default 30 s) or until
+  the host's stop token is cancelled. Then the jobs still running are cancelled and the workers wait at most 5 s more
+  (`Worker.JobCancellationTimeout`); a job that ignores cancellation is left behind with its message unacknowledged.
+  A job cancelled by the shutdown isn't a failure whatever it throws (no retry counted; the message is redelivered).
+  Received messages that weren't started are redelivered when the receiver closes. Dispose (coordinator, mediator)
+  cancels at once. Found on the way: the runner disposed a job with an explicit timeout while it was still running when
+  the worker stopped. Tests on the fake clock (`ShutdownTests`) plus a real host (`HostingTests`).
 - **Failed jobs:** `IFailedJobs` (peek, requeue, purge) over the failed queue (M6). `MaxRetries` and the long-running threshold
   become options (M5).
 - **Observability:** `ActivitySource("MassiveJobs")` with W3C trace context in message headers; `Meter("MassiveJobs")`

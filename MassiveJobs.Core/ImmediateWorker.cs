@@ -38,18 +38,19 @@ namespace MassiveJobs.Core
 
         private int AckThreshold { get; }
 
-        protected override async Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken)
+        protected override async Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken, CancellationToken jobsToken)
         {
             var batcher = new AckBatcher(receiver, AckThreshold, TimeProvider);
 
-            // Cancelled when a consumer loop fails, so the others stop taking new messages. Jobs that are already
-            // running keep stoppingToken and finish (and are acknowledged) before the receiver is disposed.
+            // Cancelled when the worker stops or a consumer loop fails: the loops stop taking new messages. Jobs that are
+            // already running keep jobsToken and finish (and are acknowledged) before the receiver is disposed; messages
+            // received but not started are redelivered.
             using (var processingSource = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
             {
                 var parallelism = Math.Max(1, Options.MaxDegreeOfParallelismPerWorker);
 
                 var loops = Enumerable.Range(0, parallelism)
-                    .Select(_ => Task.Run(() => ConsumeAsync(receiver, batcher, processingSource, stoppingToken), CancellationToken.None))
+                    .Select(_ => Task.Run(() => ConsumeAsync(receiver, batcher, processingSource, jobsToken), CancellationToken.None))
                     .ToList();
 
                 try
@@ -71,7 +72,7 @@ namespace MassiveJobs.Core
             }
         }
 
-        private async Task ConsumeAsync(IMessageReceiver receiver, AckBatcher batcher, CancellationTokenSource processingSource, CancellationToken stoppingToken)
+        private async Task ConsumeAsync(IMessageReceiver receiver, AckBatcher batcher, CancellationTokenSource processingSource, CancellationToken jobsToken)
         {
             var reader = receiver.Messages;
             var token = processingSource.Token;
@@ -82,7 +83,7 @@ namespace MassiveJobs.Core
                 {
                     while (!token.IsCancellationRequested && batcher.TryTake(reader, out var message))
                     {
-                        await HandleAsync(receiver, batcher, message, stoppingToken).ConfigureAwait(false);
+                        await HandleAsync(receiver, batcher, message, jobsToken).ConfigureAwait(false);
                     }
 
                     // Nothing to run right now: acknowledge what's finished, so it isn't held while the queue is idle.
@@ -99,11 +100,11 @@ namespace MassiveJobs.Core
             }
         }
 
-        private async Task HandleAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken stoppingToken)
+        private async Task HandleAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken jobsToken)
         {
             if (HasUnknownTag(message))
             {
-                await HandleUnknownTagAsync(receiver, batcher, message, stoppingToken).ConfigureAwait(false);
+                await HandleUnknownTagAsync(receiver, batcher, message, jobsToken).ConfigureAwait(false);
                 return;
             }
 
@@ -111,7 +112,7 @@ namespace MassiveJobs.Core
             {
                 if (!TryDeserializeJob(message, scope, out var job, out var error))
                 {
-                    await MoveToFailedQueueAsync(receiver, message, error, stoppingToken).ConfigureAwait(false);
+                    await MoveToFailedQueueAsync(receiver, message, error, jobsToken).ConfigureAwait(false);
                     batcher.Settled(message.DeliveryTag);
                     return;
                 }
@@ -119,11 +120,14 @@ namespace MassiveJobs.Core
                 try
                 {
                     var jobRunner = scope.ServiceProvider.GetRequiredService<IJobRunner>();
-                    await jobRunner.RunJobAsync(job, scope, stoppingToken).ConfigureAwait(false);
+                    await RunJobAsync(jobRunner, job, scope, jobsToken).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                catch (Exception ex) when (jobsToken.IsCancellationRequested)
                 {
-                    // The worker is stopping. The message isn't acknowledged, so the job is redelivered.
+                    // Cancelled by the shutdown. Whatever it threw (a cancelled database command, say, throws the
+                    // provider's own exception), it's not a failure: no retry is counted. The message isn't acknowledged,
+                    // so the job runs again.
+                    Logger.LogInformation("Job {JobType} was cancelled by the shutdown ({Error}); it will run again", job.JobType, ex.GetSummary());
                     return;
                 }
                 catch (Exception ex)
@@ -157,7 +161,7 @@ namespace MassiveJobs.Core
         /// tag has been unknown for <see cref="MassiveJobsOptions.UnknownJobTimeout"/>, it goes to the failed queue.
         /// Republished rather than rejected: a requeue would come straight back, and count toward the delivery limit.
         /// </summary>
-        private async Task HandleUnknownTagAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken stoppingToken)
+        private async Task HandleUnknownTagAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken jobsToken)
         {
             var now = TimeProvider.UtcNow();
             var since = GetUnknownSince(message) ?? now;
@@ -167,7 +171,7 @@ namespace MassiveJobs.Core
             if (unknownFor >= timeout)
             {
                 await MoveToFailedQueueAsync(receiver, message,
-                    $"Job tag '{message.TypeTag}' isn't registered (unknown for {unknownFor})", stoppingToken).ConfigureAwait(false);
+                    $"Job tag '{message.TypeTag}' isn't registered (unknown for {unknownFor})", jobsToken).ConfigureAwait(false);
                 batcher.Settled(message.DeliveryTag);
                 return;
             }

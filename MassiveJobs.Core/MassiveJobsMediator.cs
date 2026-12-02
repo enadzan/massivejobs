@@ -105,13 +105,16 @@ namespace MassiveJobs.Core
         }
 
         /// <summary>
-        /// Stops the workers. The coordinator itself belongs to the container and is disposed with it.
+        /// Stops the workers without waiting for running jobs: they're cancelled at once, and their messages redelivered
+        /// (<see cref="StopAsync"/> lets them finish first). The coordinator itself belongs to the container and is
+        /// disposed with it.
         /// </summary>
         public virtual void Dispose()
         {
             try
             {
-                Workers?.StopJobWorkers();
+                // Sync-over-async, like StopJobWorkers: Dispose must return with the workers stopped.
+                Workers?.StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
             }
             catch (ObjectDisposedException)
             {

@@ -88,6 +88,15 @@ namespace MassiveJobs.Core
         /// </summary>
         public TimeSpan UnknownJobTimeout { get; set; } = TimeSpan.FromMinutes(30);
 
+        /// <summary>
+        /// When the workers stop (the host stops), how long running jobs get to finish. The workers take no new jobs
+        /// meanwhile. Then the jobs still running are cancelled, and the workers wait at most 5 s more for them; their
+        /// messages are redelivered, and no retry is counted. Make it fit, with those 5 s, in the host's shutdown timeout
+        /// (<c>HostOptions.ShutdownTimeout</c>, 30 s by default): when the host's own timeout is over first, the jobs are
+        /// cancelled then. Default 20 s.
+        /// </summary>
+        public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(20);
+
         internal const int DefaultBatchSize = 200;
 
         internal int GetBatchSize(bool longRunning)

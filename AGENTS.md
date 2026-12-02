@@ -87,7 +87,7 @@ dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll dra
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 88/88 on net10.0 and net11.0, about 9 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 96/96 on net10.0 and net11.0, about 9 s per TFM.
 `MassiveJobs.RabbitMqBroker.Tests` 15/15 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
@@ -149,6 +149,11 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
   Worker (internal, one per queue): IMessageConsumer.CreateReceiverAsync -> ProcessAsync(receiver).
     Receiver lost (channel closed, consumer cancelled, connection gone) or processing failed
     -> dispose receiver (unacked messages are redelivered) -> restart THIS worker after 1..60 s backoff.
+    Stop (StopAsync, the host's stop): two tokens. The stopping token ends the reading at once; running jobs keep the
+    jobs token and finish, are acked, then the receiver is disposed (received, not started: redelivered). The jobs token
+    is cancelled after ShutdownTimeout (20 s) or when StopAsync's token is (the host's timeout); then the worker waits at
+    most 5 s more (JobCancellationTimeout) and leaves jobs that ignore cancellation behind. Any exception from a job once
+    the jobs token is cancelled = cancelled by the shutdown: not acked, no retry. Dispose = stop with a cancelled token.
   ImmediateWorker (immediate + long-running): prefetch = batch (BatchSize, default 200; long-running: 2 x parallelism),
     MaxDegreeOfParallelismPerWorker async loops over receiver.Messages, no barrier between batches.
     Per message: tag not registered -> republish delayed (5 s..1 min, header massivejobs-unknown-since) + ack, after
@@ -208,7 +213,7 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
    `TimeProvider` from DI (never `DateTime.UtcNow`, `Task.Delay(ms)`, `Stopwatch` or `new CancellationTokenSource(ms)`);
    `TimeProviderExtensions` has the helpers that work on netstandard2.0 too.
 5. **Don't add sync-over-async.** The only allowed spots are the documented sync wrappers (`IJobPublisher.Publish`,
-   `IWorkerCoordinator.StartJobWorkers/StopJobWorkers`, `JobBatch.Do`, sync `Dispose` of the RabbitMQ broker). Every `await` in
+   `IWorkerCoordinator.StartJobWorkers/StopJobWorkers`, `JobBatch.Do`, sync `Dispose` of the RabbitMQ broker, of `WorkerCoordinator` and of `MassiveJobsMediator`). Every `await` in
    library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the four library projects, so a missing one is a
    build warning (an error in CI).
 6. **Logging:** use message templates (`LogError(ex, "Failed running job {JobType}", …)`), not string interpolation.
@@ -227,6 +232,10 @@ Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4,
   Apps whose workers share queues must register the same jobs, or a job bounces (delayed) until an app that knows it gets it.
 - Timeouts are enforced only for jobs published **with** an explicit timeout; the default 5 s timeout is cooperative only.
   An abandoned job's task keeps running until it observes cancellation.
+- Stopping waits for running jobs (`ShutdownTimeout`, then 5 s after cancelling them). Make the shutdown fit the host's
+  `HostOptions.ShutdownTimeout`, which cancels the jobs earlier. A job that ignores cancellation outlives the stop; its
+  message is redelivered when the connection closes, so it can run twice. Never let a shutdown cancellation count as a
+  failed attempt (no retry, no failed queue).
 - Delayed delivery needs **quorum queues on RabbitMQ 4.4+**. A classic queue, or a quorum queue on an older RabbitMQ, ignores
   `x-opt-delivery-time` silently and delivers at once; the broker checks the server version at connect and refuses < 4.4.
 - Periodic de-duplication lives in the active periodic consumer's memory (last run time per id). After a failover or worker

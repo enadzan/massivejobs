@@ -39,8 +39,21 @@ namespace MassiveJobs.Core
         private readonly IMessageConsumer _messageConsumer;
         private readonly object _startStopLock = new object();
 
+        /// <summary>
+        /// How long a stopping worker waits for its running jobs once it has cancelled them; jobs that ignore cancellation
+        /// are left behind after that.
+        /// </summary>
+        internal static readonly TimeSpan JobCancellationTimeout = TimeSpan.FromSeconds(5);
+
+        // Cancelled when the worker stops: it takes no new messages.
         private CancellationTokenSource _stopSource;
+
+        // The jobs' token: cancelled when the worker stops without waiting (any more) for its running jobs.
+        private CancellationTokenSource _jobsSource;
         private Task _runTask;
+
+        // Jobs running now, for the shutdown log.
+        private int _runningJobs;
 
         protected readonly WorkerType WorkerType;
         protected readonly string QueueName;
@@ -69,10 +82,12 @@ namespace MassiveJobs.Core
         protected abstract ReceiverOptions ReceiverOptions { get; }
 
         /// <summary>
-        /// Processes messages until the receiver completes or <paramref name="stoppingToken"/> is cancelled.
+        /// Processes messages until the receiver completes or <paramref name="stoppingToken"/> is cancelled. After that it
+        /// takes no new messages, lets the running jobs finish (they get <paramref name="jobsToken"/>, cancelled when the
+        /// worker stops waiting for them), acknowledges them, and returns.
         /// Throwing makes the worker dispose the receiver and restart; unacknowledged messages are redelivered.
         /// </summary>
-        protected abstract Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken);
+        protected abstract Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken, CancellationToken jobsToken);
 
         public void Start()
         {
@@ -81,30 +96,70 @@ namespace MassiveJobs.Core
                 if (_runTask != null) return;
 
                 _stopSource = new CancellationTokenSource();
-                var token = _stopSource.Token;
-                _runTask = Task.Run(() => RunAsync(token), CancellationToken.None);
+                _jobsSource = new CancellationTokenSource();
+
+                var stoppingToken = _stopSource.Token;
+                var jobsToken = _jobsSource.Token;
+                _runTask = Task.Run(() => RunAsync(stoppingToken, jobsToken), CancellationToken.None);
             }
         }
 
-        public async Task StopAsync()
+        /// <summary>
+        /// Stops taking new messages and waits for the running jobs to finish. When <paramref name="abortToken"/> is
+        /// cancelled, cancels the jobs that are still running and waits at most <see cref="JobCancellationTimeout"/> more.
+        /// Messages of jobs that didn't finish aren't acknowledged, so they're redelivered.
+        /// </summary>
+        public async Task StopAsync(CancellationToken abortToken)
         {
             Task runTask;
             CancellationTokenSource stopSource;
+            CancellationTokenSource jobsSource;
 
             lock (_startStopLock)
             {
                 runTask = _runTask;
                 stopSource = _stopSource;
+                jobsSource = _jobsSource;
                 _runTask = null;
                 _stopSource = null;
+                _jobsSource = null;
             }
 
             if (runTask == null) return;
 
             stopSource.Cancel();
+
+            var gaveUp = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ITimer giveUpTimer = null;
+
+            // Runs synchronously when the token is cancelled (or right here if it already is), so the wait for the
+            // cancelled jobs starts at that moment.
+            var abortRegistration = abortToken.Register(() =>
+            {
+                var running = Volatile.Read(ref _runningJobs);
+                if (running > 0)
+                {
+                    Logger.LogWarning("Cancelling {JobCount} running jobs of {QueueName}: the shutdown timeout is over; they will run again",
+                        running, QueueName);
+                }
+
+                jobsSource.Cancel();
+                giveUpTimer = TimeProvider.CreateTimer(_ => gaveUp.TrySetResult(true), null, JobCancellationTimeout, Timeout.InfiniteTimeSpan);
+            });
+
             try
             {
-                await runTask.ConfigureAwait(false);
+                var completed = await Task.WhenAny(runTask, gaveUp.Task).ConfigureAwait(false);
+
+                if (completed == runTask)
+                {
+                    await runTask.ConfigureAwait(false);
+                }
+                else
+                {
+                    Logger.LogWarning("Jobs of {QueueName} didn't stop within {Timeout} of being cancelled; not waiting for them. " +
+                        "Their messages are redelivered", QueueName, JobCancellationTimeout);
+                }
             }
             catch (Exception ex)
             {
@@ -112,11 +167,20 @@ namespace MassiveJobs.Core
             }
             finally
             {
-                stopSource.Dispose();
+                abortRegistration.Dispose();
+                giveUpTimer?.Dispose();
+
+                // Not disposed while a job that ignores cancellation may still use its token.
+                _ = runTask.ContinueWith(t =>
+                {
+                    _ = t.Exception;
+                    stopSource.Dispose();
+                    jobsSource.Dispose();
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
         }
 
-        private async Task RunAsync(CancellationToken stoppingToken)
+        private async Task RunAsync(CancellationToken stoppingToken, CancellationToken jobsToken)
         {
             var failures = 0;
 
@@ -129,7 +193,7 @@ namespace MassiveJobs.Core
                     var receiver = await _messageConsumer.CreateReceiverAsync(QueueName, ReceiverOptions, stoppingToken).ConfigureAwait(false);
                     try
                     {
-                        await ProcessAsync(receiver, stoppingToken).ConfigureAwait(false);
+                        await ProcessAsync(receiver, stoppingToken, jobsToken).ConfigureAwait(false);
 
                         if (!stoppingToken.IsCancellationRequested)
                         {
@@ -165,6 +229,20 @@ namespace MassiveJobs.Core
                 {
                     break;
                 }
+            }
+        }
+
+        /// <summary>Runs a job, counted as running meanwhile.</summary>
+        protected async Task RunJobAsync(IJobRunner jobRunner, JobInfo job, IServiceScope scope, CancellationToken jobsToken)
+        {
+            Interlocked.Increment(ref _runningJobs);
+            try
+            {
+                await jobRunner.RunJobAsync(job, scope, jobsToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _runningJobs);
             }
         }
 

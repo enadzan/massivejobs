@@ -69,7 +69,8 @@ namespace MassiveJobs.Core.Tests
 
         private void CancelWorkers()
         {
-            MassiveJobsMediator.DefaultInstance.StopJobWorkers();
+            // Without waiting for running jobs (a graceful stop would wait on the fake clock).
+            MassiveJobsMediator.DefaultInstance.StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
         }
 
         [TestMethod]
@@ -207,11 +208,14 @@ namespace MassiveJobs.Core.Tests
         public void TestPublishWithCancelledJobs()
         {
             LongRunningJobAsync.Publish(2000);
+            WaitFor(() => LongRunningJobAsync.Started == 1, 2000);
 
             CancelWorkers();
 
+            Assert.IsTrue(LongRunningJobAsync.Token.IsCancellationRequested);
             Assert.AreEqual(0, _counter.Value);
-            Assert.AreEqual(1, _messages.GetCount());
+            Assert.AreEqual(1, _messages.GetCount(), "redelivered");
+            Assert.AreEqual(0, DelayedCount(), "not a failure: no retry");
         }
 
         [TestMethod]

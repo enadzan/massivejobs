@@ -103,7 +103,13 @@ In 1.0:
   `BatchProcessor`), `IWorker`, `WorkerCoordinator` and `WorkerType` are internal now.
 - **`MassiveJobsMediator.Initialize`** replaces an existing instance instead of ignoring the call, and returns the new instance.
 - **`MassiveJobsBackgroundService`** is a plain `IHostedService`: it starts the workers in `StartAsync` and stops them
-  (waiting for in-flight jobs) in `StopAsync`, instead of polling every 10 s.
+  in `StopAsync`, instead of polling every 10 s.
+- **Stopping is graceful.** `IWorkerCoordinator.StopAsync` (and `StopJobWorkers`, the host's stop) no longer cancels running
+  jobs at once: the workers take no new jobs, and the running ones get `MassiveJobsOptions.ShutdownTimeout` (20 s) to
+  finish, or until the token passed to `StopAsync` is cancelled (the host's shutdown timeout). Then they're cancelled,
+  and the workers wait at most 5 s more. A job cancelled by the shutdown doesn't count as failed, whatever it throws: its
+  message is redelivered and no retry is counted. Disposing the coordinator or the mediator
+  (`MassiveJobsMediator.Deinitialize`) still cancels running jobs at once.
 - **Job construction** uses `ActivatorUtilities`: the constructor is chosen deterministically and every parameter is
   resolved from the job's scope (an `IJobPublisher` parameter gets the scoped publisher, as before).
 - **`ReflectionUtilities.JobReflectionInfo`** no longer exposes constructor or transaction information.
@@ -121,6 +127,8 @@ In 1.0:
   once on a new channel.
 - **Jobs that had already succeeded ran again** when rescheduling a failed job in the same batch failed (H1). Only the
   failed message is redelivered; finished jobs are acknowledged before the worker restarts.
+- **A job with an explicit timeout was disposed while still running when the workers stopped**, and its message was
+  released before it ended. The workers now wait for it like for any other job.
 - **Job timeouts weren't enforced (H2).** A job published with an explicit timeout that ignores cancellation is abandoned
   after the timeout (plus 1 s grace) and retried. Jobs without an explicit timeout keep the cooperative 5 s token.
 - **`JobBatch` threw on nesting and didn't flow across `await` (H3).** Nested batches join the outer batch; `JobBatch.DoAsync` added.
@@ -138,6 +146,7 @@ In 1.0:
 - `MassiveJobsOptions.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
   together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
 - Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsOptions.PeriodicSeedInterval`.
+- `MassiveJobsOptions.ShutdownTimeout`: how long running jobs get to finish when the workers stop (default 20 s).
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.

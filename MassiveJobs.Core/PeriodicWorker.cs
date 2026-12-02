@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,12 +36,12 @@ namespace MassiveJobs.Core
         // Runs are handled one at a time (the de-duplication relies on it); a small prefetch keeps the next ones close.
         protected override ReceiverOptions ReceiverOptions { get; } = new ReceiverOptions { PrefetchCount = 20 };
 
-        protected override Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken)
+        protected override Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken, CancellationToken jobsToken)
         {
-            return ReadAllAsync(receiver, msg => HandleAsync(receiver, msg, stoppingToken), stoppingToken);
+            return ReadAllAsync(receiver, msg => HandleAsync(receiver, msg, jobsToken), stoppingToken);
         }
 
-        private async Task HandleAsync(IMessageReceiver receiver, RawMessage message, CancellationToken stoppingToken)
+        private async Task HandleAsync(IMessageReceiver receiver, RawMessage message, CancellationToken jobsToken)
         {
             // A run of a job this app doesn't register is a run of a periodic job it doesn't define (e.g. one of a newer
             // version of the app): drop it, like a run of an undefined id. The seeders of the apps that define it put the
@@ -58,7 +58,7 @@ namespace MassiveJobs.Core
             {
                 if (!TryDeserializeJob(message, scope, out run, out var error))
                 {
-                    await MoveToFailedQueueAsync(receiver, message, error, stoppingToken).ConfigureAwait(false);
+                    await MoveToFailedQueueAsync(receiver, message, error, jobsToken).ConfigureAwait(false);
                     return;
                 }
             }
@@ -106,7 +106,7 @@ namespace MassiveJobs.Core
                 var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
 
                 // One call: if it fails, nothing is acknowledged and the run is redelivered.
-                await publisher.PublishAsync(new[] { entry.CreateJob(), entry.CreateRunMessage(nextRunTime) }, stoppingToken).ConfigureAwait(false);
+                await publisher.PublishAsync(new[] { entry.CreateJob(), entry.CreateRunMessage(nextRunTime) }, jobsToken).ConfigureAwait(false);
             }
 
             _lastRunTimes[id] = runTime;

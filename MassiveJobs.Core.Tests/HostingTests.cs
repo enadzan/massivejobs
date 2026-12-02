@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -71,6 +71,49 @@ namespace MassiveJobs.Core.Tests
 
                 await host.StopAsync();
                 Assert.IsFalse(MassiveJobsMediator.IsInitialized, "stopping the host clears the static API");
+            }
+        }
+
+        [TestMethod]
+        public async Task The_host_lets_running_jobs_finish_when_it_stops_and_cancels_them_with_its_token()
+        {
+            var builder = CreateBuilder();
+            builder.Services.AddMassiveJobs(o => o.ImmediateWorkersCount = 1)
+                .WithJob<BlockingJob>("blocking")
+                .UseInMemoryBroker(_messages);
+
+            BlockingJob.Reset();
+
+            using (var host = builder.Build())
+            {
+                await host.StartAsync();
+
+                using (var scope = host.Services.CreateScope())
+                {
+                    var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
+                    await publisher.PublishAsync<BlockingJob>();
+                    await publisher.PublishAsync<BlockingJob>();
+                }
+
+                WaitFor(() => BlockingJob.Started == 2, 3000);
+                Assert.AreEqual(2, BlockingJob.Started, "both jobs run (two per worker by default)");
+
+                using (var hostShutdown = new CancellationTokenSource())
+                {
+                    var stop = host.StopAsync(hostShutdown.Token);
+
+                    // The first job finishes, and is acknowledged; the second is still running when the host gives up.
+                    BlockingJob.ReleaseOne.TrySetResult(true);
+                    WaitFor(() => BlockingJob.Finished == 1, 3000);
+                    Assert.IsFalse(stop.IsCompleted, "the stop waits for the running job");
+
+                    hostShutdown.Cancel();
+                    await stop;
+                }
+
+                Assert.AreEqual(1, BlockingJob.Finished);
+                Assert.AreEqual(1, BlockingJob.Cancelled, "the other job was cancelled by the host's token");
+                Assert.AreEqual(1, _messages.GetCount(), "the cancelled job is back in its queue, not delayed for a retry");
             }
         }
 
@@ -197,6 +240,43 @@ namespace MassiveJobs.Core.Tests
             public static void Publish() => MassiveJobsMediator.DefaultInstance.Publish(new[] { JobInfo.For<HostedJob, VoidArgs>(null) });
 
             public void Perform() => Interlocked.Increment(ref _counter.Value);
+        }
+
+        private class BlockingJob
+        {
+            public static int Started;
+            public static int Finished;
+            public static int Cancelled;
+            public static TaskCompletionSource<bool> ReleaseOne;
+
+            public static void Reset()
+            {
+                Started = Finished = Cancelled = _released = 0;
+                ReleaseOne = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            public async Task Perform(CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref Started);
+
+                var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using (cancellationToken.Register(() => cancelled.TrySetResult(true)))
+                {
+                    // One job takes the release; the other one waits until it's cancelled.
+                    var released = ReleaseOne.Task;
+                    if (await Task.WhenAny(released, cancelled.Task) == released && Interlocked.Exchange(ref _released, 1) == 0)
+                    {
+                        Interlocked.Increment(ref Finished);
+                        return;
+                    }
+
+                    await cancelled.Task;
+                    Interlocked.Increment(ref Cancelled);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+
+            private static int _released;
         }
 
         private class OtherModuleJob
