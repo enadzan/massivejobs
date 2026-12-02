@@ -91,7 +91,8 @@ docker rm -f mj-rabbit
 
 # Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsOptions.BatchSize
 dotnet build MassiveJobs.Benchmarks -c Release
-dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll drain --jobs 20000 --runs 3 --rabbitmq
+# Defaults: 100,000 jobs, 3 runs, the library's 2 workers x parallelism 2 (--workers, --parallelism to change them)
+dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll drain --rabbitmq
 
 # Trim analysis of the libraries and the generated code: must not warn, and the app prints OK. Native AOT needs a C
 # toolchain (clang), which this dev box lacks: CI publishes it with AOT. Not -p:PublishTrimmed: that reaches the
@@ -104,8 +105,10 @@ Queues are declared once with their arguments; RabbitMQ refuses a redeclaration 
 
 Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 123/123 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
-`MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
-about 44,000 jobs/s with the default batch (200), 1.7 KB allocated per job (in-memory: 0.7 KB). The net481 leg compiles on Linux;
+`MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 2 workers x 2, batch 200; 4 vCPU):
+RabbitMQ 4.4 about 68,000 jobs/s (runs within 7%), 1.7 KB allocated per job; in-memory about 640,000 jobs/s, 0.7 KB per job
+(its first measured run can still be at warm-up speed). One worker x 4 drains RabbitMQ at about 44,000: queues, not loops
+per queue, set no-op throughput. The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
 Testing notes:
