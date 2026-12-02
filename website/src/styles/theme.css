@@ -160,3 +160,15 @@ starlight-tabs [role='tab'] { font-family: var(--mj-font-mono); font-size: 0.85r
   color: #fff;
   background: var(--mj-red-600);
 }
+
+/* On touch screens the copy button is always visible, and in a block without a title it sat over the first line of
+   code: give it a strip of its own there. */
+@media (hover: none), (max-width: 50rem) {
+  .expressive-code .frame:not(.has-title):not(.is-terminal) .copy button {
+    width: 2rem;
+    height: 2rem;
+  }
+  .expressive-code .frame:not(.has-title):not(.is-terminal) pre > code {
+    padding-top: 2.6rem;
+  }
+}

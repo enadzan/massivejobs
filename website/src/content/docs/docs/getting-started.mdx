@@ -171,7 +171,7 @@ using var provider = services.BuildServiceProvider();
 var jobs = MassiveJobsMediator.Initialize(provider); // checks the configuration, throws if it's wrong
 await jobs.StartAsync();
 
-SendWelcomeEmail.Publish(42); // the static API, through the mediator
+await SendWelcomeEmail.PublishAsync(42); // the static API: no publisher to inject
 
 Console.ReadLine();
 await jobs.StopAsync();

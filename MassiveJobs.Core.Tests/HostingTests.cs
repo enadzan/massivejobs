@@ -208,6 +208,51 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public async Task Hosted_services_use_the_static_API_when_they_start_and_stop_whatever_their_order()
+        {
+            var builder = CreateBuilder();
+
+            // Registered before MassiveJobs: starts before it, and stops after it.
+            builder.Services.AddHostedService<PublishingService>();
+            builder.Services.AddMassiveJobs(o => o.StartWorkers = false)
+                .WithJob<HostedJob>("hosted")
+                .UseInMemoryBroker(_messages);
+
+            using (var host = builder.Build())
+            {
+                await host.StartAsync();
+                Assert.AreEqual(1, _messages.GetCount(), "published in StartAsync");
+
+                await host.StopAsync();
+                Assert.AreEqual(2, _messages.GetCount(), "published in StopAsync");
+                Assert.IsFalse(MassiveJobsMediator.IsInitialized, "cleared once every service has stopped");
+            }
+        }
+
+        [TestMethod]
+        public async Task A_host_without_lifecycle_events_sets_up_and_clears_the_static_API_in_start_and_stop()
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(_counter);
+            services.AddMassiveJobs(o => o.StartWorkers = false)
+                .WithJob<HostedJob>("hosted")
+                .UseInMemoryBroker(_messages);
+
+            using (var provider = services.BuildServiceProvider())
+            {
+                // What a host older than 8.0 does: only StartAsync and StopAsync.
+                var hostedService = provider.GetServices<IHostedService>().Single();
+
+                await hostedService.StartAsync(CancellationToken.None);
+                Assert.IsTrue(MassiveJobsMediator.IsInitialized);
+
+                await hostedService.StopAsync(CancellationToken.None);
+                Assert.IsFalse(MassiveJobsMediator.IsInitialized);
+            }
+        }
+
+        [TestMethod]
         public void AddMassiveJobs_can_be_called_by_several_modules()
         {
             var services = new ServiceCollection();
@@ -228,6 +273,21 @@ namespace MassiveJobs.Core.Tests
                 var registry = provider.GetRequiredService<JobRegistry>();
                 Assert.IsTrue(registry.TryGetByTag("hosted", out _));
                 Assert.IsTrue(registry.TryGetByTag("other", out _));
+            }
+        }
+
+        internal class PublishingService : IHostedService
+        {
+            public Task StartAsync(CancellationToken cancellationToken)
+            {
+                HostedJob.Publish();
+                return Task.CompletedTask;
+            }
+
+            public Task StopAsync(CancellationToken cancellationToken)
+            {
+                HostedJob.Publish();
+                return Task.CompletedTask;
             }
         }
 

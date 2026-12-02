@@ -178,6 +178,9 @@ In 1.0:
   after the timeout (plus 1 s grace) and retried. Jobs without an explicit timeout keep the cooperative 5 s token.
 - **`JobBatch` threw on nesting and didn't flow across `await` (H3).** Nested batches join the outer batch; `JobBatch.DoAsync` added.
 - **The static API kept the first host's services**, possibly already disposed (H4).
+- **Hosted services couldn't use the static API in their `StartAsync` or `StopAsync`** if they started before MassiveJobs
+  or stopped after it (registered before `AddMassiveJobs`). The host sets it up before any hosted service starts and clears
+  it after all have stopped (`IHostedLifecycleService`; a host older than 8.0 still does it in `StartAsync` and `StopAsync`).
 - **Jobs implementing `IDisposable`/`IAsyncDisposable` were never disposed (M1).**
 - **Periodic jobs with `PeriodicWorkersCount = 0` threw `DivideByZeroException`, and some group keys threw `OverflowException` (M4).**
   Fixed by removal: there is one periodic queue.
@@ -187,7 +190,10 @@ In 1.0:
 
 ### Added
 
-- Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync` extension methods, `JobBatch.DoAsync`.
+- Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync` extension methods, `JobBatch.DoAsync`, and
+  static `PublishAsync` methods on jobs derived from `Job`/`JobAsync` (`await SendInvoice.PublishAsync(orderId)`), beside
+  the blocking static `Publish`. The static `Publish(TimeSpan)` and `Publish(DateTime)` of jobs without arguments no longer
+  need a timeout argument.
 - `MassiveJobsOptions.BatchSize`: how many jobs an immediate worker holds (default 250). Finished jobs are acknowledged
   together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
 - Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsOptions.PeriodicSeedInterval`.

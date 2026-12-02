@@ -87,5 +87,5 @@ To stop one, remove the attribute. See [Periodic jobs](../periodic-jobs/).
 
 ## Publishing
 
-The static `Publish` methods still work. `IJobPublisher` gained `PublishAsync`, and every `Publish` extension method has an
-async twin: prefer them. `JobBatch.Do` gained `DoAsync`, and batches can be nested.
+The static `Publish` methods still work, and gained async twins: `await MyJob.PublishAsync(args)`. `IJobPublisher` gained
+`PublishAsync`, and every `Publish` extension method has an async twin: prefer them. `JobBatch.Do` gained `DoAsync`, and batches can be nested.
