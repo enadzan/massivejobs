@@ -137,7 +137,11 @@ namespace MassiveJobs.Core
             if (runTask == null || stopSource == null || jobsSource == null) return;
 
             MassiveJobsDiagnostics.Unregister(this);
+            // Synchronous on purpose: StopAsync must not yield before the abort callback below is registered, or the wait for
+            // cancelled jobs (JobCancellationTimeout) would start late, after the shutdown timeout fired.
+#pragma warning disable VSTHRD103
             stopSource.Cancel();
+#pragma warning restore VSTHRD103
 
             var gaveUp = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             ITimer? giveUpTimer = null;
@@ -175,7 +179,7 @@ namespace MassiveJobs.Core
             }
             finally
             {
-                abortRegistration.Dispose();
+                await abortRegistration.DisposeAsync().ConfigureAwait(false);
                 giveUpTimer?.Dispose();
 
                 // Not disposed while a job that ignores cancellation may still use its token.

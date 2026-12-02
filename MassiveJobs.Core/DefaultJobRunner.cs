@@ -71,7 +71,7 @@ namespace MassiveJobs.Core
                     ? _timeProvider.DelayAsync(GetAbandonDelay(timeoutMs), abandonSource.Token)
                     : null;
 
-                var task = Invoke(registration.Invoker, job, jobInfo.Args, jobSource.Token);
+                var task = InvokeAsync(registration.Invoker, job, jobInfo.Args, jobSource.Token);
 
                 try
                 {
@@ -82,7 +82,7 @@ namespace MassiveJobs.Core
                         if (completed != task)
                         {
                             abandoned = true;
-                            var ended = ObserveAbandoned(task, job, jobInfo);
+                            var ended = ObserveAbandonedAsync(task, job, jobInfo);
 
                             // Whoever owns the job's scope keeps it until the abandoned task has ended: the job still
                             // uses the services it was created with.
@@ -119,7 +119,7 @@ namespace MassiveJobs.Core
 
         private static readonly Action<object?> CancelSource = source => ((CancellationTokenSource)source!).Cancel();
 
-        private static Task Invoke(JobInvoker invoker, object job, object? args, CancellationToken cancellationToken)
+        private static Task InvokeAsync(JobInvoker invoker, object job, object? args, CancellationToken cancellationToken)
         {
             if (invoker.IsAsync)
             {
@@ -139,7 +139,7 @@ namespace MassiveJobs.Core
         }
 
         // Returns a task that completes once the abandoned job has ended and been disposed.
-        private Task ObserveAbandoned(Task task, object job, JobInfo jobInfo)
+        private Task ObserveAbandonedAsync(Task task, object job, JobInfo jobInfo)
         {
             return task.ContinueWith(async t =>
             {

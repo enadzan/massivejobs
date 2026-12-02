@@ -35,6 +35,14 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
+  <!-- The published libraries and the generator fail on a warning in every build, not only in CI. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker' or '$(MSBuildProjectName)' == 'MassiveJobs.Core.Generators'">
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <!-- Analyzers of the published libraries: the threading analyzers (blocking on tasks, sync calls with async versions,
+       unobserved tasks) and the public API, tracked in PublicAPI.Shipped.txt and PublicAPI.Unshipped.txt (see .editorconfig). -->
+
   <!-- Package metadata (the SDK ignores it for IsPackable=false projects) -->
   <PropertyGroup>
     <VersionPrefix>0.46.0</VersionPrefix>
@@ -52,11 +60,16 @@
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
 
-    <!-- Checks TFM consistency inside each package. Baseline validation against a published
-         version is off until 0.46.0 ships: master already holds unreleased breaking changes
-         relative to 0.45.1 (see the release-line caveat in docs/MODERNIZATION_PLAN.md). -->
+    <!-- Checks TFM consistency inside each package. Validation against a baseline version (PackageValidationBaselineVersion)
+         comes with the first 1.x release: 1.0 breaks 0.45.1 on purpose. -->
     <EnablePackageValidation>true</EnablePackageValidation>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker'">
+    <PackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
+  </ItemGroup>
 
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
     <None Include="$(MSBuildThisFileDirectory)icon.png" Pack="true" PackagePath="" Visible="false" />

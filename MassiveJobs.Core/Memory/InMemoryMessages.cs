@@ -299,7 +299,9 @@ namespace MassiveJobs.Core.Memory
 
             public int Count => Ready.Count + Unacknowledged.Count + Delayed;
 
+#pragma warning disable VSTHRD003 // a TaskCompletionSource's task, completed by Signal (continuations run asynchronously)
             public Task NextSignal => (_signal ??= NewSignal()).Task;
+#pragma warning restore VSTHRD003
 
             public void Signal()
             {

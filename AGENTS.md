@@ -64,11 +64,13 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `website/` | The landing page and the docs (Astro 7 + Starlight, like XactJobs' site; its own look), plus `/llms.txt` and `/llms-full.txt`. See its README |
 | `Examples/` | Separate solution. **Stale**: uses the pre-2023 API and NuGet 0.44.2 packages, does not compile against current source. Opted out of the root `Directory.*.props` |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
-| `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols) |
+| `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols). The libraries and the generator treat warnings as errors in every build; the libraries also get the threading analyzers and PublicApiAnalyzers |
+| `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers). Everything is Unshipped until 1.0 ships |
 | `Directory.Packages.props` | Central Package Management: **every package version lives here**, csproj files use `<PackageReference Include="…" />` with no version |
 | `global.json` | SDK 11.0.100, `rollForward: latestFeature` (SDK 11 is required for `net11.0`) |
 | `icon.png` | Single package icon, packed into every library by `Directory.Build.props` |
 | `.github/workflows/ci.yml` | CI: build + unit tests on ubuntu and windows (windows adds net481), pack (blocking); RabbitMQ integration tests against a service container (non-blocking, timing-based). Skipped for changes of `website/` only |
+| `.github/workflows/codeql.yml` | CodeQL (C# and the workflows, without a build) on pull requests, pushes to master and weekly; results in the Security tab |
 | `.github/workflows/website*.yml` | `website.yml` deploys the site to GitHub Pages on pushes to master that change it; `website-check.yml` builds it on pull requests |
 
 ## Build and test
@@ -76,7 +78,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 Needs SDK 11 (installed on the dev box: SDKs 10.0.x and 11.0.x; runtimes 8, 9, 10, 11).
 
 ```bash
-dotnet build MassiveJobs.slnx                     # no warnings expected
+dotnet build MassiveJobs.slnx                     # no warnings expected (the libraries fail on one)
 dotnet test MassiveJobs.Core.Tests                # net11.0 and net10.0 (plus net481 on Windows)
 dotnet test MassiveJobs.Core.Tests -f net10.0     # one TFM
 dotnet test MassiveJobs.Core.Generators.Tests     # the generator's diagnostics and output
@@ -282,15 +284,21 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
    `WireFormatTests` checks they deserialize and re-serialize to identical bytes. Change the format only on purpose, then
    add a fixture file (never edit one) and a changelog entry.
 2. **Public API is shipped on NuGet.** Treat every `public`/`protected` member as API. Breaking changes are allowed only
-   where the plan says so, and they must be listed in the changelog.
+   where the plan says so, and they must be listed in the changelog. The API is listed in each library's
+   `PublicAPI.Unshipped.txt` (released API in `PublicAPI.Shipped.txt`): a public change fails the build (RS0016/RS0017)
+   until the list is updated, so it shows in the diff. RS0026/RS0027 (overloads with optional parameters) are off until 1.0
+   ships, since every overload is new; at the release, move Unshipped into Shipped and turn them back on (`.editorconfig`).
 3. **Tests first for bug fixes.** Reproduce with a failing test (use the in-memory broker where possible), then fix.
 4. **No new `Thread.Sleep`-based timing in tests or library code.** Library code reads the clock and waits only through the
    `TimeProvider` from DI (never `DateTime.UtcNow`, `Task.Delay(ms)`, `Stopwatch` or `new CancellationTokenSource(ms)`);
    `TimeProviderExtensions` has the helpers that work on netstandard2.0 too.
 5. **Don't add sync-over-async.** The only allowed spots are the documented sync wrappers (`IJobPublisher.Publish`,
    `IWorkerCoordinator.StartJobWorkers/StopJobWorkers`, `JobBatch.Do`, sync `Dispose` of the RabbitMQ broker, of `WorkerCoordinator` and of `MassiveJobsMediator`). Every `await` in
-   library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the four library projects, so a missing one is a
-   build warning (an error in CI).
+   library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the two library projects, so a missing one fails
+   the build. The threading analyzers flag blocking on a task (VSTHRD002): the allowed spots suppress it with
+   `#pragma warning disable VSTHRD002 // a documented sync wrapper`. Inside async code, await `CancelAsync()` (and
+   `DisposeAsync()` of a registration) rather than the sync versions (VSTHRD103; `CancellationPolyfills` covers
+   netstandard2.0), except where a method must not yield before its next step (`Worker.StopAsync`, commented).
 6. **Logging:** source-generated only: add a `[LoggerMessage]` method to the assembly's internal `Log` class (`Log.cs`,
    next free event id; ids are stable, don't renumber) and call `Log.X(logger, …)`. No `logger.LogX(…)` calls, never string
    interpolation in a message.

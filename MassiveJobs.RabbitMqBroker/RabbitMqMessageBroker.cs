@@ -221,7 +221,9 @@ namespace MassiveJobs.RabbitMqBroker
         public void Dispose()
         {
             // Sync disposal for containers disposed synchronously.
+#pragma warning disable VSTHRD002 // a documented sync wrapper
             DisposeAsync().AsTask().GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
         }
 
         public async ValueTask DisposeAsync()

@@ -95,7 +95,7 @@ namespace MassiveJobs.Core
             }
             catch
             {
-                processingSource.Cancel();
+                await processingSource.CancelAsync().ConfigureAwait(false);
                 throw;
             }
         }
@@ -199,7 +199,7 @@ namespace MassiveJobs.Core
 
         private void DisposeAfter(IServiceScope scope, Task ended)
         {
-            ended.ContinueWith(_ => scope.SafeDispose(Logger), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            _ = ended.ContinueWith(_ => scope.SafeDispose(Logger), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         /// <summary>

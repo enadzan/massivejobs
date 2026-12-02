@@ -119,7 +119,9 @@ namespace MassiveJobs.Core
             try
             {
                 // Sync-over-async, like StopJobWorkers: Dispose must return with the workers stopped.
+#pragma warning disable VSTHRD002 // a documented sync wrapper
                 _workers?.StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
             }
             catch (ObjectDisposedException)
             {
