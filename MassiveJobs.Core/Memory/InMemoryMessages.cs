@@ -178,9 +178,16 @@ namespace MassiveJobs.Core.Memory
             {
                 var queue = GetQueue(queueName);
 
-                while (batch.Count < maxCount && queue.Ready.Count > 0)
+                // The first messages in one pass (First() in a loop would walk the tree, and allocate, for each one).
+                var taken = new List<KeyValuePair<ulong, RawMessage>>(Math.Min(maxCount, queue.Ready.Count));
+                foreach (var ready in queue.Ready)
                 {
-                    var kvp = queue.Ready.First();
+                    if (taken.Count >= maxCount) break;
+                    taken.Add(ready);
+                }
+
+                foreach (var kvp in taken)
+                {
                     queue.Ready.Remove(kvp.Key);
 
                     var delivery = new RawMessage
@@ -279,7 +286,8 @@ namespace MassiveJobs.Core.Memory
 
         private class InMemoryQueue
         {
-            private TaskCompletionSource<bool> _signal = NewSignal();
+            // Created when a receiver waits, so that enqueueing doesn't allocate one per message.
+            private TaskCompletionSource<bool>? _signal;
 
             // By position in the queue, so requeued messages go back to their original position.
             public SortedDictionary<ulong, RawMessage> Ready { get; } = new SortedDictionary<ulong, RawMessage>();
@@ -291,13 +299,13 @@ namespace MassiveJobs.Core.Memory
 
             public int Count => Ready.Count + Unacknowledged.Count + Delayed;
 
-            public Task NextSignal => _signal.Task;
+            public Task NextSignal => (_signal ??= NewSignal()).Task;
 
             public void Signal()
             {
                 var signal = _signal;
-                _signal = NewSignal();
-                signal.TrySetResult(true);
+                _signal = null;
+                signal?.TrySetResult(true);
             }
 
             private static TaskCompletionSource<bool> NewSignal()

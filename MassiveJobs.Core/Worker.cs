@@ -399,11 +399,11 @@ namespace MassiveJobs.Core
             switch (workerType)
             {
                 case WorkerType.Immediate:
-                    return string.Format(options.ImmediateQueueNameTemplate, index);
+                    return options.Names.Immediate[index];
                 case WorkerType.LongRunning:
-                    return string.Format(options.LongRunningQueueNameTemplate, index);
+                    return options.Names.LongRunning[index];
                 case WorkerType.Periodic:
-                    return options.PeriodicQueueName;
+                    return options.Names.Periodic;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(workerType));
             }

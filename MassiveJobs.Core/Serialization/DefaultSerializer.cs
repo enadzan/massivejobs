@@ -21,6 +21,25 @@ namespace MassiveJobs.Core.Serialization
     /// </summary>
     public sealed class DefaultSerializer : IJobSerializer
     {
+        // The envelope's property names, encoded once.
+        private static readonly JsonEncodedText ArgsName = JsonEncodedText.Encode("A");
+        private static readonly JsonEncodedText RunAtName = JsonEncodedText.Encode("At");
+        private static readonly JsonEncodedText RetriesName = JsonEncodedText.Encode("R");
+        private static readonly JsonEncodedText ErrName = JsonEncodedText.Encode("E");
+        private static readonly JsonEncodedText TimeoutName = JsonEncodedText.Encode("T");
+        private static readonly JsonEncodedText GroupKeyName = JsonEncodedText.Encode("G");
+        private static readonly JsonEncodedText PeriodicName = JsonEncodedText.Encode("P");
+        private static readonly JsonEncodedText RunTimeUtcName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.RunTimeUtc));
+        private static readonly JsonEncodedText VersionName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.Version));
+        private static readonly JsonEncodedText IntervalSecondsName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.IntervalSeconds));
+        private static readonly JsonEncodedText CronExpressionName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.CronExpression));
+        private static readonly JsonEncodedText TimeZoneIdName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.TimeZoneId));
+
+        private const int MaxKeptBufferSize = 64 * 1024;
+
+        [ThreadStatic]
+        private static WriteBuffer? _threadBuffer;
+
         private readonly JsonSerializerOptions _options;
         private readonly ConcurrentDictionary<Type, JsonTypeInfo> _typeInfos = new ConcurrentDictionary<Type, JsonTypeInfo>();
 
@@ -39,38 +58,56 @@ namespace MassiveJobs.Core.Serialization
         {
             if (jobInfo == null) throw new ArgumentNullException(nameof(jobInfo));
 
-            var buffer = new MemoryStream(256);
-            using (var writer = new Utf8JsonWriter(buffer))
+            // The thread's writer and buffer, reused. Taken while in use, so a serialization nested in this one (from
+            // an argument's converter) gets its own.
+            var buffer = _threadBuffer ?? new WriteBuffer();
+            _threadBuffer = null;
+
+            try
             {
-                writer.WriteStartObject();
+                buffer.Stream.SetLength(0);
+                buffer.Writer.Reset(buffer.Stream);
 
-                if (jobInfo.Args != null)
-                {
-                    writer.WritePropertyName("A");
-                    JsonSerializer.Serialize(writer, jobInfo.Args, GetTypeInfo(jobInfo.ArgsType));
-                }
+                Write(buffer.Writer, jobInfo);
 
-                if (jobInfo.RunAtUtc.HasValue) writer.WriteString("At", jobInfo.RunAtUtc.Value);
-                if (jobInfo.Retries.HasValue) writer.WriteNumber("R", jobInfo.Retries.Value);
-                if (jobInfo.Err != null) writer.WriteString("E", jobInfo.Err);
-                if (jobInfo.TimeoutMs.HasValue) writer.WriteNumber("T", jobInfo.TimeoutMs.Value);
-                if (jobInfo.GroupKey != null) writer.WriteString("G", jobInfo.GroupKey);
+                buffer.Writer.Flush();
+                return buffer.Stream.ToArray();
+            }
+            finally
+            {
+                // Don't keep a buffer an unusually large message grew.
+                if (buffer.Stream.Capacity <= MaxKeptBufferSize) _threadBuffer = buffer;
+            }
+        }
 
-                if (jobInfo.PeriodicRunInfo is PeriodicRunInfo run)
-                {
-                    writer.WriteStartObject("P");
-                    writer.WriteString(nameof(PeriodicRunInfo.RunTimeUtc), run.RunTimeUtc);
-                    if (run.Version != null) writer.WriteString(nameof(PeriodicRunInfo.Version), run.Version);
-                    writer.WriteNumber(nameof(PeriodicRunInfo.IntervalSeconds), run.IntervalSeconds);
-                    if (run.CronExpression != null) writer.WriteString(nameof(PeriodicRunInfo.CronExpression), run.CronExpression);
-                    if (run.TimeZoneId != null) writer.WriteString(nameof(PeriodicRunInfo.TimeZoneId), run.TimeZoneId);
-                    writer.WriteEndObject();
-                }
+        private void Write(Utf8JsonWriter writer, JobInfo jobInfo)
+        {
+            writer.WriteStartObject();
 
+            if (jobInfo.Args != null)
+            {
+                writer.WritePropertyName(ArgsName);
+                JsonSerializer.Serialize(writer, jobInfo.Args, GetTypeInfo(jobInfo.ArgsType));
+            }
+
+            if (jobInfo.RunAtUtc.HasValue) writer.WriteString(RunAtName, jobInfo.RunAtUtc.Value);
+            if (jobInfo.Retries.HasValue) writer.WriteNumber(RetriesName, jobInfo.Retries.Value);
+            if (jobInfo.Err != null) writer.WriteString(ErrName, jobInfo.Err);
+            if (jobInfo.TimeoutMs.HasValue) writer.WriteNumber(TimeoutName, jobInfo.TimeoutMs.Value);
+            if (jobInfo.GroupKey != null) writer.WriteString(GroupKeyName, jobInfo.GroupKey);
+
+            if (jobInfo.PeriodicRunInfo is PeriodicRunInfo run)
+            {
+                writer.WriteStartObject(PeriodicName);
+                writer.WriteString(RunTimeUtcName, run.RunTimeUtc);
+                if (run.Version != null) writer.WriteString(VersionName, run.Version);
+                writer.WriteNumber(IntervalSecondsName, run.IntervalSeconds);
+                if (run.CronExpression != null) writer.WriteString(CronExpressionName, run.CronExpression);
+                if (run.TimeZoneId != null) writer.WriteString(TimeZoneIdName, run.TimeZoneId);
                 writer.WriteEndObject();
             }
 
-            return buffer.ToArray();
+            writer.WriteEndObject();
         }
 
         public JobInfo Deserialize(ReadOnlySpan<byte> data, Type jobType, Type argsType)
@@ -193,6 +230,19 @@ namespace MassiveJobs.Core.Serialization
         [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only when JsonSerializer.IsReflectionEnabledByDefault")]
         private static IJsonTypeInfoResolver CreateReflectionResolver()
             => JsonSerializer.IsReflectionEnabledByDefault ? new DefaultJsonTypeInfoResolver() : (IJsonTypeInfoResolver)PrimitivesResolver.Instance;
+
+        private sealed class WriteBuffer
+        {
+            public WriteBuffer()
+            {
+                Stream = new MemoryStream(256);
+                Writer = new Utf8JsonWriter(Stream);
+            }
+
+            public MemoryStream Stream { get; }
+
+            public Utf8JsonWriter Writer { get; }
+        }
 
         /// <summary>The primitive types (and string) as arguments: System.Text.Json's own converters, no reflection.</summary>
         private sealed class PrimitivesResolver : IJsonTypeInfoResolver

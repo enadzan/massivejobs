@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -62,7 +62,6 @@ namespace MassiveJobs.Benchmarks
                 {
                     jobs.NamePrefix = "bench.";
                     jobs.ImmediateWorkersCount = options.Workers;
-                    jobs.LongRunningWorkersCount = 1;
                     jobs.MaxDegreeOfParallelismPerWorker = options.Parallelism;
                     jobs.MaxQueueLength = QueueLength.NoLimit;
                     BenchmarkOptions.Apply(jobs, options);
@@ -219,12 +218,14 @@ namespace MassiveJobs.Benchmarks
         public const string Usage =
             "usage: drain [--jobs N] [--runs N] [--rabbitmq] [--vhost NAME] [--workers N] [--parallelism N] [--batch-size N]";
 
-        public int Jobs { get; private set; } = 20_000;
+        // 100,000 jobs: shorter drains (a few hundred ms) vary 20-30% between runs on RabbitMQ.
+        public int Jobs { get; private set; } = 100_000;
         public int Runs { get; private set; } = 3;
         public bool RabbitMq { get; private set; }
         public string VirtualHost { get; private set; } = "massivejobs.tests";
-        public int Workers { get; private set; } = 1;
-        public int Parallelism { get; private set; } = 4;
+        // The library's defaults (MassiveJobsOptions.ImmediateWorkersCount, MaxDegreeOfParallelismPerWorker).
+        public int Workers { get; private set; } = 4;
+        public int Parallelism { get; private set; } = 1;
         public int? BatchSize { get; private set; }
 
         public static Options Parse(string[] args)

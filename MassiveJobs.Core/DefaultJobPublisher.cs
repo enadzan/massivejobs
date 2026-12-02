@@ -77,6 +77,12 @@ namespace MassiveJobs.Core
 
             if (jobsPerKey.Count == 0) return;
 
+            if (jobsPerKey.Count == 1)
+            {
+                foreach (var kvp in jobsPerKey) await PublishJobsAsync(kvp.Value, kvp.Key, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             var tasks = new List<Task>(jobsPerKey.Count);
 
             foreach (var kvp in jobsPerKey)
@@ -94,23 +100,35 @@ namespace MassiveJobs.Core
         /// </summary>
         protected virtual string GetRoutingKey(JobInfo jobInfo)
         {
+            var names = Options.Names;
+
             // Retries counts the failures: the job ran Retries times, and is retried while that's at most MaxRetries.
             if (jobInfo.HasErrors && jobInfo.Retries > Options.MaxRetries)
             {
-                return Options.FailedQueueName;
+                return names.Failed;
             }
 
             if (jobInfo.PeriodicRunInfo != null)
             {
-                return Options.PeriodicQueueName;
+                return names.Periodic;
             }
 
             if (jobInfo.TimeoutMs.HasValue && TimeSpan.FromMilliseconds(jobInfo.TimeoutMs.Value) >= Options.LongRunningThreshold)
             {
-                return FormatRoutingKey(Options.LongRunningQueueNameTemplate, Options.LongRunningWorkersCount, ref _nextLongRunningWorkerIndex);
+                return NextQueue(names.LongRunning, "long-running", ref _nextLongRunningWorkerIndex);
             }
 
-            return FormatRoutingKey(Options.ImmediateQueueNameTemplate, Options.ImmediateWorkersCount, ref _nextImmediateWorkerIndex);
+            return NextQueue(names.Immediate, "immediate", ref _nextImmediateWorkerIndex);
+        }
+
+        // Round robin over the queues of a kind.
+        private static string NextQueue(string[] queues, string kind, ref int index)
+        {
+            if (queues.Length == 0) throw new InvalidOperationException($"Cannot publish a job to the {kind} queues: their count is 0");
+
+            var queue = queues[index % queues.Length];
+            index = (index + 1) % queues.Length;
+            return queue;
         }
 
         protected string FormatRoutingKey(string template, int workersCount, ref int workerIndex)
@@ -127,7 +145,7 @@ namespace MassiveJobs.Core
             if (jobs.Count == 0) return;
 
             // A job that ran out of retries has its next retry time set; in the failed queue it must be visible at once.
-            var isFailedQueue = routingKey == Options.FailedQueueName;
+            var isFailedQueue = routingKey == Options.Names.Failed;
 
             // The runs of the jobs link to the trace that publishes them.
             var traceParent = MassiveJobsDiagnostics.GetCurrentTraceParent();

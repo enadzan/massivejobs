@@ -78,7 +78,11 @@ namespace MassiveJobs.Core.Tests
         public async Task The_host_lets_running_jobs_finish_when_it_stops_and_cancels_them_with_its_token()
         {
             var builder = CreateBuilder();
-            builder.Services.AddMassiveJobs(o => o.ImmediateWorkersCount = 1)
+            builder.Services.AddMassiveJobs(o =>
+                {
+                    o.ImmediateWorkersCount = 1;
+                    o.MaxDegreeOfParallelismPerWorker = 2;
+                })
                 .WithJob<BlockingJob>("blocking")
                 .UseInMemoryBroker(_messages);
 
@@ -96,7 +100,7 @@ namespace MassiveJobs.Core.Tests
                 }
 
                 WaitFor(() => BlockingJob.Started == 2, 3000);
-                Assert.AreEqual(2, BlockingJob.Started, "both jobs run (two per worker by default)");
+                Assert.AreEqual(2, BlockingJob.Started, "both jobs run (two per worker)");
 
                 using (var hostShutdown = new CancellationTokenSource())
                 {
