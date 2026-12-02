@@ -166,6 +166,7 @@ In 1.0:
 - `MassiveJobsHealthCheck`: `services.AddHealthChecks().AddCheck<MassiveJobsHealthCheck>("massivejobs")`. Degraded while a
   worker reconnects to the broker, unhealthy after a minute without consuming. Core depends on
   `Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions`.
+- Log messages have stable event ids (Core 1–34, RabbitMQ 1001–1012), source-generated (L1: no string interpolation left).
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.

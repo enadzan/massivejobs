@@ -181,7 +181,7 @@ namespace MassiveJobs.RabbitMqBroker
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex, "Failed closing the RabbitMQ channel for {QueueName}", _queueName);
+                    Log.ChannelCloseFailed(_logger, ex, _queueName);
                 }
             }
         }

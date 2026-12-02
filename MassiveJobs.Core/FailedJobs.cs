@@ -183,10 +183,10 @@ namespace MassiveJobs.Core
 
             if (notRequeued > 0)
             {
-                _logger.LogWarning("{Count} failed jobs weren't requeued: this app can't read them, and the queue they came from isn't known", notRequeued);
+                Log.FailedJobsNotRequeued(_logger, notRequeued);
             }
 
-            _logger.LogInformation("Requeued {Count} failed jobs", requeued);
+            Log.FailedJobsRequeued(_logger, requeued);
             return requeued;
         }
 
@@ -212,7 +212,7 @@ namespace MassiveJobs.Core
                 }, cancellationToken).ConfigureAwait(false);
             }
 
-            _logger.LogInformation("Purged {Count} failed jobs", purged);
+            Log.FailedJobsPurged(_logger, purged);
             return purged;
         }
 

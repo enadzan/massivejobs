@@ -66,7 +66,7 @@ namespace MassiveJobs.Core
                     }
                     catch (Exception ex)
                     {
-                        Logger.LogWarning(ex, "Failed acknowledging finished jobs of {QueueName}; they will run again", QueueName);
+                        Log.AckFailed(Logger, ex, QueueName);
                     }
                 }
             }
@@ -138,13 +138,13 @@ namespace MassiveJobs.Core
                             // Cancelled by the shutdown. Whatever it threw (a cancelled database command, say, throws the
                             // provider's own exception), it's not a failure: no retry is counted. The message isn't acknowledged,
                             // so the job runs again.
-                            Logger.LogInformation("Job {JobType} was cancelled by the shutdown ({Error}); it will run again", job.JobType, ex.GetSummary());
+                            Log.JobCancelledByShutdown(Logger, job.JobType, ex.GetSummary());
                             outcome = MassiveJobsDiagnostics.Interrupted;
                             return;
                         }
                         catch (Exception ex)
                         {
-                            Logger.LogError(ex, "Job {JobType} failed (previous retries: {Retries})", job.JobType, job.Retries ?? 0);
+                            Log.JobFailed(Logger, ex, job.JobType, job.Retries ?? 0);
                             failure = ex;
 
                             try
@@ -245,8 +245,7 @@ namespace MassiveJobs.Core
 
             if (due)
             {
-                Logger.LogWarning("Job tag {JobTag} in {QueueName} isn't registered in this app; delaying its messages for an app that knows it " +
-                    "(after {UnknownJobTimeout} they go to {FailedQueueName})", tag, QueueName, Options.UnknownJobTimeout, Options.FailedQueueName);
+                Log.UnknownJobTag(Logger, tag, QueueName, Options.UnknownJobTimeout, Options.FailedQueueName);
             }
         }
 

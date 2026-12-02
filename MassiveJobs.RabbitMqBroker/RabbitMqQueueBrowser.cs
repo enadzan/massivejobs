@@ -73,7 +73,7 @@ namespace MassiveJobs.RabbitMqBroker
                     }
                     catch (Exception ex)
                     {
-                        Logger.LogWarning(ex, "Failed closing the channel that browsed {QueueName}; its held messages return when the connection closes", queueName);
+                        Log.BrowseChannelCloseFailed(Logger, ex, queueName);
                     }
                 }
             }

@@ -54,7 +54,7 @@ namespace MassiveJobs.Core
                     _seeder.Start();
                 }
 
-                _logger.LogInformation("Started {WorkerCount} workers", _workers.Count);
+                Log.WorkersStarted(_logger, _workers.Count);
             }
             finally
             {
@@ -80,12 +80,12 @@ namespace MassiveJobs.Core
                         _seeder = null;
                     }
 
-                    _logger.LogInformation("Stopping workers: waiting at most {ShutdownTimeout} for the running jobs", _options.ShutdownTimeout);
+                    Log.WorkersStopping(_logger, _options.ShutdownTimeout);
 
                     await Task.WhenAll(_workers.Select(w => w.StopAsync(abortSource.Token))).ConfigureAwait(false);
                     _workers = null;
 
-                    _logger.LogInformation("Stopped workers");
+                    Log.WorkersStopped(_logger);
                 }
                 finally
                 {

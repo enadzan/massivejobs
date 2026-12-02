@@ -231,7 +231,9 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
    `IWorkerCoordinator.StartJobWorkers/StopJobWorkers`, `JobBatch.Do`, sync `Dispose` of the RabbitMQ broker, of `WorkerCoordinator` and of `MassiveJobsMediator`). Every `await` in
    library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the four library projects, so a missing one is a
    build warning (an error in CI).
-6. **Logging:** use message templates (`LogError(ex, "Failed running job {JobType}", …)`), not string interpolation.
+6. **Logging:** source-generated only: add a `[LoggerMessage]` method to the assembly's internal `Log` class (`Log.cs`,
+   next free event id; ids are stable, don't renumber) and call `Log.X(logger, …)`. No `logger.LogX(…)` calls, never string
+   interpolation in a message.
 7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` and `Microsoft.Extensions.Options`
    (+ polyfills for .NET Framework). Configuration binding is the app's: options are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
@@ -240,7 +242,7 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 
 ## Known hazards (read before touching these areas)
 
-Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4, H1–H5, M1, M2, M4–M6, M9, L3, L4. Still open:
+Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4, H1–H5, M1, M2, M4–M6, M9, L1, L3, L4. Still open:
 
 - Only registered jobs run (H5, closed in Phase 4): never resolve a type named in a message. Apps that publish a job and apps
   that run it must register it under the same tag; a tag unknown to an app is delayed, then failed after `UnknownJobTimeout`.

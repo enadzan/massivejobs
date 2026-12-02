@@ -103,7 +103,7 @@ namespace MassiveJobs.RabbitMqBroker
                     await DisposeConnectionAsync(connection).ConfigureAwait(false);
                 }
 
-                Logger.LogDebug("Connecting to RabbitMQ");
+                Log.Connecting(Logger);
 
                 connection = _hostNames != null
                     ? await _connectionFactory.CreateConnectionAsync(_hostNames, cancellationToken).ConfigureAwait(false)
@@ -131,7 +131,7 @@ namespace MassiveJobs.RabbitMqBroker
                 }
 
                 _connection = connection;
-                Logger.LogInformation("Connected to RabbitMQ");
+                Log.Connected(Logger);
 
                 return connection;
             }
@@ -173,11 +173,11 @@ namespace MassiveJobs.RabbitMqBroker
         {
             if (e.Initiator == ShutdownInitiator.Application)
             {
-                Logger.LogDebug("RabbitMQ connection closed by the application");
+                Log.ConnectionClosedByApplication(Logger);
             }
             else
             {
-                Logger.LogWarning("RabbitMQ connection shut down: {Initiator} {ReplyCode} {ReplyText}", e.Initiator, e.ReplyCode, e.ReplyText);
+                Log.ConnectionShutDown(Logger, e.Initiator, e.ReplyCode, e.ReplyText);
             }
 
             return Task.CompletedTask;
@@ -185,19 +185,19 @@ namespace MassiveJobs.RabbitMqBroker
 
         private Task OnConnectionBlockedAsync(object sender, ConnectionBlockedEventArgs e)
         {
-            Logger.LogWarning("RabbitMQ connection blocked: {Reason}", e.Reason);
+            Log.ConnectionBlocked(Logger, e.Reason);
             return Task.CompletedTask;
         }
 
         private Task OnConnectionUnblockedAsync(object sender, AsyncEventArgs e)
         {
-            Logger.LogInformation("RabbitMQ connection unblocked");
+            Log.ConnectionUnblocked(Logger);
             return Task.CompletedTask;
         }
 
         private Task OnCallbackExceptionAsync(object sender, CallbackExceptionEventArgs e)
         {
-            Logger.LogError(e.Exception, "RabbitMQ callback exception");
+            Log.CallbackException(Logger, e.Exception);
             return Task.CompletedTask;
         }
 
@@ -214,7 +214,7 @@ namespace MassiveJobs.RabbitMqBroker
             }
             catch (Exception ex)
             {
-                Logger.LogWarning(ex, "Failed disposing RabbitMQ connection");
+                Log.ConnectionDisposeFailed(Logger, ex);
             }
         }
 

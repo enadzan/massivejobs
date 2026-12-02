@@ -68,7 +68,7 @@ namespace MassiveJobs.RabbitMqBroker
                     // C4: the channel was closed (by the broker after an error, or with the connection). It's discarded,
                     // never pooled again, and the publish is retried once on a fresh channel. Messages confirmed before
                     // the close may be published twice; delivery is at-least-once anyway.
-                    Logger.LogWarning(ex, "Publishing to {Exchange}/{RoutingKey} failed on a closed channel; retrying on a new channel", exchange, routingKey);
+                    Log.PublishRetrying(Logger, ex, exchange, routingKey);
                     await DisposeChannelAsync(channel).ConfigureAwait(false);
                 }
                 catch
@@ -124,7 +124,7 @@ namespace MassiveJobs.RabbitMqBroker
             }
             catch (Exception ex)
             {
-                Logger.LogDebug(ex, "Failed disposing a publisher channel");
+                Log.PublisherChannelDisposeFailed(Logger, ex);
             }
         }
 

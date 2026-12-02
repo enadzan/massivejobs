@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -27,7 +27,7 @@ namespace MassiveJobs.Core
 
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            _logger.LogInformation("Starting MassiveJobs");
+            Log.Starting(_logger);
 
             // Throws on invalid options or registrations, which stops the host from starting.
             _mediator = MassiveJobsMediator.Initialize(_serviceProvider);
@@ -44,7 +44,7 @@ namespace MassiveJobs.Core
             var mediator = _mediator;
             if (mediator == null) return;
 
-            _logger.LogInformation("Stopping MassiveJobs");
+            Log.Stopping(_logger);
 
             try
             {

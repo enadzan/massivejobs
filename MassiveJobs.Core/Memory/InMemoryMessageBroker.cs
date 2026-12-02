@@ -191,7 +191,7 @@ namespace MassiveJobs.Core.Memory
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "In-memory receiver for {QueueName} failed", _queueName);
+                Log.InMemoryReceiverFailed(_logger, ex, _queueName);
                 _channel.Writer.TryComplete(new ReceiverLostException($"In-memory receiver for {_queueName} failed", ex));
             }
         }

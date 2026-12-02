@@ -48,7 +48,7 @@ namespace MassiveJobs.Core
             // chain back.
             if (HasUnknownTag(message))
             {
-                Logger.LogInformation("Dropping a periodic run of job tag {JobTag}: it isn't registered in this app", message.TypeTag);
+                Log.PeriodicRunOfUnknownTag(Logger, message.TypeTag);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
@@ -69,14 +69,14 @@ namespace MassiveJobs.Core
 
             if (runInfo == null || string.IsNullOrEmpty(id))
             {
-                Logger.LogWarning("Dropping a message in {QueueName} that isn't a periodic run ({JobType})", QueueName, run.JobType);
+                Log.NotAPeriodicRun(Logger, QueueName, run.JobType);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
 
             if (!_registry.TryGet(id, out var entry))
             {
-                Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: it isn't defined in this app", id);
+                Log.PeriodicRunUndefined(Logger, id);
                 MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Undefined);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
@@ -84,8 +84,7 @@ namespace MassiveJobs.Core
 
             if (runInfo.Version != entry.Version)
             {
-                Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: version {RunVersion}, this app has {Version}",
-                    id, runInfo.Version, entry.Version);
+                Log.PeriodicRunOfOtherVersion(Logger, id, runInfo.Version, entry.Version);
                 MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.OtherVersion);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
@@ -95,7 +94,7 @@ namespace MassiveJobs.Core
 
             if (_lastRunTimes.TryGetValue(id, out var lastRunTime) && runTime <= lastRunTime)
             {
-                Logger.LogDebug("Dropping a copy of the {RunTime} run of periodic job {PeriodicJobId}", runTime, id);
+                Log.PeriodicRunCopy(Logger, runTime, id);
                 MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Copy);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
@@ -187,7 +186,7 @@ namespace MassiveJobs.Core
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed publishing the next runs of the periodic jobs");
+                    Log.PeriodicSeedFailed(_logger, ex);
                 }
 
                 try
@@ -227,7 +226,7 @@ namespace MassiveJobs.Core
 
             foreach (var run in runs) _seeded[run.Id] = run.RunTime;
 
-            _logger.LogDebug("Published the next run of {Count} periodic jobs", runs.Count);
+            Log.PeriodicJobsSeeded(_logger, runs.Count);
         }
     }
 }

@@ -147,8 +147,7 @@ namespace MassiveJobs.Core
                 var running = Volatile.Read(ref _runningJobs);
                 if (running > 0)
                 {
-                    Logger.LogWarning("Cancelling {JobCount} running jobs of {QueueName}: the shutdown timeout is over; they will run again",
-                        running, QueueName);
+                    Log.CancellingRunningJobs(Logger, running, QueueName);
                 }
 
                 jobsSource.Cancel();
@@ -165,13 +164,12 @@ namespace MassiveJobs.Core
                 }
                 else
                 {
-                    Logger.LogWarning("Jobs of {QueueName} didn't stop within {Timeout} of being cancelled; not waiting for them. " +
-                        "Their messages are redelivered", QueueName, JobCancellationTimeout);
+                    Log.JobsIgnoreCancellation(Logger, QueueName, JobCancellationTimeout);
                 }
             }
             catch (Exception ex)
             {
-                Logger.LogError(ex, "Worker {QueueName} failed while stopping", QueueName);
+                Log.WorkerStopFailed(Logger, ex, QueueName);
             }
             finally
             {
@@ -206,7 +204,7 @@ namespace MassiveJobs.Core
 
                         if (!stoppingToken.IsCancellationRequested)
                         {
-                            Logger.LogWarning("Receiver for {QueueName} stopped delivering messages", QueueName);
+                            Log.ReceiverStopped(Logger, QueueName);
                         }
                     }
                     finally
@@ -221,7 +219,7 @@ namespace MassiveJobs.Core
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogError(ex, "Worker {QueueName} failed", QueueName);
+                    Log.WorkerFailed(Logger, ex, QueueName);
                 }
 
                 if (stoppingToken.IsCancellationRequested) break;
@@ -229,7 +227,7 @@ namespace MassiveJobs.Core
                 if (TimeProvider.HasElapsed(startedAt, HealthyRunTime)) failures = 0;
 
                 var delay = RestartDelays[Math.Min(failures++, RestartDelays.Length - 1)];
-                Logger.LogInformation("Restarting worker {QueueName} in {Delay}", QueueName, delay);
+                Log.WorkerRestarting(Logger, QueueName, delay);
 
                 try
                 {
@@ -279,7 +277,7 @@ namespace MassiveJobs.Core
             }
             catch (Exception ex)
             {
-                Logger.LogWarning(ex, "Failed disposing the receiver for {QueueName}", QueueName);
+                Log.ReceiverDisposeFailed(Logger, ex, QueueName);
             }
         }
 
@@ -335,8 +333,7 @@ namespace MassiveJobs.Core
         /// </summary>
         protected async Task MoveToFailedQueueAsync(IMessageReceiver receiver, RawMessage rawMessage, string error, CancellationToken cancellationToken)
         {
-            Logger.LogError("Moving undeserializable message (type tag {TypeTag}) from {QueueName} to {FailedQueueName}: {Error}",
-                rawMessage.TypeTag, QueueName, Options.FailedQueueName, error);
+            Log.MovingUnreadableMessage(Logger, rawMessage.TypeTag, QueueName, Options.FailedQueueName, error);
 
             var failedMessage = CopyForRepublish(rawMessage);
             failedMessage.Headers[ErrorHeader] = error;

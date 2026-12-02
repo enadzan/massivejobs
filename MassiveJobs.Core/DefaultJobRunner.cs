@@ -131,11 +131,11 @@ namespace MassiveJobs.Core
             {
                 if (t.IsFaulted)
                 {
-                    _logger.LogWarning(t.Exception, "Abandoned job {JobType} failed after its timeout", jobInfo.JobType);
+                    Log.AbandonedJobFailed(_logger, t.Exception, jobInfo.JobType);
                 }
                 else
                 {
-                    _logger.LogWarning("Abandoned job {JobType} finished after its timeout", jobInfo.JobType);
+                    Log.AbandonedJobFinished(_logger, jobInfo.JobType);
                 }
 
                 try
@@ -144,7 +144,7 @@ namespace MassiveJobs.Core
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed disposing abandoned job {JobType}", jobInfo.JobType);
+                    Log.AbandonedJobDisposeFailed(_logger, ex, jobInfo.JobType);
                 }
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }

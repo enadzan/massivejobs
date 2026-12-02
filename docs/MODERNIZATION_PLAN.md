@@ -257,6 +257,8 @@ hosting, failed jobs, observability, trimming.
   Health check ✅: `MassiveJobsHealthCheck` over the workers' receivers (healthy, degraded while reconnecting, unhealthy
   after 1 min). Only the HealthChecks abstractions (registering needs the app's `AddHealthChecks()`). The publisher's
   connection isn't checked: it connects on demand.
+  Logging ✅ (L1): every message is a `[LoggerMessage]` method of an internal `Log` class per assembly, with stable event
+  ids; the last interpolated messages (`SafeDispose`) are gone.
 - **Cleanup:** seal classes not designed for inheritance; nullable annotations.
 - **Trimming/AOT:** `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` on the reflection paths. A source generator for job
   invokers is a post-1.0 option.
