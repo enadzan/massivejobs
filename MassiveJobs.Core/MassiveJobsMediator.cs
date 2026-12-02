@@ -38,9 +38,19 @@ namespace MassiveJobs.Core
         /// </summary>
         public static MassiveJobsMediator Initialize(IServiceProvider serviceProvider)
         {
-            // Fail at startup, not at the first publish, on a bad registration (duplicate tag, a type that can't be a job).
+            if (serviceProvider == null) throw new ArgumentNullException(nameof(serviceProvider));
+
+            // Fail at startup, not at the first publish: invalid settings (OptionsValidationException), a bad registration
+            // (duplicate tag, a type that can't be a job), no broker, or invalid broker settings.
+            serviceProvider.GetRequiredService<MassiveJobsSettings>();
             serviceProvider.GetRequiredService<JobRegistry>();
             serviceProvider.GetRequiredService<PeriodicJobRegistry>();
+
+            if (serviceProvider.GetService<IMessagePublisher>() == null || serviceProvider.GetService<IMessageConsumer>() == null)
+            {
+                throw new InvalidOperationException(
+                    "MassiveJobs has no broker: add one with services.AddMassiveJobs().UseRabbitMq(…) or .UseInMemoryBroker()");
+            }
 
             lock (InitializationLock)
             {

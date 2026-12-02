@@ -15,7 +15,7 @@ namespace MassiveJobs.Core.Tests
         [TestCleanup]
         public void Cleanup()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
         }
 
         [TestMethod]
@@ -108,15 +108,14 @@ namespace MassiveJobs.Core.Tests
             var services = new ServiceCollection();
             services.AddLogging();
 
-            var builder = JobsBuilder.Configure(services)
-                .WithDefaultImplementations(new MassiveJobsSettings())
-                .WithInMemoryBroker(new InMemoryMessages())
+            services.AddMassiveJobs()
+                .UseInMemoryBroker()
                 .WithJob<TaggedJob>("same")
                 .WithJob<UntaggedJob>("same");
 
             using (var provider = services.BuildServiceProvider())
             {
-                Assert.ThrowsExactly<InvalidOperationException>(() => builder.Build(provider, startWorkers: false));
+                Assert.ThrowsExactly<InvalidOperationException>(() => MassiveJobsMediator.Initialize(provider));
             }
         }
 

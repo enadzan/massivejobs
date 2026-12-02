@@ -38,9 +38,9 @@ namespace MassiveJobs.Core.Tests
             });
         }
 
-        private void BuildWithPeriodic(Action<JobsBuilder> definePeriodicJobs)
+        private void BuildWithPeriodic(Action<MassiveJobsBuilder> definePeriodicJobs)
         {
-            Build(services => definePeriodicJobs(JobsBuilder.Configure(services)));
+            Build(services => definePeriodicJobs(services.AddMassiveJobs()));
         }
 
         [TestMethod]

@@ -53,35 +53,36 @@ namespace MassiveJobs.Benchmarks
 
         private static async Task<Result> DrainAsync(Options options)
         {
-            var settings = new MassiveJobsSettings("bench.")
-            {
-                ImmediateWorkersCount = options.Workers,
-                LongRunningWorkersCount = 1,
-                MaxDegreeOfParallelismPerWorker = options.Parallelism,
-                MaxQueueLength = QueueLength.NoLimit
-            };
-            BenchmarkSettings.Apply(settings, options);
-
             var services = new ServiceCollection();
             services.AddLogging(b => b.AddFilter(level => level >= LogLevel.Warning).AddSimpleConsole());
             services.AddSingleton(new DrainCounter());
 
-            var builder = JobsBuilder.Configure(services).WithDefaultImplementations(settings).WithJob<NoopJob>("noop");
+            var builder = services
+                .AddMassiveJobs(settings =>
+                {
+                    settings.NamePrefix = "bench.";
+                    settings.ImmediateWorkersCount = options.Workers;
+                    settings.LongRunningWorkersCount = 1;
+                    settings.MaxDegreeOfParallelismPerWorker = options.Parallelism;
+                    settings.MaxQueueLength = QueueLength.NoLimit;
+                    BenchmarkSettings.Apply(settings, options);
+                })
+                .WithJob<NoopJob>("noop");
 
             var messages = new InMemoryMessages();
             if (options.RabbitMq)
             {
-                builder.WithRabbitMqBroker(s => s.VirtualHost = options.VirtualHost);
+                builder.UseRabbitMq(s => s.VirtualHost = options.VirtualHost);
             }
             else
             {
-                builder.WithInMemoryBroker(messages);
+                builder.UseInMemoryBroker(messages);
             }
 
             var provider = services.BuildServiceProvider();
             try
             {
-                builder.Build(provider, startWorkers: false);
+                MassiveJobsMediator.Initialize(provider);
 
                 var counter = provider.GetRequiredService<DrainCounter>();
                 counter.Reset(options.Jobs);

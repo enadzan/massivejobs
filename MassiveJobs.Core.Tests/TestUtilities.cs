@@ -9,6 +9,25 @@ namespace MassiveJobs.Core.Tests
     internal static class TestUtilities
     {
         /// <summary>
+        /// Copies the settable settings: tests keep a settings object to change before they build the app, and the app's
+        /// own settings come from options (<c>AddMassiveJobs(o => o.CopyFrom(settings))</c>).
+        /// </summary>
+        public static void CopyFrom(this MassiveJobsSettings target, MassiveJobsSettings source)
+        {
+            foreach (var property in typeof(MassiveJobsSettings).GetProperties())
+            {
+                if (property.CanWrite) property.SetValue(target, property.GetValue(source));
+            }
+        }
+
+        /// <summary>What the hosted service does at start, without a host.</summary>
+        public static void StartJobs(IServiceProvider services, bool startWorkers = true)
+        {
+            var mediator = MassiveJobsMediator.Initialize(services);
+            if (startWorkers) mediator.StartJobWorkers();
+        }
+
+        /// <summary>
         /// Polls until the condition holds or the timeout elapses. Use for "eventually" assertions:
         /// worst-case pipeline latency (250 ms scheduler check + 100 ms receiver poll + thread wake-ups)
         /// is larger than fixed sleeps allow for.

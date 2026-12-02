@@ -34,9 +34,9 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         [TestCleanup]
         public async Task TestCleanup()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
 
-            var settings = new MassiveJobsSettings(_prefix);
+            var settings = new MassiveJobsSettings { NamePrefix = _prefix };
             var factory = new RabbitMQ.Client.ConnectionFactory { VirtualHost = "massivejobs.tests" };
             var connection = await factory.CreateConnectionAsync();
             await using (connection)
@@ -65,23 +65,21 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         {
             private readonly ServiceProvider _services;
 
-            public App(string prefix, Action<JobsBuilder> configure = null, Action<MassiveJobsSettings> configureSettings = null)
+            public App(string prefix, Action<MassiveJobsBuilder> configure = null, Action<MassiveJobsSettings> configureSettings = null)
             {
-                var settings = new MassiveJobsSettings(prefix)
-                {
-                    ImmediateWorkersCount = 1,
-                    LongRunningWorkersCount = 1
-                };
-                configureSettings?.Invoke(settings);
-                Settings = settings;
-
                 var services = new ServiceCollection();
                 services.AddLogging();
 
-                var builder = JobsBuilder.Configure(services)
-                    .WithDefaultImplementations(settings)
+                var builder = services
+                    .AddMassiveJobs(o =>
+                    {
+                        o.NamePrefix = prefix;
+                        o.ImmediateWorkersCount = 1;
+                        o.LongRunningWorkersCount = 1;
+                        configureSettings?.Invoke(o);
+                    })
                     .WithJobsFromAssembly(typeof(RabbitMqSchedulingTest).Assembly)
-                    .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests");
+                    .UseRabbitMq(s => s.VirtualHost = "massivejobs.tests");
                 configure?.Invoke(builder);
 
                 _services = services.BuildServiceProvider();
@@ -89,7 +87,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
 
             public IJobPublisher Publisher => _services.GetRequiredService<IJobPublisher>();
 
-            public MassiveJobsSettings Settings { get; }
+            public MassiveJobsSettings Settings => _services.GetRequiredService<MassiveJobsSettings>();
 
             public IMessagePublisher MessagePublisher => _services.GetRequiredService<IMessagePublisher>();
 
@@ -185,7 +183,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         public async Task Periodic_job_runs_once_per_period_with_several_apps()
         {
             // Three apps with the same definition: each seeds the runs, one at a time consumes the periodic queue.
-            void Define(JobsBuilder b) => b.WithJob<EverySecondJob>();
+            void Define(MassiveJobsBuilder b) => b.WithJob<EverySecondJob>();
 
             await using var app1 = new App(_prefix, Define);
             await using var app2 = new App(_prefix, Define);

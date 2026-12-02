@@ -42,17 +42,17 @@ namespace MassiveJobs.Core.Tests
             serviceCollection.AddSingleton<TimeProvider>(_time);
             serviceCollection.AddLogging();
 
-            JobsBuilder.Configure(serviceCollection)
-                .WithDefaultImplementations(_settings)
+            serviceCollection.AddMassiveJobs(o => o.CopyFrom(_settings))
                 .WithJobsFromAssembly(typeof(InMemoryPublisherTest).Assembly)
-                .WithInMemoryBroker(_messages)
-                .Build(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
+                .UseInMemoryBroker(_messages);
+                
+            StartJobs(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
         }
 
         [TestCleanup]
         public void TestCleanup()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
             _messages.Dispose();
         }
 

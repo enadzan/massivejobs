@@ -14,13 +14,24 @@
 - **Periodic jobs are defined in code**, with `[PeriodicJob]` on the job class (see below), instead of published at runtime.
 - **Register your jobs.** Only registered jobs can be published and run: `WithJob<MyJob>("my-job")` or
   `WithJobsFromAssembly(assembly)`, in every app that publishes or runs them (see below).
+- **Two packages, one way to configure.** `MassiveJobs.Core.Hosting` and `MassiveJobs.RabbitMqBroker.Hosting` are gone:
+  remove them and use `MassiveJobs.Core` and `MassiveJobs.RabbitMqBroker`. Every app configures MassiveJobs the same way:
+
+  ```csharp
+  services.AddMassiveJobs(o => o.NamePrefix = "shop.")
+      .WithJobsFromAssemblyOf<SendEmailJob>()
+      .UseRabbitMq(o => o.ConnectionString = "amqps://user:password@rabbit.example.com/shop");
+  ```
+
+  A host starts and stops MassiveJobs with it. Without a host, start it once the service provider is built:
+  `await MassiveJobsMediator.Initialize(provider).StartAsync()`, and stop it with `StopAsync`.
 
 ### Breaking changes
 
 Since 0.45.1, from the 2023 refactor (previously unreleased):
 
 - MassiveJobs' own DI and logging abstractions were replaced by `Microsoft.Extensions.DependencyInjection` and
-  `Microsoft.Extensions.Logging`. Configure with `JobsBuilder.Configure(services)` or `services.AddMassiveJobs()`.
+  `Microsoft.Extensions.Logging`.
 - The `MassiveJobs.Logging.Log4Net`, `.NLog` and `.Serilog` packages were removed: plug your logger into
   `Microsoft.Extensions.Logging` instead.
 - The SQL Server broker (`MassiveJobs.SqlServerBroker`) was removed.
@@ -28,6 +39,24 @@ Since 0.45.1, from the 2023 refactor (previously unreleased):
 In 1.0:
 
 - **Target frameworks:** `net11.0`, `net10.0`, `netstandard2.0` (which covers .NET Framework 4.6.2+ and .NET 8/9).
+- **Configuration.** `services.AddMassiveJobs(Action<MassiveJobsSettings>)` (in `Microsoft.Extensions.DependencyInjection`,
+  in Core) returns a `MassiveJobsBuilder` (`WithJob`, `WithJobsFromAssembly`, `WithJobsFromAssemblyOf<T>`,
+  `UseInMemoryBroker`); the RabbitMQ package adds `UseRabbitMq(Action<RabbitMqSettings>)`. Both settings are options
+  (`IOptions<MassiveJobsSettings>`, `IOptions<RabbitMqSettings>`), bindable from configuration
+  (`services.AddOptions<MassiveJobsSettings>().BindConfiguration("MassiveJobs")`), and validated when MassiveJobs starts:
+  invalid settings, a bad job registration or a missing broker stop the host from starting (or make
+  `MassiveJobsMediator.Initialize` throw). `AddMassiveJobs` can be called more than once; the settings actions add up.
+  Removed: `JobsBuilder` (`Configure`, `WithDefaultImplementations`, `Build`, `DisposeJobs`: use `AddMassiveJobs`,
+  `MassiveJobsMediator.Initialize` and `MassiveJobsMediator.Deinitialize`), `WithInMemoryBroker`, `WithRabbitMqBroker`,
+  the `MassiveJobs.Core.Hosting` package (`MassiveJobsHostingBuilder`, `MassiveJobsHostingOptions` with `OnInitAction`,
+  `MassiveJobsBackgroundService`, now an internal hosted service) and `MassiveJobs.RabbitMqBroker.Hosting`
+  (`UseRabbitMqBroker`). `MassiveJobsSettings.NamePrefix` is settable (the constructor parameter is gone), the queue names
+  follow it, and `StartWorkers` (from the hosting options) moved there. Core depends on
+  `Microsoft.Extensions.Hosting.Abstractions` and `Microsoft.Extensions.Options` (both in-box on .NET 11).
+- **RabbitMQ connection (M8).** `RabbitMqSettings.ConnectionString` takes an AMQP URI
+  (`amqp://user:password@host:port/vhost`, `amqps://` for TLS) instead of the connection properties; setting both fails
+  validation. The properties default to null (`HostNames` localhost, `VirtualHost` `/`, `Username`/`Password` guest, which
+  RabbitMQ accepts only from localhost).
 - **RabbitMQ.Client 7, RabbitMQ 4.4, quorum queues.** `ModelPool`, `ModelPoolEntry` and `ConnectionExtensions` were removed;
   `RabbitMqMessageBroker` was rewritten. `RabbitMqSettings.PrefetchCount` was removed: the prefetch count is
   `MassiveJobsSettings.BatchSize`.
@@ -45,8 +74,8 @@ In 1.0:
   define periodic jobs. Removed: `MassiveJobsSettings.PeriodicWorkersCount`, `PeriodicQueueNameTemplate` (now
   `PeriodicQueueName`) and `JobInfo.GetGroupKeyHashCode`.
 - **Job registry (H5).** A message names its job by a registered tag instead of .NET type names, and workers run only
-  registered jobs. Register jobs with `JobsBuilder.WithJob<TJob>(tag)`, `WithJob<TJob, TArgs>(tag)` or
-  `WithJobsFromAssembly(assembly)` (also on `MassiveJobsHostingBuilder`); the tag is the argument, else `[JobTag("...")]`,
+  registered jobs. Register jobs with `WithJob<TJob>(tag)`, `WithJob<TJob, TArgs>(tag)`, `WithJobsFromAssembly(assembly)`
+  or `WithJobsFromAssemblyOf<T>()` on the builder `AddMassiveJobs` returns; the tag is the argument, else `[JobTag("...")]`,
   else the class's full name. Publishing an unregistered job throws; a duplicate tag fails at startup. Removed:
   `IJobTypeProvider`, `DefaultTypeProvider`, `CustomTypeProvider`. `IJobSerializer` is now `Serialize(JobInfo)` and
   `Deserialize(data, jobType, argsType)`; `DefaultJobPublisher` takes a `JobRegistry` instead of an `IJobTypeProvider`.
@@ -98,7 +127,8 @@ In 1.0:
 - **Periodic jobs with `PeriodicWorkersCount = 0` threw `DivideByZeroException`, and some group keys threw `OverflowException` (M4).**
   Fixed by removal: there is one periodic queue.
 - **`SimpleBinarySerializer` silently dropped `bool` (and other unsupported) properties and the error text (M9).** Fixed by removal.
-- **The in-memory receiver hung on dispose if never started (L3).** `UseInMemoryBroker` in Core.Hosting duplicated Core's (L4).
+- **The in-memory receiver hung on dispose if never started (L3).** `UseInMemoryBroker` was duplicated in Core and Core.Hosting
+  (L4); there's one now, on `MassiveJobsBuilder`.
 
 ### Added
 

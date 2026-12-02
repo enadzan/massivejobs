@@ -3,8 +3,8 @@ using System;
 namespace MassiveJobs.Core
 {
     /// <summary>
-    /// Makes the job run periodically, in every app that registers it (<see cref="JobsBuilder.WithJob{TJob}"/> or
-    /// <see cref="JobsBuilder.WithJobsFromAssembly"/>). A class can have several, each with its own id, e.g. with
+    /// Makes the job run periodically, in every app that registers it (<see cref="MassiveJobsBuilder.WithJob{TJob}"/> or
+    /// <see cref="MassiveJobsBuilder.WithJobsFromAssembly"/>). A class can have several, each with its own id, e.g. with
     /// different configs.
     /// <para>
     /// The job takes no arguments, or a string, which gets <see cref="Config"/>. The run times depend only on the schedule:

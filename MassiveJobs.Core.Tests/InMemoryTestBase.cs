@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using MassiveJobs.Core.Memory;
+using static MassiveJobs.Core.Tests.TestUtilities;
 
 namespace MassiveJobs.Core.Tests
 {
@@ -43,7 +44,7 @@ namespace MassiveJobs.Core.Tests
         [TestCleanup]
         public void CleanupBase()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
             (Services as IDisposable)?.Dispose();
             Messages.Dispose();
         }
@@ -65,17 +66,16 @@ namespace MassiveJobs.Core.Tests
             services.AddSingleton(Counter);
             services.AddLogging();
 
-            var builder = JobsBuilder.Configure(services)
-                .WithDefaultImplementations(Settings)
+            services.AddMassiveJobs(o => o.CopyFrom(Settings))
                 .WithJobsFromAssembly(typeof(InMemoryTestBase).Assembly)
-                .WithInMemoryBroker(Messages);
+                .UseInMemoryBroker(Messages);
 
             if (Time != null) services.AddSingleton<TimeProvider>(Time);
 
             configureServices?.Invoke(services);
 
             Services = services.BuildServiceProvider();
-            builder.Build(Services, startWorkers);
+            StartJobs(Services, startWorkers);
         }
 
         protected string ImmediateQueue => string.Format(Settings.ImmediateQueueNameTemplate, 0);

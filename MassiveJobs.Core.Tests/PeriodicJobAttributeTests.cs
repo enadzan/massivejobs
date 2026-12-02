@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using static MassiveJobs.Core.Tests.TestUtilities;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MassiveJobs.Core.Tests
 {
@@ -58,7 +59,7 @@ namespace MassiveJobs.Core.Tests
         {
             while (Configs.TryDequeue(out _)) { }
 
-            Build(services => JobsBuilder.Configure(services).WithJob<ConfigJob>());
+            Build(services => services.AddMassiveJobs().WithJob<ConfigJob>());
 
             WaitFor(() => Configs.Contains("a") && Configs.Contains("b"), 3000);
 
@@ -69,7 +70,7 @@ namespace MassiveJobs.Core.Tests
         public void A_periodic_job_id_on_two_jobs_fails_at_startup()
         {
             Assert.ThrowsExactly<InvalidOperationException>(() =>
-                Build(services => JobsBuilder.Configure(services).WithJob<SameIdJob1>().WithJob<SameIdJob2>()));
+                Build(services => services.AddMassiveJobs().WithJob<SameIdJob1>().WithJob<SameIdJob2>()));
         }
 
         [PeriodicJob("often", 30)]

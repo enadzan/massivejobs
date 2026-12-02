@@ -23,31 +23,30 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         {
             _performCount = 0;
 
-            var settings = new MassiveJobsSettings
-            {
-                PublishBatchSize = 300,
-                MaxDegreeOfParallelismPerWorker = 2,
-                ImmediateWorkersCount = 2,
-                BatchSize = 1000
-            };
-
             var serviceCollection = new ServiceCollection();
 
             serviceCollection.AddLogging();
 
-            JobsBuilder.Configure(serviceCollection)
-                .WithDefaultImplementations(settings)
+            serviceCollection
+                .AddMassiveJobs(o =>
+                {
+                    o.PublishBatchSize = 300;
+                    o.MaxDegreeOfParallelismPerWorker = 2;
+                    o.ImmediateWorkersCount = 2;
+                    o.BatchSize = 1000;
+                })
                 .WithJob<DummyJob>("dj")
                 .WithJob<DummyJobWithArgs>("djwa")
                 .WithJob<DummyJobWithArgs2>("djwa2")
-                .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests")
-                .Build(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
+                .UseRabbitMq(s => s.ConnectionString = "amqp://guest:guest@localhost/massivejobs.tests");
+
+            MassiveJobsMediator.Initialize(_serviceProviderFactory.CreateServiceProvider(serviceCollection)).StartJobWorkers();
         }
 
         [TestCleanup]
         public void TestCleanup()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
         }
 
         [TestMethod]

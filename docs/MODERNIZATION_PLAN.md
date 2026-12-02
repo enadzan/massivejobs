@@ -222,8 +222,15 @@ hosting, failed jobs, observability, trimming.
   backoff, unknown-tag delays, periodic worker and seeder, in-memory delayed delivery. The RabbitMQ broker had none.
   `Microsoft.Bcl.TimeProvider` for netstandard2.0. The slow unit tests moved to `FakeTimeProvider` (core suite 39 s → 9 s
   per TFM); the rest of Phase 5 builds on it.
-- **Configuration:** `services.AddMassiveJobs(o => …).UseRabbitMq(o => …)` returning a builder, on `IOptions<T>`, bindable
-  from configuration, validated at startup. RabbitMQ URI / connection string (M8). Fold `Core.Hosting` into Core.
+- **Configuration** ✅. `services.AddMassiveJobs(o => …)` (Core, namespace `Microsoft.Extensions.DependencyInjection`, like
+  XactJobs' `AddXactJobs`) returns a `MassiveJobsBuilder` (`WithJob…`, `UseInMemoryBroker`); `UseRabbitMq(o => …)` in the
+  RabbitMQ package. Both settings classes are `IOptions<T>`, bindable from configuration (POCOs; the app brings the binder),
+  with `IValidateOptions` validators that report every problem at once. `MassiveJobsMediator.Initialize` resolves the
+  settings, the registries and the broker, so invalid settings, a bad registration or a missing broker fail at start (the
+  hosted service calls it). `RabbitMqSettings.ConnectionString` (AMQP URI) or the properties, not both (M8; the guest
+  defaults stay: RabbitMQ accepts guest only from localhost). `Core.Hosting` and `RabbitMqBroker.Hosting` folded into Core
+  and RabbitMqBroker: 2 packages. `JobsBuilder` removed. Tests: a real host (`HostingTests`), configuration binding,
+  validation, connection strings.
 - **Hosting:** stop drains running jobs within the host's shutdown timeout.
 - **Failed jobs:** `IFailedJobs` (peek, requeue, purge) over the failed queue (M6). `MaxRetries` and the long-running threshold
   become settings (M5).

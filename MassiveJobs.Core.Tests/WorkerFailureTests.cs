@@ -47,7 +47,7 @@ namespace MassiveJobs.Core.Tests
         [TestCleanup]
         public void TestCleanup()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
             _messages.Dispose();
         }
 
@@ -55,17 +55,16 @@ namespace MassiveJobs.Core.Tests
         private IServiceProvider _services;
 
         private void Build(string failingRoutingKey = null, bool failDelayedOnly = false, bool startWorkers = true,
-            Action<JobsBuilder> configure = null, bool countDelays = false)
+            Action<MassiveJobsBuilder> configure = null, bool countDelays = false)
         {
             var services = new ServiceCollection();
             services.AddSingleton(_counter);
             services.AddLogging();
             if (_time != null) services.AddSingleton<TimeProvider>(_time);
 
-            var builder = JobsBuilder.Configure(services)
-                .WithDefaultImplementations(_settings)
+            var builder = services.AddMassiveJobs(o => o.CopyFrom(_settings))
                 .WithJobsFromAssembly(typeof(WorkerFailureTests).Assembly)
-                .WithInMemoryBroker(_messages);
+                .UseInMemoryBroker(_messages);
 
             configure?.Invoke(builder);
 
@@ -77,7 +76,7 @@ namespace MassiveJobs.Core.Tests
             }
 
             _services = services.BuildServiceProvider();
-            builder.Build(_services, startWorkers);
+            StartJobs(_services, startWorkers);
         }
 
         private string ImmediateQueue => string.Format(_settings.ImmediateQueueNameTemplate, 0);
@@ -149,7 +148,7 @@ namespace MassiveJobs.Core.Tests
             Assert.AreEqual(1, _messages.GetDelayedCount(ImmediateQueue), "delayed for an app that knows the job");
 
             // The old version stops, the new one starts. The message comes back after its delay (5 s) and runs.
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
             Build(configure: b => b.WithJob<NewVersionJob>("new-version-job"));
 
             _time.Advance(TimeSpan.FromSeconds(5));

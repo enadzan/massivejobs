@@ -28,6 +28,9 @@ namespace MassiveJobs.RabbitMqBroker
         private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
         private readonly ConnectionFactory _connectionFactory;
 
+        // The nodes to try, or null to connect to the connection string's host.
+        private readonly IList<string> _hostNames;
+
         private volatile IConnection _connection;
         private int _disposed;
 
@@ -39,24 +42,43 @@ namespace MassiveJobs.RabbitMqBroker
             RabbitMqSettings = rabbitMqSettings;
             MassiveJobsSettings = massiveJobsSettings;
 
-            _connectionFactory = new ConnectionFactory
+            _connectionFactory = CreateConnectionFactory(rabbitMqSettings);
+            _hostNames = rabbitMqSettings.GetUri() != null ? null : rabbitMqSettings.HostNames ?? new[] { RabbitMqSettings.DefaultHostName };
+        }
+
+        /// <summary>
+        /// The factory of the connection string (a URI sets the host, port, user, password, virtual host and TLS), or of the
+        /// connection properties.
+        /// </summary>
+        internal static ConnectionFactory CreateConnectionFactory(RabbitMqSettings settings)
+        {
+            var factory = new ConnectionFactory
             {
-                Port = rabbitMqSettings.Port,
-                UserName = rabbitMqSettings.Username,
-                Password = rabbitMqSettings.Password,
-                VirtualHost = rabbitMqSettings.VirtualHost,
                 AutomaticRecoveryEnabled = false,
                 TopologyRecoveryEnabled = false,
                 RequestedHeartbeat = TimeSpan.FromSeconds(10),
-                ClientProvidedName = $"MassiveJobs.NET/{GetEntryFileName()}",
-                Ssl =
-                {
-                    Enabled = rabbitMqSettings.SslEnabled,
-                    ServerName = rabbitMqSettings.SslServerName,
-                    CertPath = rabbitMqSettings.SslClientCertPath,
-                    CertPassphrase = rabbitMqSettings.SslClientCertPassPhrase
-                }
+                ClientProvidedName = $"MassiveJobs.NET/{GetEntryFileName()}"
             };
+
+            var uri = settings.GetUri();
+            if (uri != null)
+            {
+                factory.Uri = uri;
+            }
+            else
+            {
+                factory.Port = settings.Port;
+                factory.UserName = settings.Username ?? RabbitMqSettings.DefaultUser;
+                factory.Password = settings.Password ?? RabbitMqSettings.DefaultUser;
+                factory.VirtualHost = settings.VirtualHost ?? RabbitMqSettings.DefaultVirtualHost;
+                factory.Ssl.Enabled = settings.SslEnabled;
+            }
+
+            if (settings.SslServerName != null) factory.Ssl.ServerName = settings.SslServerName;
+            factory.Ssl.CertPath = settings.SslClientCertPath;
+            factory.Ssl.CertPassphrase = settings.SslClientCertPassPhrase;
+
+            return factory;
         }
 
         /// <summary>
@@ -83,7 +105,9 @@ namespace MassiveJobs.RabbitMqBroker
 
                 Logger.LogDebug("Connecting to RabbitMQ");
 
-                connection = await _connectionFactory.CreateConnectionAsync(RabbitMqSettings.HostNames, cancellationToken).ConfigureAwait(false);
+                connection = _hostNames != null
+                    ? await _connectionFactory.CreateConnectionAsync(_hostNames, cancellationToken).ConfigureAwait(false)
+                    : await _connectionFactory.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
                     connection.ConnectionShutdownAsync += OnConnectionShutdownAsync;

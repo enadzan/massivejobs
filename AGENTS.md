@@ -43,14 +43,12 @@ and the net11.0 package groups list no Microsoft.Extensions dependencies. That's
 
 | Path | What it is |
 |---|---|
-| `MassiveJobs.Core/` | Core package: job API (`Job<TJob,TArgs>`, `JobAsync<…>`, `JobBatch`), publisher, workers, serializers, cron, in-memory broker |
+| `MassiveJobs.Core/` | Core package: `AddMassiveJobs` + `MassiveJobsBuilder` + the hosted service, job API (`Job<TJob,TArgs>`, `JobAsync<…>`, `JobBatch`), publisher, workers, serializers, cron, in-memory broker |
 | `MassiveJobs.Core/Cron/` | Self-contained cron parser (`CronSequenceGenerator`, Spring-style 6-field with seconds) |
 | `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementation `DefaultSerializer` (System.Text.Json, the only wire format since 1.0) |
 | `MassiveJobs.Core/Memory/` | In-memory broker (`InMemoryMessages`, publisher/consumer/receiver) |
 | `MassiveJobs.Core/ReflectionUtilities/` | Cached reflection for job constructors and `Perform` methods |
-| `MassiveJobs.Core.Hosting/` | `AddMassiveJobs()` + `MassiveJobsBackgroundService` for Generic Host / ASP.NET Core |
-| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4) |
-| `MassiveJobs.RabbitMqBroker.Hosting/` | `UseRabbitMqBroker()` for the hosting builder |
+| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport and `UseRabbitMq` (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4) |
 | `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages of the 1.0 wire format |
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
 | `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory or RabbitMQ). For comparing commits on one machine |
@@ -89,14 +87,14 @@ dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll dra
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 82/82 on net10.0 and net11.0, about 9 s per TFM.
-`MassiveJobs.RabbitMqBroker.Tests` 10/10 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 88/88 on net10.0 and net11.0, about 9 s per TFM.
+`MassiveJobs.RabbitMqBroker.Tests` 15/15 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
 Testing notes:
 - New in-memory tests derive from `InMemoryTestBase` (one worker of each kind, `Build(configureServices)`; define periodic
-  jobs inside it with the internal `JobsBuilder.WithPeriodicJob(PeriodicJobDefinition)`, or with `[PeriodicJob]` on a plain
+  jobs inside it with the internal `services.AddMassiveJobs().WithPeriodicJob(PeriodicJobDefinition)`, or with `[PeriodicJob]` on a plain
   class registered by `WithJob`: a `Job`-derived class with the attribute would be found by every test's assembly scan). `PeriodicJobRegistry` is internal (visible to
   the tests) so a test can build run messages of other definitions or versions. The test setups register every job in the
   test assembly (`WithJobsFromAssembly`); a job that stands for "a newer version's job" must not be found by the scan, so
@@ -118,6 +116,13 @@ Adding a dependency: add a `<PackageVersion>` to `Directory.Packages.props`, the
 files; only `Description` and `TargetFrameworks` belong there.
 
 ## Architecture (async, since Phase 3)
+
+Setup: `services.AddMassiveJobs(o => …)` registers the options (`IOptions<MassiveJobsSettings>` + validator; the settings
+singleton the library's classes take is its `Value`), the default services (`TryAdd`, so an app or test can replace them),
+and `MassiveJobsHostedService`. `MassiveJobsBuilder` registers jobs and the broker (`UseInMemoryBroker`, `UseRabbitMq`).
+`MassiveJobsMediator.Initialize(provider)` (the hosted service calls it at start) resolves the settings, both registries and
+the broker, so every configuration error surfaces there; then it sets the static mediator. Without a host, tests and apps
+call it themselves (`TestUtilities.StartJobs`).
 
 Publish path:
 
@@ -207,7 +212,8 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
    library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the four library projects, so a missing one is a
    build warning (an error in CI).
 6. **Logging:** use message templates (`LogError(ex, "Failed running job {JobType}", …)`), not string interpolation.
-7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` (+ polyfills for .NET Framework).
+7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` and `Microsoft.Extensions.Options`
+   (+ polyfills for .NET Framework). Configuration binding is the app's: settings are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
    The last published version is 0.45.1 (July 2021). `master` contains unreleased breaking changes since then.
 9. License is **LGPL-3.0-only**. Don't paste in code under incompatible licenses.

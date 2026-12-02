@@ -4,8 +4,8 @@ using System.Collections.Generic;
 namespace MassiveJobs.Core
 {
     /// <summary>
-    /// The jobs this app knows, registered in code at startup (<see cref="JobsBuilder.WithJob{TJob}"/>,
-    /// <see cref="JobsBuilder.WithJobsFromAssembly"/>, and the jobs of periodic definitions). A message names its job by
+    /// The jobs this app knows, registered in code at startup (<see cref="MassiveJobsBuilder.WithJob{TJob}"/>,
+    /// <see cref="MassiveJobsBuilder.WithJobsFromAssembly"/>). A message names its job by
     /// tag; a worker runs only registered jobs, so a message can't make it run any other type (H5).
     /// <para>
     /// Every app keeps its own registry: nothing is stored in the broker. Apps that publish a job and apps that run it

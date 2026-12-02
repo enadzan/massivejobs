@@ -20,7 +20,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         [TestMethod]
         public async Task Publishing_works_again_after_the_broker_closed_a_channel()
         {
-            var settings = new MassiveJobsSettings("c4.");
+            var settings = new MassiveJobsSettings { NamePrefix = "c4." };
             var rabbitMqSettings = new RabbitMqSettings { VirtualHost = "massivejobs.tests" };
 
             var publisher = new RabbitMqMessagePublisher(rabbitMqSettings, settings, NullLogger<RabbitMqMessagePublisher>.Instance);

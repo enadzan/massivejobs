@@ -2,16 +2,24 @@
 
 namespace MassiveJobs.Core
 {
+    /// <summary>
+    /// The settings of an app's MassiveJobs, set with <c>services.AddMassiveJobs(o => …)</c>. They're options
+    /// (<c>IOptions&lt;MassiveJobsSettings&gt;</c>), so they can also be bound from configuration, e.g. with
+    /// <c>services.AddOptions&lt;MassiveJobsSettings&gt;().BindConfiguration("MassiveJobs")</c>. They're validated when
+    /// MassiveJobs starts.
+    /// </summary>
     public class MassiveJobsSettings
     {
-        public MassiveJobsSettings(string namePrefix = "")
-        {
-            NamePrefix = namePrefix;
-            ImmediateQueueNameTemplate = namePrefix + "massivejobs.immediate.{0:#00}";
-            LongRunningQueueNameTemplate = namePrefix + "massivejobs.long-running.{0:#00}";
-            PeriodicQueueName = namePrefix + "massivejobs.periodic";
-            FailedQueueName = namePrefix + "massivejobs.failed";
-        }
+        /// <summary>
+        /// Prepended to the names of the queues and the exchange, so that several sets of queues can share a broker (or a
+        /// RabbitMQ virtual host). Every app that shares the jobs must use the same prefix.
+        /// </summary>
+        public string NamePrefix { get; set; } = "";
+
+        /// <summary>
+        /// Whether the hosted service starts the workers. False for an app that only publishes jobs.
+        /// </summary>
+        public bool StartWorkers { get; set; } = true;
 
         /// <summary>
         /// How many jobs one worker runs at the same time.
@@ -28,7 +36,16 @@ namespace MassiveJobs.Core
         /// </summary>
         public ushort BatchSize { get; set; }
 
+        /// <summary>
+        /// How many immediate queues there are, each with its worker in every app that runs workers. Publishers spread
+        /// jobs over the queues, so every app that shares the jobs must use the same count. 0 for an app that neither
+        /// runs nor publishes immediate jobs.
+        /// </summary>
         public int ImmediateWorkersCount { get; set; } = 2;
+
+        /// <summary>
+        /// How many long-running queues there are (jobs with a timeout of 10 s or more); see <see cref="ImmediateWorkersCount"/>.
+        /// </summary>
         public int LongRunningWorkersCount { get; set; } = 1;
 
         /// <summary>
@@ -36,20 +53,25 @@ namespace MassiveJobs.Core
         /// </summary>
         public ushort PublishBatchSize { get; set; } = 100;
 
-        public string ImmediateQueueNameTemplate { get; }
-        public string LongRunningQueueNameTemplate { get; }
+        public string ImmediateQueueNameTemplate => NamePrefix + "massivejobs.immediate.{0:#00}";
+
+        public string LongRunningQueueNameTemplate => NamePrefix + "massivejobs.long-running.{0:#00}";
 
         /// <summary>
         /// The one queue of all periodic runs. Every app that defines periodic jobs consumes it, one at a time (single
         /// active consumer), so all copies of a run reach the same consumer and run once.
         /// </summary>
-        public string PeriodicQueueName { get; }
+        public string PeriodicQueueName => NamePrefix + "massivejobs.periodic";
 
         /// <summary>
         /// Jobs that ran out of retries, and messages that couldn't be read as a job.
         /// </summary>
-        public string FailedQueueName { get; }
+        public string FailedQueueName => NamePrefix + "massivejobs.failed";
 
+        /// <summary>
+        /// The most messages a queue holds (RabbitMQ <c>x-max-length</c>); publishing to a full queue fails.
+        /// <see cref="QueueLength.NoLimit"/> for no limit.
+        /// </summary>
         public int MaxQueueLength { get; set; } = QueueLength.Default;
 
         /// <summary>
@@ -65,11 +87,6 @@ namespace MassiveJobs.Core
         /// 1 min) so that an app that knows the job gets it. Default 30 minutes.
         /// </summary>
         public TimeSpan UnknownJobTimeout { get; set; } = TimeSpan.FromMinutes(30);
-
-        /// <summary>
-        /// Prefix to be appended to all the queue names.
-        /// </summary>
-        public string NamePrefix { get; }
 
         internal const int DefaultBatchSize = 200;
 
