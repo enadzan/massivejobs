@@ -62,7 +62,6 @@ namespace MassiveJobs.Benchmarks
                 {
                     jobs.NamePrefix = "bench.";
                     jobs.ImmediateWorkersCount = options.Workers;
-                    jobs.LongRunningWorkersCount = 1;
                     jobs.MaxDegreeOfParallelismPerWorker = options.Parallelism;
                     jobs.MaxQueueLength = QueueLength.NoLimit;
                     BenchmarkOptions.Apply(jobs, options);
@@ -225,8 +224,8 @@ namespace MassiveJobs.Benchmarks
         public bool RabbitMq { get; private set; }
         public string VirtualHost { get; private set; } = "massivejobs.tests";
         // The library's defaults (MassiveJobsOptions.ImmediateWorkersCount, MaxDegreeOfParallelismPerWorker).
-        public int Workers { get; private set; } = 2;
-        public int Parallelism { get; private set; } = 2;
+        public int Workers { get; private set; } = 4;
+        public int Parallelism { get; private set; } = 1;
         public int? BatchSize { get; private set; }
 
         public static Options Parse(string[] args)

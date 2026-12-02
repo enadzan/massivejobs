@@ -91,7 +91,7 @@ docker rm -fv mj-rabbit    # -v: also its anonymous data volume, or every run le
 
 # Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsOptions.BatchSize
 dotnet build MassiveJobs.Benchmarks -c Release
-# Defaults: 100,000 jobs, 3 runs, the library's 2 workers x parallelism 2 (--workers, --parallelism to change them)
+# Defaults: 100,000 jobs, 3 runs, the library's 4 workers x parallelism 1, batch 250 (--workers, --parallelism, --batch-size)
 dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll drain --rabbitmq
 
 # Trim analysis of the libraries and the generated code: must not warn, and the app prints OK. Native AOT needs a C
@@ -105,10 +105,10 @@ Queues are declared once with their arguments; RabbitMQ refuses a redeclaration 
 
 Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 123/123 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
-`MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 2 workers x 2, batch 200; 4 vCPU):
-RabbitMQ 4.4 about 68,000 jobs/s (runs within 7%), 1.7 KB allocated per job; in-memory about 640,000 jobs/s, 0.7 KB per job
-(its first measured run can still be at warm-up speed). One worker x 4 drains RabbitMQ at about 44,000: queues, not loops
-per queue, set no-op throughput. The net481 leg compiles on Linux;
+`MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
+RabbitMQ 4.4 about 85,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
+job; in-memory about 740,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.
+On RabbitMQ 2 x 2 drains at about 72,000 and 1 x 4 at about 44,000: queues, not loops per queue, set no-op throughput. The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
 Testing notes:
@@ -177,7 +177,7 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     is cancelled after ShutdownTimeout (20 s) or when StopAsync's token is (the host's timeout); then the worker waits at
     most 5 s more (JobCancellationTimeout) and leaves jobs that ignore cancellation behind. Any exception from a job once
     the jobs token is cancelled = cancelled by the shutdown: not acked, no retry. Dispose = stop with a cancelled token.
-  ImmediateWorker (immediate + long-running): prefetch = batch (BatchSize, default 200; long-running: 2 x parallelism),
+  ImmediateWorker (immediate + long-running): prefetch = batch (BatchSize, default 250; long-running: 2 x parallelism),
     MaxDegreeOfParallelismPerWorker async loops over receiver.Messages, no barrier between batches.
     Per message: tag not registered -> republish delayed (5 s..1 min, header massivejobs-unknown-since) + ack, after
     UnknownJobTimeout (30 min) -> failed queue; deserialize (failure -> failed queue + ack, C3) -> IJobRunner.RunJobAsync -> AckBatcher.

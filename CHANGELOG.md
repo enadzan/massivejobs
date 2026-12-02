@@ -133,6 +133,12 @@ In 1.0:
   and the workers wait at most 5 s more. A job cancelled by the shutdown doesn't count as failed, whatever it throws: its
   message is redelivered and no retry is counted. Disposing the coordinator or the mediator
   (`MassiveJobsMediator.Deinitialize`) still cancels running jobs at once.
+- **Default queues and parallelism.** `ImmediateWorkersCount` is 4 (was 2), `LongRunningWorkersCount` 2 (was 1),
+  `MaxDegreeOfParallelismPerWorker` 1 (was 2): an app runs one job per queue, 4 immediate and 2 long-running jobs at once
+  (was 4 and 2). On RabbitMQ more queues drain a backlog faster: about 95,000 no-op jobs/s against 72,000 with the old
+  defaults. Apps that share jobs must use the same queue counts, so an app that sets a count explicitly needs the
+  same value in every app it shares jobs with.
+  Apps with jobs that mostly wait (HTTP, database) may want a higher `MaxDegreeOfParallelismPerWorker`.
 - **Job construction** uses `ActivatorUtilities`: the constructor is chosen deterministically and every parameter is
   resolved from the job's scope (an `IJobPublisher` parameter gets the scoped publisher, as before).
 - **Source generator instead of reflection.** The jobs `WithJobsFromAssembly` registers, and the code that calls a
@@ -182,7 +188,7 @@ In 1.0:
 ### Added
 
 - Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync` extension methods, `JobBatch.DoAsync`.
-- `MassiveJobsOptions.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
+- `MassiveJobsOptions.BatchSize`: how many jobs an immediate worker holds (default 250). Finished jobs are acknowledged
   together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
 - Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsOptions.PeriodicSeedInterval`.
 - `MassiveJobsOptions.ShutdownTimeout`: how long running jobs get to finish when the workers stop (default 20 s).

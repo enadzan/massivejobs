@@ -23,16 +23,21 @@ namespace MassiveJobs.Core
         public bool StartWorkers { get; set; } = true;
 
         /// <summary>
-        /// How many jobs one worker runs at the same time.
+        /// How many jobs one worker runs at the same time. The default, 1, runs one job per queue: an app runs as many
+        /// jobs at once as there are queues (<see cref="ImmediateWorkersCount"/>, <see cref="LongRunningWorkersCount"/>).
+        /// On the drain benchmark (RabbitMQ, no-op jobs) four queues of one job each drained a backlog faster than two of
+        /// two (about 95,000 vs 72,000 jobs/s), and one queue of four was slowest (44,000): the queues set the throughput.
+        /// More per worker helps jobs that mostly wait (HTTP, database) without adding queues.
         /// </summary>
-        public int MaxDegreeOfParallelismPerWorker { get; set; } = 2;
+        public int MaxDegreeOfParallelismPerWorker { get; set; } = 1;
 
         /// <summary>
         /// How many jobs one immediate worker holds at most: received, and not acknowledged yet (the broker's prefetch
         /// count). Finished jobs are acknowledged together, half a batch at a time. Both matter when draining a backlog:
         /// with RabbitMQ on one machine (drain benchmark, no-op jobs), batch 1 ran 500 jobs/s, 8 ran 3,000, 200 ran
         /// 40,000 and 1000 ran 65,000; at the same prefetch, acknowledging together added a third. Jobs held but not
-        /// finished when an app dies run again elsewhere. 0 (the default) means 200 for immediate workers; long-running
+        /// finished when an app dies run again elsewhere. 0 (the default) means 250 for immediate workers (1,000 jobs held by an
+        /// app with the default four queues); long-running
         /// workers always hold twice <see cref="MaxDegreeOfParallelismPerWorker"/>, so long jobs don't wait behind each other.
         /// </summary>
         public ushort BatchSize { get; set; }
@@ -42,12 +47,12 @@ namespace MassiveJobs.Core
         /// jobs over the queues, so every app that shares the jobs must use the same count. 0 for an app that neither
         /// runs nor publishes immediate jobs.
         /// </summary>
-        public int ImmediateWorkersCount { get; set; } = 2;
+        public int ImmediateWorkersCount { get; set; } = 4;
 
         /// <summary>
         /// How many long-running queues there are (jobs with a timeout of 10 s or more); see <see cref="ImmediateWorkersCount"/>.
         /// </summary>
-        public int LongRunningWorkersCount { get; set; } = 1;
+        public int LongRunningWorkersCount { get; set; } = 2;
 
         /// <summary>
         /// The most messages sent to the broker in one call when publishing many jobs.
@@ -169,7 +174,7 @@ namespace MassiveJobs.Core
         /// </summary>
         public IJsonTypeInfoResolver? JsonTypeInfoResolver { get; set; }
 
-        internal const int DefaultBatchSize = 200;
+        internal const int DefaultBatchSize = 250;
 
         internal int GetBatchSize(bool longRunning)
         {
