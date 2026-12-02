@@ -138,7 +138,7 @@ namespace MassiveJobs.Core.Tests
             BuildWithPeriodic(b => b.WithPeriodicJob<CountingJob>("kept", PeriodicSchedule.Cron("0 0 0 1 1 ?")));
 
             var removed = new PeriodicJobRegistry(new[] { PeriodicJobDefinition.For<CountingJob>("removed", PeriodicSchedule.Every(1)) },
-                Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<IJobTypeProvider>());
+                Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<JobRegistry>());
             removed.TryGet("removed", out var entry);
 
             Services.GetRequiredService<IJobPublisher>().Publish(entry.CreateRunMessage(DateTime.UtcNow.AddMilliseconds(300)));
@@ -156,7 +156,7 @@ namespace MassiveJobs.Core.Tests
 
             // The same id with another schedule: another version.
             var old = new PeriodicJobRegistry(new[] { PeriodicJobDefinition.For<CountingJob>("changed", PeriodicSchedule.Every(1)) },
-                Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<IJobTypeProvider>());
+                Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<JobRegistry>());
             old.TryGet("changed", out var oldEntry);
             Services.GetRequiredService<PeriodicJobRegistry>().TryGet("changed", out var currentEntry);
             Assert.AreNotEqual(currentEntry.Version, oldEntry.Version);
@@ -190,7 +190,7 @@ namespace MassiveJobs.Core.Tests
             Build();
 
             PeriodicJobRegistry NewRegistry(PeriodicJobDefinition definition) => new PeriodicJobRegistry(new[] { definition },
-                Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<IJobTypeProvider>());
+                Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<JobRegistry>());
 
             string Version(PeriodicJobDefinition definition)
             {

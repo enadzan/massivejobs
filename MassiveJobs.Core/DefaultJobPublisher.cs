@@ -27,12 +27,12 @@ namespace MassiveJobs.Core
         protected readonly ILogger<DefaultJobPublisher> Logger;
         protected readonly MassiveJobsSettings Settings;
         protected readonly IMessagePublisher MessagePublisher;
-        protected readonly IJobTypeProvider JobTypeProvider;
+        protected readonly JobRegistry JobRegistry;
         protected readonly IJobSerializer JobSerializer;
 
         public DefaultJobPublisher(MassiveJobsSettings settings,
             IMessagePublisher messagePublisher,
-            IJobTypeProvider jobTypeProvider,
+            JobRegistry jobRegistry,
             IJobSerializer jobSerializer,
             ILogger<DefaultJobPublisher> logger)
         {
@@ -40,7 +40,7 @@ namespace MassiveJobs.Core
 
             Settings = settings;
             MessagePublisher = messagePublisher;
-            JobTypeProvider = jobTypeProvider;
+            JobRegistry = jobRegistry;
             JobSerializer = jobSerializer;
             Logger = logger;
 
@@ -135,8 +135,8 @@ namespace MassiveJobs.Core
             {
                 batch.Add(new RawMessage
                 {
-                    TypeTag = JobTypeProvider.TypeToTag(job.ArgsType),
-                    Body = JobSerializer.Serialize(job, JobTypeProvider),
+                    TypeTag = JobRegistry.GetForPublishing(job).Tag,
+                    Body = JobSerializer.Serialize(job),
                     IsPersistent = true,
                     DeliverAtUtc = job.RunAtUtc
                 });

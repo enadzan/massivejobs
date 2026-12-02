@@ -43,6 +43,16 @@ namespace MassiveJobs.Core
 
         private async Task HandleAsync(IMessageReceiver receiver, RawMessage message, CancellationToken stoppingToken)
         {
+            // A run of a job this app doesn't register is a run of a periodic job it doesn't define (e.g. one of a newer
+            // version of the app): drop it, like a run of an undefined id. The seeders of the apps that define it put the
+            // chain back.
+            if (HasUnknownTag(message))
+            {
+                Logger.LogInformation("Dropping a periodic run of job tag {JobTag}: it isn't registered in this app", message.TypeTag);
+                await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
             JobInfo run;
             using (var scope = ServiceProvider.CreateScope())
             {
@@ -78,7 +88,7 @@ namespace MassiveJobs.Core
                 return;
             }
 
-            var runTime = runInfo.NextRunTime;
+            var runTime = runInfo.RunTimeUtc;
 
             if (_lastRunTimes.TryGetValue(id, out var lastRunTime) && runTime <= lastRunTime)
             {

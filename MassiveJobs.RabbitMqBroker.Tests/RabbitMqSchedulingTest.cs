@@ -65,19 +65,22 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         {
             private readonly ServiceProvider _services;
 
-            public App(string prefix, Action<JobsBuilder> configure = null)
+            public App(string prefix, Action<JobsBuilder> configure = null, Action<MassiveJobsSettings> configureSettings = null)
             {
                 var settings = new MassiveJobsSettings(prefix)
                 {
                     ImmediateWorkersCount = 1,
                     LongRunningWorkersCount = 1
                 };
+                configureSettings?.Invoke(settings);
+                Settings = settings;
 
                 var services = new ServiceCollection();
                 services.AddLogging();
 
                 var builder = JobsBuilder.Configure(services)
                     .WithDefaultImplementations(settings)
+                    .WithJobsFromAssembly(typeof(RabbitMqSchedulingTest).Assembly)
                     .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests");
                 configure?.Invoke(builder);
 
@@ -86,6 +89,10 @@ namespace MassiveJobs.RabbitMqBroker.Tests
 
             public IJobPublisher Publisher => _services.GetRequiredService<IJobPublisher>();
 
+            public MassiveJobsSettings Settings { get; }
+
+            public IMessagePublisher MessagePublisher => _services.GetRequiredService<IMessagePublisher>();
+
             public Task StartAsync() => _services.GetRequiredService<IWorkerCoordinator>().StartAsync();
 
             public async ValueTask DisposeAsync()
@@ -93,6 +100,66 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                 await _services.GetRequiredService<IWorkerCoordinator>().StopAsync();
                 await _services.DisposeAsync();
             }
+        }
+
+        [TestMethod]
+        public async Task Unknown_job_tag_waits_then_goes_to_the_failed_queue()
+        {
+            // If the unknown-since header didn't survive the broker, the message would be delayed forever.
+            await using var app = new App(_prefix, configureSettings: s => s.UnknownJobTimeout = TimeSpan.FromSeconds(2));
+            await app.StartAsync();
+
+            var immediateQueue = string.Format(app.Settings.ImmediateQueueNameTemplate, 0);
+            await app.MessagePublisher.PublishAsync(immediateQueue, new[]
+            {
+                new RawMessage { TypeTag = "no-such-job", Body = System.Text.Encoding.UTF8.GetBytes("{}"), IsPersistent = true }
+            });
+
+            var stopwatch = Stopwatch.StartNew();
+            while (await CountAsync(app.Settings.FailedQueueName) == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(200);
+
+            Assert.AreEqual(1u, await CountAsync(app.Settings.FailedQueueName), "in the failed queue after the timeout");
+            Assert.IsTrue(stopwatch.Elapsed >= TimeSpan.FromSeconds(1.5), $"not failed at once: {stopwatch.Elapsed}");
+            Assert.AreEqual(0u, await CountAsync(immediateQueue));
+        }
+
+        [TestMethod]
+        public async Task Job_of_a_newer_version_runs_once_the_new_version_runs()
+        {
+            const int jobs = 10;
+
+            // A rolling deploy. The old version consumes the jobs only the new version knows, and delays them.
+            await using (var oldVersion = new App(_prefix))
+            {
+                await oldVersion.StartAsync();
+
+                await using (var publisher = new App(_prefix, b => b.WithJob<NewVersionJob>("new-version-job")))
+                {
+                    for (var i = 0; i < jobs; i++) await publisher.Publisher.PublishAsync<NewVersionJob, int>(1);
+                }
+
+                await Task.Delay(1000);
+                Assert.AreEqual(0, _performCount);
+            }
+
+            // The new version takes over; the delayed jobs come back (after 5 s) and run once each.
+            await using var newVersion = new App(_prefix, b => b.WithJob<NewVersionJob>("new-version-job"));
+            await newVersion.StartAsync();
+
+            var stopwatch = Stopwatch.StartNew();
+            while (_performCount < jobs && stopwatch.Elapsed < TimeSpan.FromSeconds(15)) await Task.Delay(100);
+            await Task.Delay(500);
+
+            Assert.AreEqual(jobs, _performCount);
+            Assert.AreEqual(0u, await CountAsync(newVersion.Settings.FailedQueueName));
+        }
+
+        private static async Task<uint> CountAsync(string queue)
+        {
+            var factory = new RabbitMQ.Client.ConnectionFactory { VirtualHost = "massivejobs.tests" };
+            await using var connection = await factory.CreateConnectionAsync();
+            await using var channel = await connection.CreateChannelAsync();
+            return await channel.MessageCountAsync(queue);
         }
 
         [TestMethod]
@@ -191,6 +258,15 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             var added = _performCount - oldRuns;
             Assert.AreEqual(0, added % 1000, $"only the new version (+1000 per run) must run; added {added}");
             Assert.IsTrue(added >= 2000, $"the new version should run each second; added {added}");
+        }
+
+        // Not derived from Job, so the assembly scan doesn't register it: only the "new version" registers it.
+        private class NewVersionJob
+        {
+            public void Perform(int args)
+            {
+                Interlocked.Add(ref _performCount, args);
+            }
         }
 
         private class CountingJob : Job<CountingJob>

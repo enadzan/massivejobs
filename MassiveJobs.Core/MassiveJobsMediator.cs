@@ -38,6 +38,10 @@ namespace MassiveJobs.Core
         /// </summary>
         public static MassiveJobsMediator Initialize(IServiceProvider serviceProvider)
         {
+            // Fail at startup, not at the first publish, on a bad registration (duplicate tag, a type that can't be a job).
+            serviceProvider.GetRequiredService<JobRegistry>();
+            serviceProvider.GetRequiredService<PeriodicJobRegistry>();
+
             lock (InitializationLock)
             {
                 DefaultMediator = new MassiveJobsMediator(serviceProvider);

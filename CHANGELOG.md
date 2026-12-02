@@ -12,6 +12,8 @@
   to redeclare an existing classic queue as a quorum queue, so drain and delete the 0.4x queues (or use a new `NamePrefix`
   or virtual host). Messages of 0.4x aren't migrated.
 - **Periodic jobs are defined in code**, at startup, with `WithPeriodicJob` (see below), instead of published at runtime.
+- **Register your jobs.** Only registered jobs can be published and run: `WithJob<MyJob>("my-job")` or
+  `WithJobsFromAssembly(assembly)`, in every app that publishes or runs them (see below).
 
 ### Breaking changes
 
@@ -40,6 +42,15 @@ In 1.0:
   define the same ones. Runs go to one queue, `{prefix}massivejobs.periodic`, consumed by one app at a time among those that
   define periodic jobs. Removed: `MassiveJobsSettings.PeriodicWorkersCount`, `PeriodicQueueNameTemplate` (now
   `PeriodicQueueName`) and `JobInfo.GetGroupKeyHashCode`.
+- **Job registry (H5).** A message names its job by a registered tag instead of .NET type names, and workers run only
+  registered jobs. Register jobs with `JobsBuilder.WithJob<TJob>(tag)`, `WithJob<TJob, TArgs>(tag)` or
+  `WithJobsFromAssembly(assembly)` (also on `MassiveJobsHostingBuilder`); the tag is the argument, else `[JobTag("...")]`,
+  else the class's full name. Publishing an unregistered job throws; a duplicate tag fails at startup. Removed:
+  `IJobTypeProvider`, `DefaultTypeProvider`, `CustomTypeProvider`. `IJobSerializer` is now `Serialize(JobInfo)` and
+  `Deserialize(data, jobType, argsType)`; `DefaultJobPublisher` takes a `JobRegistry` instead of an `IJobTypeProvider`.
+- **Wire format:** the message type (AMQP `type`) is the job's tag, not the arguments' type name; the envelope no longer has
+  `J` (the job type name). `PeriodicRunInfo` is `RunTimeUtc, Version, IntervalSeconds, CronExpression, TimeZoneId`
+  (`NextRunTime`, `RepeatSeconds`, `CronExp`, `TzId`, `EndAtUtc` and `LastRunTimeUtc` removed or renamed).
 - **Async transport contracts.** `IMessagePublisher` (`PublishAsync`, with `RawMessage.DeliverAtUtc` for delayed delivery),
   `IMessageConsumer` (`ConnectAsync`, `CreateReceiverAsync`) and `IMessageReceiver` (`ChannelReader<RawMessage> Messages`,
   `AckAsync(tag, multiple)`, `RejectAsync`, `IAsyncDisposable`) replace the sync ones. `IMessageConsumer.Disconnected` is gone: each worker recovers
@@ -60,6 +71,7 @@ In 1.0:
 
 ### Fixed
 
+- **Any loaded type with a `Perform` method could be run by a message naming it (H5, security).** Only registered jobs run.
 - **Scheduled jobs, retries and periodic jobs stopped on current RabbitMQ (C1, C2).** Workers held these messages
   unacknowledged until due, which RabbitMQ's consumer timeout (30 min by default) breaks, and a closed channel went
   unnoticed. Now the broker holds them (delayed delivery) and workers hold nothing. A lost channel or a consumer cancelled
@@ -88,3 +100,7 @@ In 1.0:
 - Periodic jobs in code: `WithPeriodicJob`, `PeriodicJobDefinition`, `PeriodicSchedule`, `MassiveJobsSettings.PeriodicSeedInterval`.
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
+- `JobRegistry`, `JobRegistration`, `JobTagAttribute`.
+- Rolling deploys with new jobs: a worker that receives a job tag it doesn't know delays the message (5 s, growing to
+  1 min) for an app that knows it, and moves it to the failed queue after `MassiveJobsSettings.UnknownJobTimeout`
+  (default 30 min). A periodic run with an unknown tag is dropped, like a run of an undefined periodic job.

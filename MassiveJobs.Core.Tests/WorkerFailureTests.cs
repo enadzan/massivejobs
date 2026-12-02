@@ -53,6 +53,7 @@ namespace MassiveJobs.Core.Tests
 
             var builder = JobsBuilder.Configure(services)
                 .WithDefaultImplementations(_settings)
+                .WithJobsFromAssembly(typeof(WorkerFailureTests).Assembly)
                 .WithInMemoryBroker(_messages);
 
             configure?.Invoke(builder);
@@ -81,18 +82,44 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
-        public void UnknownTypeTagInImmediateQueue_MovesToFailedQueue_AndOtherJobsRun()
+        public void UnknownTag_IsDelayed_ThenMovedToFailedQueue_AfterTheTimeout()
         {
+            _settings.UnknownJobTimeout = TimeSpan.FromSeconds(1);
             Build();
 
-            PublishRaw(ImmediateQueue, "No.Such.Args, No.Such.Assembly", "{}");
+            PublishRaw(ImmediateQueue, "no-such-job", "{}");
             IncrementJob.Publish(true);
 
-            WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _counter.Value == 1, 5000);
+            WaitFor(() => _counter.Value == 1, 5000);
+            Thread.Sleep(300);
+            Assert.AreEqual(0, _messages.GetCount(_settings.FailedQueueName), "not failed at once: it waits for an app that knows the tag");
+            Assert.AreEqual(1, _messages.GetCount(ImmediateQueue), "delayed in its queue");
 
-            Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName), "poison message should be in the failed queue");
-            Assert.AreEqual(0, _messages.GetCount(ImmediateQueue), "poison message should be acknowledged");
+            WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1, 5000);
+            Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName), "in the failed queue after the timeout");
+            Assert.AreEqual(0, _messages.GetCount(ImmediateQueue));
+        }
+
+        [TestMethod]
+        public void UnknownTag_RunsOnceAnAppThatKnowsItGetsIt()
+        {
+            // A rolling deploy: the old version of the app runs while a message of a job only the new version has arrives.
+            Build();
+            PublishRaw(ImmediateQueue, "new-version-job", "{\"A\":true}");
+
+            Thread.Sleep(500);
+            Assert.AreEqual(0, _counter.Value);
+            Assert.AreEqual(0, _messages.GetCount(_settings.FailedQueueName));
+            Assert.AreEqual(1, _messages.GetCount(ImmediateQueue), "delayed for an app that knows the job");
+
+            // The old version stops, the new one starts. The message comes back after its delay (5 s) and runs.
+            JobsBuilder.DisposeJobs();
+            Build(configure: b => b.WithJob<NewVersionJob>("new-version-job"));
+
+            WaitFor(() => _counter.Value == 1, 10000);
             Assert.AreEqual(1, _counter.Value);
+            Assert.AreEqual(0, _messages.GetCount(ImmediateQueue));
+            Assert.AreEqual(0, _messages.GetCount(_settings.FailedQueueName));
         }
 
         [TestMethod]
@@ -100,8 +127,7 @@ namespace MassiveJobs.Core.Tests
         {
             Build();
 
-            var argsTag = typeof(bool).FullName + ", " + typeof(bool).Assembly.GetName().Name;
-            PublishRaw(ImmediateQueue, argsTag, "this is not json");
+            PublishRaw(ImmediateQueue, typeof(IncrementJob).FullName, "this is not json");
             IncrementJob.Publish(true);
 
             WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _counter.Value == 1, 5000);
@@ -112,17 +138,32 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
-        public void UnknownTypeTagInPeriodicQueue_MovesToFailedQueue_AndScheduledJobsRun()
+        public void MessageWithoutTagInImmediateQueue_MovesToFailedQueue()
         {
-            // The periodic queue is consumed only by apps that define periodic jobs. This one runs next new year.
-            Build(configure: b => b.WithPeriodicJob<IncrementJob, bool>("defined", PeriodicSchedule.Cron("0 0 0 1 1 ?"), false));
+            Build();
 
-            PublishRaw(PeriodicQueue, "No.Such.Args, No.Such.Assembly", "{}");
-            IncrementJob.Publish(true, TimeSpan.FromMilliseconds(500));
+            PublishRaw(ImmediateQueue, null, "{}");
+            IncrementJob.Publish(true);
 
             WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _counter.Value == 1, 5000);
 
             Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName));
+            Assert.AreEqual(0, _messages.GetCount(ImmediateQueue));
+        }
+
+        [TestMethod]
+        public void UnknownTagInPeriodicQueue_IsDropped_AndScheduledJobsRun()
+        {
+            // The periodic queue is consumed only by apps that define periodic jobs. This one runs next new year.
+            // A run with an unknown tag is a run of a periodic job this app doesn't define: dropped, not failed.
+            Build(configure: b => b.WithPeriodicJob<IncrementJob, bool>("defined", PeriodicSchedule.Cron("0 0 0 1 1 ?"), false));
+
+            PublishRaw(PeriodicQueue, "no-such-job", "{}");
+            IncrementJob.Publish(true, TimeSpan.FromMilliseconds(500));
+
+            WaitFor(() => _messages.GetCount(PeriodicQueue) == 1 && _counter.Value == 1, 5000);
+
+            Assert.AreEqual(0, _messages.GetCount(_settings.FailedQueueName));
             Assert.AreEqual(1, _messages.GetCount(PeriodicQueue), "only the next run of the defined job is left");
             Assert.AreEqual(1, _counter.Value);
         }
@@ -161,6 +202,23 @@ namespace MassiveJobs.Core.Tests
         }
 
         // ReSharper disable ClassNeverInstantiated.Local
+
+        // Not derived from Job, so the assembly scan doesn't register it: it stands for a job of a newer version.
+        private class NewVersionJob
+        {
+            private readonly Counter _counter;
+
+            public NewVersionJob(Counter counter)
+            {
+                _counter = counter;
+            }
+
+            public void Perform(bool increment)
+            {
+                if (increment) Interlocked.Increment(ref _counter.Value);
+            }
+        }
+
         private class IncrementJob : Job<IncrementJob, bool>
         {
             private readonly Counter _counter;

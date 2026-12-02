@@ -60,6 +60,13 @@ namespace MassiveJobs.Core
         public TimeSpan PeriodicSeedInterval { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>
+        /// How long a worker keeps a message whose job tag it doesn't know before moving it to the failed queue. During a
+        /// rolling deploy an app can receive a job only the new version registers: it delays the message (5 s, growing to
+        /// 1 min) so that an app that knows the job gets it. Default 30 minutes.
+        /// </summary>
+        public TimeSpan UnknownJobTimeout { get; set; } = TimeSpan.FromMinutes(30);
+
+        /// <summary>
         /// Prefix to be appended to all the queue names.
         /// </summary>
         public string NamePrefix { get; }

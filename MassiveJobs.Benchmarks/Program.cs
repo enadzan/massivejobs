@@ -66,7 +66,7 @@ namespace MassiveJobs.Benchmarks
             services.AddLogging(b => b.AddFilter(level => level >= LogLevel.Warning).AddSimpleConsole());
             services.AddSingleton(new DrainCounter());
 
-            var builder = JobsBuilder.Configure(services).WithDefaultImplementations(settings);
+            var builder = JobsBuilder.Configure(services).WithDefaultImplementations(settings).WithJob<NoopJob>("noop");
 
             var messages = new InMemoryMessages();
             if (options.RabbitMq)

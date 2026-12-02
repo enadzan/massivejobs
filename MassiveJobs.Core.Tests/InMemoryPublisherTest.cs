@@ -39,6 +39,7 @@ namespace MassiveJobs.Core.Tests
 
             JobsBuilder.Configure(serviceCollection)
                 .WithDefaultImplementations(_settings)
+                .WithJobsFromAssembly(typeof(InMemoryPublisherTest).Assembly)
                 .WithInMemoryBroker(_messages)
                 .Build(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
         }

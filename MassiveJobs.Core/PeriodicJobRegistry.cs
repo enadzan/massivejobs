@@ -13,7 +13,7 @@ namespace MassiveJobs.Core
     {
         private readonly Dictionary<string, Entry> _entries;
 
-        public PeriodicJobRegistry(IEnumerable<PeriodicJobDefinition> definitions, IJobSerializer serializer, IJobTypeProvider typeProvider)
+        public PeriodicJobRegistry(IEnumerable<PeriodicJobDefinition> definitions, IJobSerializer serializer, JobRegistry jobs)
         {
             _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
 
@@ -24,7 +24,7 @@ namespace MassiveJobs.Core
                     throw new InvalidOperationException($"Periodic job id '{definition.Id}' is defined more than once");
                 }
 
-                _entries.Add(definition.Id, new Entry(definition, ComputeVersion(definition, serializer, typeProvider)));
+                _entries.Add(definition.Id, new Entry(definition, ComputeVersion(definition, serializer, jobs)));
             }
         }
 
@@ -33,10 +33,10 @@ namespace MassiveJobs.Core
         public bool TryGet(string id, out Entry entry) => _entries.TryGetValue(id, out entry);
 
         /// <summary>
-        /// A hash of everything that makes the definition: the job, its arguments as serialized, the schedule and the timeout.
+        /// A hash of everything that makes the definition: the job's tag, its arguments as serialized, the schedule and the timeout.
         /// The same on every app with the same definition.
         /// </summary>
-        private static string ComputeVersion(PeriodicJobDefinition definition, IJobSerializer serializer, IJobTypeProvider typeProvider)
+        private static string ComputeVersion(PeriodicJobDefinition definition, IJobSerializer serializer, JobRegistry jobs)
         {
             var template = new JobInfo
             {
@@ -46,8 +46,8 @@ namespace MassiveJobs.Core
                 TimeoutMs = definition.TimeoutMs
             };
 
-            var body = serializer.Serialize(template, typeProvider);
-            var text = typeProvider.TypeToTag(definition.ArgsType) + "\n" + definition.Schedule + "\n";
+            var body = serializer.Serialize(template);
+            var text = jobs.GetForPublishing(template).Tag + "\n" + definition.Schedule + "\n";
 
             using (var sha = SHA256.Create())
             {
@@ -85,11 +85,11 @@ namespace MassiveJobs.Core
                     RunAtUtc = runTimeUtc,
                     PeriodicRunInfo = new PeriodicRunInfo
                     {
-                        NextRunTime = runTimeUtc,
+                        RunTimeUtc = runTimeUtc,
                         Version = Version,
-                        RepeatSeconds = schedule.IntervalSeconds,
-                        CronExp = schedule.CronExpression,
-                        TzId = schedule.TimeZoneId
+                        IntervalSeconds = schedule.IntervalSeconds,
+                        CronExpression = schedule.CronExpression,
+                        TimeZoneId = schedule.TimeZoneId
                     }
                 };
             }

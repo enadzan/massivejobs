@@ -34,10 +34,12 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             var serviceCollection = new ServiceCollection();
 
             serviceCollection.AddLogging();
-            serviceCollection.AddSingleton<IJobTypeProvider>(new TypeProvider());
 
             JobsBuilder.Configure(serviceCollection)
                 .WithDefaultImplementations(settings)
+                .WithJob<DummyJob>("dj")
+                .WithJob<DummyJobWithArgs>("djwa")
+                .WithJob<DummyJobWithArgs2>("djwa2")
                 .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests")
                 .Build(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
         }
@@ -140,20 +142,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             public int SomeId2 { get; set; }
 
             public string SomeName2 { get; set; }
-        }
-
-        private class TypeProvider : CustomTypeProvider
-        {
-            public TypeProvider() : base(new[]
-            {
-                new KeyValuePair<string, Type>("dja", typeof(DummyJobArgs)),
-                new KeyValuePair<string, Type>("dja2", typeof(DummyJobArgs2)),
-                new KeyValuePair<string, Type>("dj", typeof(DummyJob)),
-                new KeyValuePair<string, Type>("djwa", typeof(DummyJobWithArgs)),
-                new KeyValuePair<string, Type>("djwa2", typeof(DummyJobWithArgs2)),
-            })
-            {
-            }
         }
     }
 }

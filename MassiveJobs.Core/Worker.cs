@@ -22,6 +22,12 @@ namespace MassiveJobs.Core
         /// <summary>Header with the queue a message was moved from.</summary>
         public const string OriginalQueueHeader = "massivejobs-original-queue";
 
+        /// <summary>
+        /// Header on a message whose job tag a worker didn't know: when that was first seen (Unix milliseconds).
+        /// Not <c>x-</c>: <see cref="CopyForRepublish"/> keeps it.
+        /// </summary>
+        public const string UnknownSinceHeader = "massivejobs-unknown-since";
+
         private static readonly TimeSpan[] RestartDelays =
         {
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5),
@@ -42,6 +48,7 @@ namespace MassiveJobs.Core
         protected readonly IServiceProvider ServiceProvider;
         protected readonly MassiveJobsSettings Settings;
         protected readonly IMessagePublisher MessagePublisher;
+        protected readonly JobRegistry Jobs;
         protected readonly ILogger Logger;
 
         protected Worker(WorkerType workerType, int index, IServiceProvider serviceProvider, ILogger logger)
@@ -53,6 +60,7 @@ namespace MassiveJobs.Core
             _messageConsumer = serviceProvider.GetRequiredService<IMessageConsumer>();
             MessagePublisher = serviceProvider.GetRequiredService<IMessagePublisher>();
             Settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
+            Jobs = serviceProvider.GetRequiredService<JobRegistry>();
 
             QueueName = GetQueueName(Settings, workerType, index);
         }
@@ -172,7 +180,15 @@ namespace MassiveJobs.Core
         }
 
         /// <summary>
-        /// Deserializes a message, catching every failure (unknown or unloadable type tag, corrupt body).
+        /// The message names a job tag, and this app doesn't register it (possibly a job of a newer version of the app).
+        /// </summary>
+        protected bool HasUnknownTag(RawMessage rawMessage)
+        {
+            return !string.IsNullOrEmpty(rawMessage.TypeTag) && !Jobs.TryGetByTag(rawMessage.TypeTag, out _);
+        }
+
+        /// <summary>
+        /// Deserializes a message, catching every failure (missing or unknown job tag, corrupt body).
         /// Returns false with <paramref name="error"/> set when the message can't be turned into a job.
         /// </summary>
         protected bool TryDeserializeJob(RawMessage rawMessage, IServiceScope scope, out JobInfo job, out string error)
@@ -183,21 +199,21 @@ namespace MassiveJobs.Core
             {
                 if (string.IsNullOrEmpty(rawMessage.TypeTag))
                 {
-                    error = "Message has no type tag";
+                    error = "Message has no job tag";
+                    return false;
+                }
+
+                if (!Jobs.TryGetByTag(rawMessage.TypeTag, out var registration))
+                {
+                    error = $"Job tag '{rawMessage.TypeTag}' isn't registered";
                     return false;
                 }
 
                 var serializer = scope.ServiceProvider.GetRequiredService<IJobSerializer>();
-                var typeProvider = scope.ServiceProvider.GetRequiredService<IJobTypeProvider>();
 
-                job = serializer.Deserialize(rawMessage.Body, rawMessage.TypeTag, typeProvider);
-                if (job != null)
-                {
-                    error = null;
-                    return true;
-                }
-
-                error = $"Unknown job type: {rawMessage.TypeTag}";
+                job = serializer.Deserialize(rawMessage.Body, registration.JobType, registration.ArgsType);
+                error = null;
+                return true;
             }
             catch (Exception ex)
             {

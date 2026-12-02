@@ -46,6 +46,7 @@ namespace MassiveJobs.Core.Tests
 
             var builder = JobsBuilder.Configure(services)
                 .WithDefaultImplementations(Settings)
+                .WithJobsFromAssembly(typeof(InMemoryTestBase).Assembly)
                 .WithInMemoryBroker(Messages);
 
             configureServices?.Invoke(services);

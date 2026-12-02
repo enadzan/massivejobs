@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,15 @@ namespace MassiveJobs.Core
     /// </summary>
     internal sealed class ImmediateWorker : Worker
     {
+        // Delays of a message with an unknown job tag grow with the time the tag has been unknown, within these bounds.
+        internal static readonly TimeSpan UnknownTagMinDelay = TimeSpan.FromSeconds(5);
+        internal static readonly TimeSpan UnknownTagMaxDelay = TimeSpan.FromMinutes(1);
+
+        private static readonly TimeSpan UnknownTagLogInterval = TimeSpan.FromMinutes(1);
+
+        // When an unknown tag was last logged, so a backlog of them logs one warning per tag per interval.
+        private readonly ConcurrentDictionary<string, DateTime> _unknownTagLoggedAt = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
+
         public ImmediateWorker(WorkerType workerType, int index, IServiceProvider serviceProvider)
             : base(workerType, index, serviceProvider, serviceProvider.GetRequiredService<ILogger<ImmediateWorker>>())
         {
@@ -91,6 +101,12 @@ namespace MassiveJobs.Core
 
         private async Task HandleAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken stoppingToken)
         {
+            if (HasUnknownTag(message))
+            {
+                await HandleUnknownTagAsync(receiver, batcher, message, stoppingToken).ConfigureAwait(false);
+                return;
+            }
+
             using (var scope = ServiceProvider.CreateScope())
             {
                 if (!TryDeserializeJob(message, scope, out var job, out var error))
@@ -133,6 +149,100 @@ namespace MassiveJobs.Core
 
                 await batcher.FinishedAsync(message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// A job this app doesn't register: during a rolling deploy, probably one that only the new version knows. The
+        /// message goes back to this queue, unchanged and delayed, so that an app that knows the job can get it. Once the
+        /// tag has been unknown for <see cref="MassiveJobsSettings.UnknownJobTimeout"/>, it goes to the failed queue.
+        /// Republished rather than rejected: a requeue would come straight back, and count toward the delivery limit.
+        /// </summary>
+        private async Task HandleUnknownTagAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken stoppingToken)
+        {
+            var now = DateTime.UtcNow;
+            var since = GetUnknownSince(message) ?? now;
+            var unknownFor = now - since;
+            var timeout = Settings.UnknownJobTimeout;
+
+            if (unknownFor >= timeout)
+            {
+                await MoveToFailedQueueAsync(receiver, message,
+                    $"Job tag '{message.TypeTag}' isn't registered (unknown for {unknownFor})", stoppingToken).ConfigureAwait(false);
+                batcher.Settled(message.DeliveryTag);
+                return;
+            }
+
+            // Grows with the time the tag has been unknown (5 s, 5 s, 10 s, 20 s, 40 s, 1 min, ...), but never past the timeout.
+            var delay = unknownFor < UnknownTagMinDelay ? UnknownTagMinDelay : unknownFor > UnknownTagMaxDelay ? UnknownTagMaxDelay : unknownFor;
+            if (delay > timeout - unknownFor) delay = timeout - unknownFor;
+
+            LogUnknownTag(message.TypeTag, now);
+
+            var delayed = CopyForRepublish(message);
+            delayed.Headers[UnknownSinceHeader] = new DateTimeOffset(since).ToUnixTimeMilliseconds();
+            delayed.DeliverAtUtc = now + delay;
+
+            try
+            {
+                await MessagePublisher.PublishAsync(QueueName, new[] { delayed }, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Like a failed reschedule (H1): this message goes back to the queue, the worker restarts with backoff.
+                await receiver.RejectAsync(message.DeliveryTag, true, CancellationToken.None).ConfigureAwait(false);
+                batcher.Settled(message.DeliveryTag);
+
+                throw new InvalidOperationException($"Failed delaying a message with unknown job tag '{message.TypeTag}'. The message was requeued.", ex);
+            }
+
+            await batcher.FinishedAsync(message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        private void LogUnknownTag(string tag, DateTime now)
+        {
+            var due = true;
+            _unknownTagLoggedAt.AddOrUpdate(tag, now, (_, last) =>
+            {
+                if (now - last < UnknownTagLogInterval)
+                {
+                    due = false;
+                    return last;
+                }
+
+                return now;
+            });
+
+            if (due)
+            {
+                Logger.LogWarning("Job tag {JobTag} in {QueueName} isn't registered in this app; delaying its messages for an app that knows it " +
+                    "(after {UnknownJobTimeout} they go to {FailedQueueName})", tag, QueueName, Settings.UnknownJobTimeout, Settings.FailedQueueName);
+            }
+        }
+
+        private static DateTime? GetUnknownSince(RawMessage message)
+        {
+            if (message.Headers == null || !message.Headers.TryGetValue(UnknownSinceHeader, out var value) || value == null) return null;
+
+            long unixMs;
+            switch (value)
+            {
+                case long l:
+                    unixMs = l;
+                    break;
+                case int i:
+                    unixMs = i;
+                    break;
+                case byte[] bytes when long.TryParse(System.Text.Encoding.UTF8.GetString(bytes), out var parsed):
+                    unixMs = parsed;
+                    break;
+                case string s when long.TryParse(s, out var parsed):
+                    unixMs = parsed;
+                    break;
+                default:
+                    return null;
+            }
+
+            return DateTimeOffset.FromUnixTimeMilliseconds(unixMs).UtcDateTime;
         }
     }
 }
