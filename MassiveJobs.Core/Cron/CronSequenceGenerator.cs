@@ -1,4 +1,10 @@
-﻿using System;
+﻿// Copyright (c) 2020 MassiveJobs.NET contributors
+// Licensed under the MIT License. See LICENSE in the repository root.
+//
+// Modeled on the Spring Framework's CronSequenceGenerator, copyright the original author or authors, licensed under the
+// Apache License, Version 2.0 (see LICENSE-APACHE-2.0.txt in the repository root, and http://www.apache.org/licenses/LICENSE-2.0).
+
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -6,7 +12,7 @@ using System.Linq;
 namespace MassiveJobs.Core.Cron
 {
     /// <summary>
-    /// Modeled by Java Spring Frameworks's CronSequenceGenerator
+    /// Modeled on the Spring Framework's CronSequenceGenerator (Apache License 2.0, see the file header):
 	/// https://github.com/spring-projects/spring-framework/blob/master/spring-context/src/main/java/org/springframework/scheduling/support/CronSequenceGenerator.java
     /// </summary>
     class CronSequenceGenerator

@@ -44,8 +44,3 @@ dotnet_diagnostic.CA2007.severity = warning
 
 # The public API is listed in PublicAPI.Shipped.txt (released) and PublicAPI.Unshipped.txt (since) next to each package
 # project (PublicApiAnalyzers): a change fails the build until the lists are updated, so it shows in the pull request.
-# RS0026/RS0027 guard against adding an overload with optional parameters that makes existing calls ambiguous. Until 1.0
-# ships every overload is new, so no existing call can be: at the release, move Unshipped to Shipped and remove these.
-[{MassiveJobs.Core,MassiveJobs.RabbitMqBroker}/**.cs]
-dotnet_diagnostic.RS0026.severity = none
-dotnet_diagnostic.RS0027.severity = none

@@ -81,13 +81,16 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      - name: Pack
-        run: dotnet pack MassiveJobs.slnx --configuration Release --output artifacts
+      # GeneratePackageOnBuild: a Release build creates the packages, in each package project's bin/Release
+      - name: Build the packages
+        run: dotnet build MassiveJobs.slnx --configuration Release
 
       - uses: actions/upload-artifact@v7
         with:
           name: packages
-          path: artifacts/*nupkg
+          path: |
+            MassiveJobs.Core/bin/Release/*nupkg
+            MassiveJobs.RabbitMqBroker/bin/Release/*nupkg
 
   aot:
     name: Native AOT smoke test

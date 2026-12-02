@@ -1,11 +1,13 @@
 ﻿# Changelog
 
-## Unreleased: 1.0.0
+## 1.0.0 (2026-12-02)
 
 1.0 is a breaking release. The last published version is **0.45.1** (July 2021); everything below is relative to it.
 
 ### Upgrading
 
+- **The license is MIT** (it was LGPL-3.0-only). The cron parser, modeled on the Spring Framework's, keeps its Apache 2.0
+  notice (`LICENSE-APACHE-2.0.txt`).
 - **RabbitMQ 4.4 or later is required.** Scheduled jobs, retries and periodic runs use the quorum queues' delayed delivery
   (`x-opt-delivery-time`), new in 4.4. MassiveJobs refuses to connect to an older server.
 - **Start with empty queues.** 1.0 declares quorum queues, and drops the scheduled, error and stats queues. RabbitMQ refuses

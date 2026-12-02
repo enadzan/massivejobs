@@ -6,7 +6,6 @@ static files. Same tooling as the XactJobs site; its own look (graphite and the 
 - `src/pages/index.astro` - the landing page, with its layout in `src/layouts/Landing.astro` and its parts in `src/components/`
   (`Pipeline.astro` is the hero's animated diagram of the queues)
 - `src/content/docs/docs/` - the docs pages, served under `/docs/`. The sidebar is in `src/sidebar.mjs`
-- `src/components/StarlightBanner.astro` - the "1.0 preview" notice above every docs page: remove it once 1.0 is on NuGet
 - `src/pages/llms.txt.ts`, `src/pages/llms-full.txt.ts` - `/llms.txt` (an index of the docs) and `/llms-full.txt` (all the docs as markdown), generated from the docs pages
 - `src/pages/robots.txt.ts` - `/robots.txt`: everything may be crawled, and the sitemap's address (Starlight generates `/sitemap-index.xml`)
 - `src/styles/theme.css` - the colors (one accent and warm neutrals) and fonts, shared by the docs and the landing page; `landing.css` is the landing page's

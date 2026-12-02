@@ -139,28 +139,6 @@ h1#_top { font-weight: 700; }
 .pagination-links a:hover { border-color: var(--sl-color-accent); }
 starlight-tabs [role='tab'] { font-family: var(--mj-font-mono); font-size: 0.85rem; }
 
-/* the 1.0 notice (src/components/StarlightBanner.astro) */
-.mj-banner {
-  padding: 0.55rem 1rem;
-  font-size: 0.88rem;
-  text-align: center;
-  color: var(--sl-color-gray-2);
-  background: var(--sl-color-gray-6);
-  border-bottom: 1px solid var(--sl-color-hairline);
-}
-.mj-banner a { color: var(--sl-color-accent-high); font-weight: 600; }
-.mj-banner-tag {
-  display: inline-block;
-  margin-right: 0.5rem;
-  padding: 0.05rem 0.45rem;
-  font-family: var(--mj-font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #fff;
-  background: var(--mj-red-600);
-}
-
 /* On touch screens the copy button is always visible, and in a block without a title it sat over the first line of
    code: give it a strip of its own there. */
 @media (hover: none), (max-width: 50rem) {

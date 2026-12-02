@@ -25,4 +25,9 @@
     <None Include="..\MassiveJobs.Core.Generators\bin\$(Configuration)\netstandard2.0\MassiveJobs.Core.Generators.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The notice of the Apache 2.0 code the package contains: the cron parser, modeled on the Spring Framework's -->
+    <None Include="..\LICENSE-APACHE-2.0.txt" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+
 </Project>
