@@ -94,7 +94,7 @@ namespace MassiveJobs.Core
 
         /// <summary>
         /// The queue of a job. Scheduled jobs and retries go to the queue they run from, delayed by the broker until
-        /// <see cref="JobInfo.RunAtUtc"/>; runs of periodic jobs to the periodic queue of their id.
+        /// <see cref="JobInfo.RunAtUtc"/>; runs of periodic jobs to the periodic queue.
         /// </summary>
         protected virtual string GetRoutingKey(JobInfo jobInfo)
         {
@@ -105,14 +105,7 @@ namespace MassiveJobs.Core
 
             if (jobInfo.PeriodicRunInfo != null)
             {
-                if (Settings.PeriodicWorkersCount <= 0)
-                {
-                    throw new InvalidOperationException("Cannot publish a periodic job when PeriodicWorkersCount is 0.");
-                }
-
-                // uint arithmetic: Math.Abs(int.MinValue) would throw
-                var workerIndex = (int)((uint)jobInfo.GetGroupKeyHashCode() % (uint)Settings.PeriodicWorkersCount);
-                return FormatRoutingKey(Settings.PeriodicQueueNameTemplate, Settings.PeriodicWorkersCount, ref workerIndex);
+                return Settings.PeriodicQueueName;
             }
 
             if (jobInfo.TimeoutMs >= LongRunningThresholdMs)

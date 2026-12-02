@@ -28,7 +28,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                 PublishBatchSize = 300,
                 MaxDegreeOfParallelismPerWorker = 2,
                 ImmediateWorkersCount = 2,
-                PeriodicWorkersCount = 2,
                 BatchSize = 1000
             };
 

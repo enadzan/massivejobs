@@ -26,7 +26,6 @@ namespace MassiveJobs.Core.Tests
             Settings = new MassiveJobsSettings
             {
                 ImmediateWorkersCount = 1,
-                PeriodicWorkersCount = 1,
                 LongRunningWorkersCount = 1
             };
         }
@@ -56,6 +55,6 @@ namespace MassiveJobs.Core.Tests
         }
 
         protected string ImmediateQueue => string.Format(Settings.ImmediateQueueNameTemplate, 0);
-        protected string PeriodicQueue => string.Format(Settings.PeriodicQueueNameTemplate, 0);
+        protected string PeriodicQueue => Settings.PeriodicQueueName;
     }
 }

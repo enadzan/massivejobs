@@ -36,8 +36,10 @@ In 1.0:
   `MassiveJobsHostingBuilder.WithPeriodicJob`), with a `PeriodicSchedule` (`Cron(expression, timeZoneId)`, UTC by default, or
   `Every(seconds)`, aligned to whole intervals). Removed: `PublishPeriodic`, `PublishPeriodicAsync`, `CancelPeriodic`,
   `CancelPeriodicAsync` (static and extension methods), and periodic end times. To stop a periodic job, remove its definition;
-  to change it, change the definition (the old version's runs are dropped). Every app that runs workers must define the
-  same periodic jobs.
+  to change it, change the definition (the old version's runs are dropped). Every app that defines periodic jobs must
+  define the same ones. Runs go to one queue, `{prefix}massivejobs.periodic`, consumed by one app at a time among those that
+  define periodic jobs. Removed: `MassiveJobsSettings.PeriodicWorkersCount`, `PeriodicQueueNameTemplate` (now
+  `PeriodicQueueName`) and `JobInfo.GetGroupKeyHashCode`.
 - **Async transport contracts.** `IMessagePublisher` (`PublishAsync`, with `RawMessage.DeliverAtUtc` for delayed delivery),
   `IMessageConsumer` (`ConnectAsync`, `CreateReceiverAsync`) and `IMessageReceiver` (`ChannelReader<RawMessage> Messages`,
   `AckAsync(tag, multiple)`, `RejectAsync`, `IAsyncDisposable`) replace the sync ones. `IMessageConsumer.Disconnected` is gone: each worker recovers
@@ -74,6 +76,7 @@ In 1.0:
 - **The static API kept the first host's services**, possibly already disposed (H4).
 - **Jobs implementing `IDisposable`/`IAsyncDisposable` were never disposed (M1).**
 - **Periodic jobs with `PeriodicWorkersCount = 0` threw `DivideByZeroException`, and some group keys threw `OverflowException` (M4).**
+  Fixed by removal: there is one periodic queue.
 - **`SimpleBinarySerializer` silently dropped `bool` (and other unsupported) properties and the error text (M9).** Fixed by removal.
 - **The in-memory receiver hung on dispose if never started (L3).** `UseInMemoryBroker` in Core.Hosting duplicated Core's (L4).
 

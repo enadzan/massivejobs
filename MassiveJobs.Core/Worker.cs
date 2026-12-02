@@ -284,7 +284,7 @@ namespace MassiveJobs.Core
                 case WorkerType.LongRunning:
                     return string.Format(settings.LongRunningQueueNameTemplate, index);
                 case WorkerType.Periodic:
-                    return string.Format(settings.PeriodicQueueNameTemplate, index);
+                    return settings.PeriodicQueueName;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(workerType));
             }

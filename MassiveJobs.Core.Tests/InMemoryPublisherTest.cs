@@ -19,7 +19,6 @@ namespace MassiveJobs.Core.Tests
         private readonly MassiveJobsSettings _settings = new MassiveJobsSettings
         {
             ImmediateWorkersCount = 2,
-            PeriodicWorkersCount = 2,
             // TestPublishParallel publishes 100,000 jobs faster than two workers holding 200 each can take them
             MaxQueueLength = QueueLength.NoLimit
         };

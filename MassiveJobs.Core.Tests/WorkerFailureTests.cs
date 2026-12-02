@@ -30,7 +30,6 @@ namespace MassiveJobs.Core.Tests
             _settings = new MassiveJobsSettings
             {
                 ImmediateWorkersCount = 1,
-                PeriodicWorkersCount = 1,
                 LongRunningWorkersCount = 1
             };
         }
@@ -45,7 +44,8 @@ namespace MassiveJobs.Core.Tests
         private FailingRoutePublisher _failingPublisher;
         private IServiceProvider _services;
 
-        private void Build(string failingRoutingKey = null, bool failDelayedOnly = false, bool startWorkers = true)
+        private void Build(string failingRoutingKey = null, bool failDelayedOnly = false, bool startWorkers = true,
+            Action<JobsBuilder> configure = null)
         {
             var services = new ServiceCollection();
             services.AddSingleton(_counter);
@@ -54,6 +54,8 @@ namespace MassiveJobs.Core.Tests
             var builder = JobsBuilder.Configure(services)
                 .WithDefaultImplementations(_settings)
                 .WithInMemoryBroker(_messages);
+
+            configure?.Invoke(builder);
 
             if (failingRoutingKey != null)
             {
@@ -67,7 +69,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         private string ImmediateQueue => string.Format(_settings.ImmediateQueueNameTemplate, 0);
-        private string PeriodicQueue => string.Format(_settings.PeriodicQueueNameTemplate, 0);
+        private string PeriodicQueue => _settings.PeriodicQueueName;
 
         private void PublishRaw(string routingKey, string typeTag, string body)
         {
@@ -112,7 +114,8 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void UnknownTypeTagInPeriodicQueue_MovesToFailedQueue_AndScheduledJobsRun()
         {
-            Build();
+            // The periodic queue is consumed only by apps that define periodic jobs. This one runs next new year.
+            Build(configure: b => b.WithPeriodicJob<IncrementJob, bool>("defined", PeriodicSchedule.Cron("0 0 0 1 1 ?"), false));
 
             PublishRaw(PeriodicQueue, "No.Such.Args, No.Such.Assembly", "{}");
             IncrementJob.Publish(true, TimeSpan.FromMilliseconds(500));
@@ -120,7 +123,7 @@ namespace MassiveJobs.Core.Tests
             WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _counter.Value == 1, 5000);
 
             Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName));
-            Assert.AreEqual(0, _messages.GetCount(PeriodicQueue));
+            Assert.AreEqual(1, _messages.GetCount(PeriodicQueue), "only the next run of the defined job is left");
             Assert.AreEqual(1, _counter.Value);
         }
 

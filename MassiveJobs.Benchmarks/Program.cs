@@ -57,7 +57,6 @@ namespace MassiveJobs.Benchmarks
             {
                 ImmediateWorkersCount = options.Workers,
                 LongRunningWorkersCount = 1,
-                PeriodicWorkersCount = 1,
                 MaxDegreeOfParallelismPerWorker = options.Parallelism,
                 MaxQueueLength = QueueLength.NoLimit
             };

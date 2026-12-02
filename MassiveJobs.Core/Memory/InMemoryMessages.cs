@@ -28,10 +28,7 @@ namespace MassiveJobs.Core.Memory
                     EnsureQueue(string.Format(settings.ImmediateQueueNameTemplate, i));
                 }
 
-                for (var i = 0; i < settings.PeriodicWorkersCount; i++)
-                {
-                    EnsureQueue(string.Format(settings.PeriodicQueueNameTemplate, i));
-                }
+                EnsureQueue(settings.PeriodicQueueName);
 
                 for (var i = 0; i < settings.LongRunningWorkersCount; i++)
                 {

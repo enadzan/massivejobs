@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace MassiveJobs.Core
@@ -43,7 +44,7 @@ namespace MassiveJobs.Core
                     worker.Start();
                 }
 
-                if (_settings.PeriodicWorkersCount > 0)
+                if (DefinesPeriodicJobs)
                 {
                     _seeder = new PeriodicSeeder(_serviceProvider);
                     _seeder.Start();
@@ -95,13 +96,17 @@ namespace MassiveJobs.Core
             StopJobWorkers();
         }
 
+        private bool DefinesPeriodicJobs => _serviceProvider.GetRequiredService<PeriodicJobRegistry>().Entries.Count > 0;
+
         private List<Worker> CreateWorkers()
         {
             var workers = new List<Worker>();
 
-            for (var i = 0; i < _settings.PeriodicWorkersCount; i++)
+            // Only apps that define periodic jobs consume the periodic queue: an app without the definitions would drop
+            // every run it got as the active consumer.
+            if (DefinesPeriodicJobs)
             {
-                workers.Add(new PeriodicWorker(i, _serviceProvider));
+                workers.Add(new PeriodicWorker(_serviceProvider));
             }
 
             for (var i = 0; i < _settings.ImmediateWorkersCount; i++)

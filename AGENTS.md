@@ -90,7 +90,7 @@ Queues are declared once with their arguments; RabbitMQ refuses a redeclaration 
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
 Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 66/66 on net10.0 and net11.0, about 35 s per TFM.
-`MassiveJobs.RabbitMqBroker.Tests` 7/7 per TFM, about 26 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
+`MassiveJobs.RabbitMqBroker.Tests` 8/8 per TFM, about 30 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
@@ -118,7 +118,7 @@ Publish path:
 Job<T,A>.Publish(args)            static facade over MassiveJobsMediator.DefaultInstance (set by the host; last Initialize wins)
 IJobPublisher.PublishAsync(jobs)  the DI-first API; sync Publish() is a documented blocking wrapper
   -> DefaultJobPublisher (scoped)
-       routing: retries exhausted -> failed queue; PeriodicRunInfo -> periodic[hash(GroupKey) % n];
+       routing: retries exhausted -> failed queue; PeriodicRunInfo -> the periodic queue;
                 TimeoutMs >= 10000 -> long-running[round robin]; else immediate[round robin]
        RunAtUtc (scheduled jobs, retries, periodic runs) -> RawMessage.DeliverAtUtc
   -> IJobSerializer (JSON) + IJobTypeProvider -> RawMessage { TypeTag = args type tag, Body, Headers, DeliverAtUtc }
@@ -145,10 +145,11 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     (or the oldest waited 100 ms, or the loop has nothing to read, or the worker stops). Finished messages behind a slow job
     are acked one by one once half a batch of them waits. Reading a message and registering it is one step, and acks are
     computed and sent under one lock, in order (a late multiple ack would name a settled tag and close the channel).
-  PeriodicWorker (periodic queues, single active consumer, prefetch 20, one message at a time): each message is one run.
+  PeriodicWorker (the one periodic queue, single active consumer, prefetch 20, one message at a time; only in apps that
+    define periodic jobs, since the active consumer drops runs of ids it doesn't define): each message is one run.
     Drops runs of ids this app doesn't define, of another definition version, and at or before the last run time handled
     for the id (copies). Otherwise publishes the job + the next run (delayed) in one call, then acks.
-  PeriodicSeeder (every app with workers): publishes the next run of each defined periodic job at start, then every
+  PeriodicSeeder (every app with workers and periodic definitions): publishes the next run of each defined periodic job at start, then every
     PeriodicSeedInterval (1 min) when the next run time changed. Restores chains dropped during a deployment.
   DefaultJobRunner: ActivatorUtilities.CreateInstance in the job's scope, sync Perform runs via Task.Run, async awaited,
     explicit TimeoutMs enforced (abandoned after timeout + 1 s, counts as failed), job disposed afterwards (IDisposable/IAsyncDisposable).
@@ -164,7 +165,9 @@ runs missed meanwhile are skipped.
 RabbitMQ topology: one direct exchange `{prefix}massivejobs.direct`, routing key = queue name. All queues are quorum queues:
 immediate/long-running/periodic with `x-dead-letter-exchange` + `x-dead-letter-routing-key` = failed queue,
 `x-dead-letter-strategy = at-least-once`, `x-overflow = reject-publish`, optional `x-max-length` (a message over the quorum
-delivery limit, 20, goes to the failed queue instead of being dropped); periodic queues add `x-single-active-consumer`.
+delivery limit, 20, goes to the failed queue instead of being dropped); the periodic queue `{prefix}massivejobs.periodic`
+adds `x-single-active-consumer`. There is one periodic queue on purpose: every copy of a run must reach the same consumer
+(it was sharded by a hash of the id, and apps with different shard counts ran every run twice).
 
 Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`),
 `ReceiverOptions` (`IMessageBroker.cs`), `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `IJobTypeProvider`, `IWorkerCoordinator`,
@@ -203,7 +206,8 @@ Details are in the plan, section "Defects found". Fixed in Phase 2/3: C1–C4, H
 - Delayed delivery needs **quorum queues on RabbitMQ 4.4+**. A classic queue, or a quorum queue on an older RabbitMQ, ignores
   `x-opt-delivery-time` silently and delivers at once; the broker checks the server version at connect and refuses < 4.4.
 - Periodic de-duplication lives in the active periodic consumer's memory (last run time per id). After a failover or worker
-  restart a run can happen twice (at-least-once). Copies only collapse if every app computes the same run times: don't make
+  restart a run can happen twice (at-least-once); the two chains collapse at the next run. It relies on one periodic queue:
+  don't shard it. Copies only collapse if every app computes the same run times: don't make
   run times depend on when an app started.
 - During a deployment an app with the old definition drops the new version's runs and the other way round; the seeders
   (every `PeriodicSeedInterval`) restore the chain once one version is left, so up to a minute of runs can be skipped.

@@ -151,10 +151,11 @@ Original list. Tests first, using the in-memory broker. The order follows risk.
 `ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`); async workers (one per queue, each recovering its own
 receiver with backoff, no restart-all); scheduled jobs and retries delayed by the broker (`x-opt-delivery-time`) in the queue
 they run from, with no scheduled or error queues; periodic jobs defined in code and chained as delayed messages (like XactJobs);
-batched acks (`BatchSize`, measured with the new drain benchmark); enforced explicit timeouts (H2); `JobBatch` on `AsyncLocal` with nesting (H3); mediator replaced on
+one periodic queue instead of shards (apps with different shard counts routed copies of a run to different consumers,
+which ran each run twice); batched acks (`BatchSize`, measured with the new drain benchmark); enforced explicit timeouts (H2); `JobBatch` on `AsyncLocal` with nesting (H3); mediator replaced on
 `Initialize` (H4); `ActivatorUtilities` and job disposal (M1/M2); C4 (closed channels discarded, one retry); M4, L3, L4; broker
 transactions removed; `ConfigureAwait(false)` enforced by CA2007 in library code. Breaking changes are listed in `CHANGELOG.md`.
-Tests: 66 unit tests (new: `SchedulingTests`, `JobLifecycleTests`, `WireFormatTests`) and 7 RabbitMQ tests (new: delivery time,
+Tests: 66 unit tests (new: `SchedulingTests`, `JobLifecycleTests`, `WireFormatTests`) and 8 RabbitMQ tests (new: delivery time, an app without periodic jobs not consuming them,
 periodic runs with three apps, removed and changed periodic definitions, closed-channel recovery), all green on net10.0 and
 net11.0 against RabbitMQ 4.4.
 

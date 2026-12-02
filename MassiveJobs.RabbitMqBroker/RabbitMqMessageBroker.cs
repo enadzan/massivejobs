@@ -262,13 +262,10 @@ namespace MassiveJobs.RabbitMqBroker
                 await DeclareJobQueueAsync(channel, string.Format(settings.LongRunningQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
             }
 
-            for (var i = 0; i < settings.PeriodicWorkersCount; i++)
-            {
-                // One app at a time handles a periodic queue: the runs are de-duplicated in its memory.
-                var arguments = JobQueueArguments();
-                arguments["x-single-active-consumer"] = true;
-                await DeclareAndBindQueueAsync(channel, string.Format(settings.PeriodicQueueNameTemplate, i), arguments, cancellationToken).ConfigureAwait(false);
-            }
+            // One app at a time handles the periodic queue: the runs are de-duplicated in its memory.
+            var periodicArguments = JobQueueArguments();
+            periodicArguments["x-single-active-consumer"] = true;
+            await DeclareAndBindQueueAsync(channel, settings.PeriodicQueueName, periodicArguments, cancellationToken).ConfigureAwait(false);
 
             await DeclareAndBindQueueAsync(channel, settings.FailedQueueName, new Dictionary<string, object> { ["x-queue-type"] = "quorum" },
                 cancellationToken).ConfigureAwait(false);

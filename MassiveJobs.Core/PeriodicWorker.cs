@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace MassiveJobs.Core
 {
     /// <summary>
-    /// Consumes a periodic queue (single active consumer: one app at a time). Each message is one run of a periodic job,
+    /// Consumes the periodic queue (single active consumer: one app at a time, among the apps that define periodic jobs). Each message is one run of a periodic job,
     /// delivered by the broker at its time. The worker publishes the job, and the next run as a delayed message, then
     /// acknowledges the run. It holds nothing between runs.
     /// <para>
@@ -27,8 +27,8 @@ namespace MassiveJobs.Core
         // so a run can then happen twice (at-least-once, like every job).
         private readonly Dictionary<string, DateTime> _lastRunTimes = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
-        public PeriodicWorker(int index, IServiceProvider serviceProvider)
-            : base(WorkerType.Periodic, index, serviceProvider, serviceProvider.GetRequiredService<ILogger<PeriodicWorker>>())
+        public PeriodicWorker(IServiceProvider serviceProvider)
+            : base(WorkerType.Periodic, 0, serviceProvider, serviceProvider.GetRequiredService<ILogger<PeriodicWorker>>())
         {
             _registry = serviceProvider.GetRequiredService<PeriodicJobRegistry>();
         }

@@ -9,7 +9,7 @@ namespace MassiveJobs.Core
             NamePrefix = namePrefix;
             ImmediateQueueNameTemplate = namePrefix + "massivejobs.immediate.{0:#00}";
             LongRunningQueueNameTemplate = namePrefix + "massivejobs.long-running.{0:#00}";
-            PeriodicQueueNameTemplate = namePrefix + "massivejobs.periodic.{0:#00}";
+            PeriodicQueueName = namePrefix + "massivejobs.periodic";
             FailedQueueName = namePrefix + "massivejobs.failed";
         }
 
@@ -30,7 +30,6 @@ namespace MassiveJobs.Core
 
         public int ImmediateWorkersCount { get; set; } = 2;
         public int LongRunningWorkersCount { get; set; } = 1;
-        public int PeriodicWorkersCount { get; set; } = 1;
 
         /// <summary>
         /// The most messages sent to the broker in one call when publishing many jobs.
@@ -39,7 +38,12 @@ namespace MassiveJobs.Core
 
         public string ImmediateQueueNameTemplate { get; }
         public string LongRunningQueueNameTemplate { get; }
-        public string PeriodicQueueNameTemplate { get; }
+
+        /// <summary>
+        /// The one queue of all periodic runs. Every app that defines periodic jobs consumes it, one at a time (single
+        /// active consumer), so all copies of a run reach the same consumer and run once.
+        /// </summary>
+        public string PeriodicQueueName { get; }
 
         /// <summary>
         /// Jobs that ran out of retries, and messages that couldn't be read as a job.

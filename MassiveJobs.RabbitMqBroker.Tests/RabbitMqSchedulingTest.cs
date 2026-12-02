@@ -47,7 +47,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                     foreach (var queue in new[]
                              {
                                  string.Format(settings.ImmediateQueueNameTemplate, 0), string.Format(settings.LongRunningQueueNameTemplate, 0),
-                                 string.Format(settings.PeriodicQueueNameTemplate, 0), settings.FailedQueueName
+                                 settings.PeriodicQueueName, settings.FailedQueueName
                              })
                     {
                         await channel.QueueDeleteAsync(queue, ifUnused: false, ifEmpty: false);
@@ -70,7 +70,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                 var settings = new MassiveJobsSettings(prefix)
                 {
                     ImmediateWorkersCount = 1,
-                    PeriodicWorkersCount = 1,
                     LongRunningWorkersCount = 1
                 };
 
@@ -130,6 +129,22 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             var runs = _performCount;
 
             Assert.IsTrue(runs >= 4 && runs <= 6, $"expected 4-6 runs in 5.5 s, got {runs}");
+        }
+
+        [TestMethod]
+        public async Task App_without_periodic_jobs_does_not_consume_the_periodic_queue()
+        {
+            // Started first, an app that runs workers but defines no periodic jobs would become the active consumer of
+            // the periodic queue and drop every run as unknown.
+            await using var withoutPeriodic = new App(_prefix);
+            await withoutPeriodic.StartAsync();
+            await Task.Delay(500);
+
+            await using var withPeriodic = new App(_prefix, b => b.WithPeriodicJob<CountingJob>("job", PeriodicSchedule.Every(1)));
+            await withPeriodic.StartAsync();
+
+            await Task.Delay(TimeSpan.FromSeconds(3.5));
+            Assert.IsTrue(_performCount >= 2, $"the periodic job should run each second; ran {_performCount} times");
         }
 
         [TestMethod]
