@@ -22,11 +22,11 @@ namespace MassiveJobs.Core
             => publisher.PublishAsync(new[] { JobInfo.For<TJob, TArgs>(jobArgs, runAtUtc, null, jobTimeoutMs) }, cancellationToken);
 
         public static void Publish<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, TimeSpan runIn, int? jobTimeoutMs = null)
-            => publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) });
+            => publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, publisher.TimeProvider.UtcNow().Add(runIn), null, jobTimeoutMs) });
 
         public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, TimeSpan runIn, int? jobTimeoutMs = null,
             CancellationToken cancellationToken = default)
-            => publisher.PublishAsync(new[] { JobInfo.For<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) }, cancellationToken);
+            => publisher.PublishAsync(new[] { JobInfo.For<TJob, TArgs>(jobArgs, publisher.TimeProvider.UtcNow().Add(runIn), null, jobTimeoutMs) }, cancellationToken);
 
         public static void Publish<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, DateTime? runAtUtc = null, int? jobTimeoutMs = null)
             => publisher.Publish(ForEach<TJob, TArgs>(jobArgs, runAtUtc, jobTimeoutMs));
@@ -36,11 +36,11 @@ namespace MassiveJobs.Core
             => publisher.PublishAsync(ForEach<TJob, TArgs>(jobArgs, runAtUtc, jobTimeoutMs), cancellationToken);
 
         public static void Publish<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, TimeSpan runIn, int? jobTimeoutMs = null)
-            => publisher.Publish<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), jobTimeoutMs);
+            => publisher.Publish<TJob, TArgs>(jobArgs, publisher.TimeProvider.UtcNow().Add(runIn), jobTimeoutMs);
 
         public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, TimeSpan runIn, int? jobTimeoutMs = null,
             CancellationToken cancellationToken = default)
-            => publisher.PublishAsync<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), jobTimeoutMs, cancellationToken);
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, publisher.TimeProvider.UtcNow().Add(runIn), jobTimeoutMs, cancellationToken);
 
         // Jobs without arguments
 
@@ -52,11 +52,11 @@ namespace MassiveJobs.Core
             => publisher.PublishAsync(new[] { JobInfo.For<TJob, VoidArgs>(null, runAtUtc, null, jobTimeoutMs) }, cancellationToken);
 
         public static void Publish<TJob>(this IJobPublisher publisher, TimeSpan runIn, int? jobTimeoutMs = null)
-            => publisher.Publish(new[] { JobInfo.For<TJob, VoidArgs>(null, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) });
+            => publisher.Publish(new[] { JobInfo.For<TJob, VoidArgs>(null, publisher.TimeProvider.UtcNow().Add(runIn), null, jobTimeoutMs) });
 
         public static Task PublishAsync<TJob>(this IJobPublisher publisher, TimeSpan runIn, int? jobTimeoutMs = null,
             CancellationToken cancellationToken = default)
-            => publisher.PublishAsync(new[] { JobInfo.For<TJob, VoidArgs>(null, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) }, cancellationToken);
+            => publisher.PublishAsync(new[] { JobInfo.For<TJob, VoidArgs>(null, publisher.TimeProvider.UtcNow().Add(runIn), null, jobTimeoutMs) }, cancellationToken);
 
         public static void Publish(this IJobPublisher publisher, JobInfo jobInfo)
             => publisher.Publish(new[] { jobInfo });
@@ -76,7 +76,7 @@ namespace MassiveJobs.Core
             if (jobInfo.PeriodicRunInfo != null) return Task.CompletedTask;
 
             jobInfo.HasErrors = true;
-            jobInfo.RunAtUtc = RetryTimeGenerator.GetNextRetryTime(jobInfo.Retries ?? 0);
+            jobInfo.RunAtUtc = RetryTimeGenerator.GetNextRetryTime(jobInfo.Retries ?? 0, publisher.TimeProvider.UtcNow());
             jobInfo.Err = ex.GetSummary();
             jobInfo.Retries = jobInfo.Retries.HasValue ? jobInfo.Retries.Value + 1 : 1;
 

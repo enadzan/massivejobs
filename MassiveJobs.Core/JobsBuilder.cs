@@ -31,6 +31,9 @@ namespace MassiveJobs.Core
         {
             ServiceCollection.AddSingleton(settings);
 
+            // Every clock read and wait goes through it: tests replace it with a FakeTimeProvider.
+            ServiceCollection.TryAddSingleton(TimeProvider.System);
+
             ServiceCollection.TryAddSingleton<IWorkerCoordinator, WorkerCoordinator>();
             ServiceCollection.TryAddSingleton<IJobRunner, DefaultJobRunner>();
             ServiceCollection.TryAddSingleton<IJobSerializer, DefaultSerializer>();

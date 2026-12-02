@@ -22,18 +22,31 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Job_ignoring_its_explicit_timeout_is_abandoned_and_retried()
         {
+            UseFakeTime();
             Build();
 
-            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            StubbornJob.Publish(500);
+            StubbornJob.Started = 0;
+            StubbornJob.Release = new TaskCompletionSource<bool>();
+            try
+            {
+                StubbornJob.Publish(500);
+                WaitFor(() => StubbornJob.Started == 1, 2000);
 
-            // Timeout 500 ms + 1 s grace. Without enforcement the job would block its slot for 30 s.
-            // The retry waits (delayed) in the job's queue, and the abandoned attempt is acknowledged.
-            WaitFor(() => Messages.GetCount(ImmediateQueue) == 1 && Counter.Value == 0, 5000);
-            Thread.Sleep(200);
+                // Timeout 500 ms + 1 s grace. Without enforcement the job would block its slot until it's released.
+                Time.Advance(TimeSpan.FromMilliseconds(1499));
+                Assert.AreEqual(0, Messages.GetDelayedCount(ImmediateQueue), "not abandoned within the grace period");
 
-            Assert.AreEqual(1, Messages.GetCount(ImmediateQueue), "the abandoned job should be scheduled for a retry");
-            Assert.IsTrue(stopwatch.ElapsedMilliseconds < 5000);
+                // The retry waits (delayed) in the job's queue, and the abandoned attempt is acknowledged.
+                Time.Advance(TimeSpan.FromMilliseconds(1));
+                WaitFor(() => Messages.GetDelayedCount(ImmediateQueue) == 1 && Messages.GetCount(ImmediateQueue) == 1, 2000);
+
+                Assert.AreEqual(1, Messages.GetDelayedCount(ImmediateQueue), "the abandoned job should be scheduled for a retry");
+                Assert.AreEqual(1, Messages.GetCount(ImmediateQueue), "the abandoned attempt is acknowledged");
+            }
+            finally
+            {
+                StubbornJob.Release.TrySetResult(true);
+            }
         }
 
         [TestMethod]
@@ -155,10 +168,15 @@ namespace MassiveJobs.Core.Tests
 
         private class StubbornJob : JobAsync<StubbornJob>
         {
+            public static int Started;
+            public static TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
+
             public override async Task Perform(CancellationToken cancellationToken)
             {
+                Interlocked.Increment(ref Started);
+
                 // Ignores the token on purpose.
-                await Task.Delay(30_000, CancellationToken.None);
+                await Release.Task;
             }
         }
 

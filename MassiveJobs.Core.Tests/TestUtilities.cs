@@ -39,8 +39,11 @@ namespace MassiveJobs.Core.Tests
         private readonly string _failingRoutingKey;
         private readonly bool _failDelayedOnly;
 
-        public FailingRoutePublisher(IMessagePublisher inner, string failingRoutingKey, bool failDelayedOnly = false)
+        private readonly TimeProvider _timeProvider;
+
+        public FailingRoutePublisher(IMessagePublisher inner, string failingRoutingKey, bool failDelayedOnly = false, TimeProvider timeProvider = null)
         {
+            _timeProvider = timeProvider ?? TimeProvider.System;
             _inner = inner;
             _failingRoutingKey = failingRoutingKey;
             _failDelayedOnly = failDelayedOnly;
@@ -56,7 +59,7 @@ namespace MassiveJobs.Core.Tests
             var delayed = 0;
             foreach (var message in messages)
             {
-                if (message.DeliverAtUtc > DateTime.UtcNow) delayed++;
+                if (message.DeliverAtUtc > _timeProvider.GetUtcNow().UtcDateTime) delayed++;
             }
 
             if (routingKey == _failingRoutingKey && (!_failDelayedOnly || delayed > 0) && Interlocked.Decrement(ref FailuresLeft) >= 0)

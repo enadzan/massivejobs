@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Threading;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -33,8 +32,8 @@ namespace MassiveJobs.Core.Tests
             Build(services =>
             {
                 services.AddSingleton<InMemoryMessagePublisher>();
-                services.AddSingleton<IMessagePublisher>(sp =>
-                    _publisher = new FailingRoutePublisher(sp.GetRequiredService<InMemoryMessagePublisher>(), null));
+                services.AddSingleton<IMessagePublisher>(sp => _publisher = new FailingRoutePublisher(
+                    sp.GetRequiredService<InMemoryMessagePublisher>(), null, timeProvider: sp.GetRequiredService<TimeProvider>()));
                 configure?.Invoke(services);
             });
         }
@@ -47,22 +46,22 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Scheduled_job_waits_in_its_queue_and_runs_on_time()
         {
+            UseFakeTime();
             BuildCountingDelays();
 
-            var stopwatch = Stopwatch.StartNew();
             CountingJob.Publish(TimeSpan.FromSeconds(2), null);
 
             Assert.AreEqual(1, _publisher.DelayedPublishCount, "published as a delayed message");
-            Assert.AreEqual(1, Messages.GetCount(ImmediateQueue), "it waits in the queue it runs from");
+            Assert.AreEqual(1, Messages.GetDelayedCount(ImmediateQueue), "it waits in the queue it runs from");
 
-            Thread.Sleep(1500);
-            Assert.AreEqual(0, Counter.Value, "must not run early");
+            Time.Advance(TimeSpan.FromMilliseconds(1999));
+            Assert.AreEqual(1, Messages.GetDelayedCount(ImmediateQueue), "must not be delivered early");
+            Assert.AreEqual(0, Counter.Value);
 
-            WaitFor(() => Counter.Value == 1, 2000);
+            Time.Advance(TimeSpan.FromMilliseconds(1));
+            WaitFor(() => Counter.Value == 1 && Messages.GetCount() == 0, 2000);
 
             Assert.AreEqual(1, Counter.Value);
-            Assert.IsTrue(stopwatch.ElapsedMilliseconds >= 1950, $"ran after {stopwatch.ElapsedMilliseconds} ms, before it was due");
-            WaitFor(() => Messages.GetCount() == 0, 2000);
             Assert.AreEqual(0, Messages.GetCount());
         }
 
@@ -96,27 +95,41 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Periodic_job_runs_on_its_schedule()
         {
+            UseFakeTime();
             BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("every-second", PeriodicSchedule.Every(1))));
 
-            Thread.Sleep(3600);
-            var runs = Counter.Value;
+            // The seeder publishes the first run, at the next whole second (0.75 s after the start).
+            WaitFor(() => Messages.GetDelayedCount(PeriodicQueue) == 1, 2000);
+            Assert.AreEqual(1, Messages.GetDelayedCount(PeriodicQueue));
 
-            // Runs at each whole second: 3 or 4 in 3.6 s, depending on where in the second the test started.
-            Assert.IsTrue(runs >= 3 && runs <= 4, $"expected 3-4 runs in 3.6 s, got {runs}");
-            Assert.IsTrue(Messages.GetCount(PeriodicQueue) >= 1, "the next run waits in the periodic queue");
+            Time.Advance(TimeSpan.FromMilliseconds(700));
+            Assert.AreEqual(0, Counter.Value, "not before its time");
+
+            // Each second: one run, and the next one waits in the periodic queue.
+            Time.Advance(TimeSpan.FromMilliseconds(50));
+            for (var second = 1; second <= 5; second++)
+            {
+                WaitFor(() => Counter.Value == second && Messages.GetDelayedCount(PeriodicQueue) == 1 && Messages.GetCount(ImmediateQueue) == 0, 2000);
+                Assert.AreEqual(second, Counter.Value, $"run {second}");
+                Assert.AreEqual(1, Messages.GetDelayedCount(PeriodicQueue), $"the run after run {second}");
+
+                Time.Advance(TimeSpan.FromSeconds(1));
+            }
         }
 
         [TestMethod]
         public void Copies_of_a_run_from_several_apps_run_once()
         {
+            UseFakeTime();
             BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("copies", PeriodicSchedule.Every(1))));
+            WaitFor(() => Messages.GetDelayedCount(PeriodicQueue) == 1, 2000);
 
             // What other apps' seeders do: publish the next run again. Three extra copies of each of the next runs.
             var registry = Services.GetRequiredService<PeriodicJobRegistry>();
             Assert.IsTrue(registry.TryGet("copies", out var entry));
             var publisher = Services.GetRequiredService<IJobPublisher>();
 
-            var first = PeriodicSchedule.Every(1).NextAfter(DateTime.UtcNow);
+            var first = PeriodicSchedule.Every(1).NextAfter(Time.GetUtcNow().UtcDateTime);
             for (var i = 0; i < 3; i++)
             {
                 for (var copy = 0; copy < 3; copy++)
@@ -125,34 +138,56 @@ namespace MassiveJobs.Core.Tests
                 }
             }
 
-            Thread.Sleep(3600);
-            var runs = Counter.Value;
+            // Four copies of each run come due at once; one runs, and only that one publishes the next run.
+            Time.Advance(TimeSpan.FromMilliseconds(750));
+            for (var run = 1; run <= 3; run++)
+            {
+                WaitFor(() => Counter.Value == run && IsSettled(), 2000);
+                Assert.AreEqual(run, Counter.Value, $"run {run}");
 
-            Assert.IsTrue(runs >= 3 && runs <= 4, $"expected 3-4 runs in 3.6 s, got {runs}");
+                Time.Advance(TimeSpan.FromSeconds(1));
+            }
+
+            WaitFor(() => Counter.Value == 4 && IsSettled(), 2000);
+            Assert.AreEqual(4, Counter.Value, "the chain goes on after the copies");
+            Assert.AreEqual(1, Messages.GetCount(PeriodicQueue), "one next run");
+        }
+
+        /// <summary>Every message due has been handled: what's left waits for its time.</summary>
+        private bool IsSettled()
+        {
+            return Messages.GetCount(PeriodicQueue) == Messages.GetDelayedCount(PeriodicQueue)
+                   && Messages.GetCount(ImmediateQueue) == Messages.GetDelayedCount(ImmediateQueue);
         }
 
         [TestMethod]
         public void Run_of_a_periodic_job_this_app_does_not_define_is_dropped()
         {
             // The app knows "kept"; a run of "removed" (e.g. left by an older deployment) comes due.
+            UseFakeTime();
             BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("kept", PeriodicSchedule.Cron("0 0 0 1 1 ?"))));
+            WaitFor(() => Messages.GetDelayedCount(PeriodicQueue) == 1, 2000);
 
             var removed = new PeriodicJobRegistry(new[] { PeriodicJobDefinition.For<CountingJob>("removed", PeriodicSchedule.Every(1)) },
                 Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<JobRegistry>());
             removed.TryGet("removed", out var entry);
 
-            Services.GetRequiredService<IJobPublisher>().Publish(entry.CreateRunMessage(DateTime.UtcNow.AddMilliseconds(300)));
+            Services.GetRequiredService<IJobPublisher>().Publish(entry.CreateRunMessage(Time.GetUtcNow().UtcDateTime.AddMilliseconds(300)));
+            Time.Advance(TimeSpan.FromMilliseconds(300));
 
-            Thread.Sleep(1500);
-
-            Assert.AreEqual(0, Counter.Value);
+            // The worker publishes a run's job before it acknowledges the run: once the run is gone, so is any chance of it running.
+            WaitFor(() => Messages.GetCount(PeriodicQueue) == 1, 2000);
             Assert.AreEqual(1, Messages.GetCount(PeriodicQueue), "only the next run of 'kept' (next new year) is left");
+            Assert.AreEqual(0, Messages.GetCount(ImmediateQueue));
+            Assert.AreEqual(0, Counter.Value);
         }
 
         [TestMethod]
         public void Run_of_another_version_of_a_definition_is_dropped()
         {
+            UseFakeTime();
             BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("changed", PeriodicSchedule.Cron("0 0 0 1 1 ?"))));
+            WaitFor(() => Messages.GetDelayedCount(PeriodicQueue) == 1, 2000);
 
             // The same id with another schedule: another version.
             var old = new PeriodicJobRegistry(new[] { PeriodicJobDefinition.For<CountingJob>("changed", PeriodicSchedule.Every(1)) },
@@ -161,10 +196,12 @@ namespace MassiveJobs.Core.Tests
             Services.GetRequiredService<PeriodicJobRegistry>().TryGet("changed", out var currentEntry);
             Assert.AreNotEqual(currentEntry.Version, oldEntry.Version);
 
-            Services.GetRequiredService<IJobPublisher>().Publish(oldEntry.CreateRunMessage(DateTime.UtcNow.AddMilliseconds(300)));
+            Services.GetRequiredService<IJobPublisher>().Publish(oldEntry.CreateRunMessage(Time.GetUtcNow().UtcDateTime.AddMilliseconds(300)));
+            Time.Advance(TimeSpan.FromMilliseconds(300));
 
-            Thread.Sleep(1500);
-
+            WaitFor(() => Messages.GetCount(PeriodicQueue) == 1, 2000);
+            Assert.AreEqual(1, Messages.GetCount(PeriodicQueue), "only the next run of the current version is left");
+            Assert.AreEqual(0, Messages.GetCount(ImmediateQueue));
             Assert.AreEqual(0, Counter.Value);
         }
 
@@ -172,16 +209,18 @@ namespace MassiveJobs.Core.Tests
         public void Late_run_runs_once_and_the_missed_runs_are_skipped()
         {
             // Every hour, so the seeder's run is far away; a run from an hour ago comes in (no worker ran at its time).
+            UseFakeTime();
             BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("late", PeriodicSchedule.Every(3600))));
+            WaitFor(() => Messages.GetDelayedCount(PeriodicQueue) == 1, 2000);
 
             Services.GetRequiredService<PeriodicJobRegistry>().TryGet("late", out var entry);
-            var hourAgo = PeriodicSchedule.Every(3600).NextAfter(DateTime.UtcNow.AddHours(-2));
+            var hourAgo = PeriodicSchedule.Every(3600).NextAfter(Time.GetUtcNow().UtcDateTime.AddHours(-2));
             Services.GetRequiredService<IJobPublisher>().Publish(entry.CreateRunMessage(hourAgo));
 
-            WaitFor(() => Counter.Value == 1, 2000);
-            Thread.Sleep(500);
+            WaitFor(() => Counter.Value == 1 && IsSettled(), 2000);
 
             Assert.AreEqual(1, Counter.Value, "one run, not one per missed hour");
+            Assert.AreEqual(0, Messages.GetCount(ImmediateQueue));
         }
 
         [TestMethod]

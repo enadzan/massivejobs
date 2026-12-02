@@ -40,7 +40,7 @@ namespace MassiveJobs.Core
 
         protected override async Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken)
         {
-            var batcher = new AckBatcher(receiver, AckThreshold);
+            var batcher = new AckBatcher(receiver, AckThreshold, TimeProvider);
 
             // Cancelled when a consumer loop fails, so the others stop taking new messages. Jobs that are already
             // running keep stoppingToken and finish (and are acknowledged) before the receiver is disposed.
@@ -159,7 +159,7 @@ namespace MassiveJobs.Core
         /// </summary>
         private async Task HandleUnknownTagAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken stoppingToken)
         {
-            var now = DateTime.UtcNow;
+            var now = TimeProvider.UtcNow();
             var since = GetUnknownSince(message) ?? now;
             var unknownFor = now - since;
             var timeout = Settings.UnknownJobTimeout;

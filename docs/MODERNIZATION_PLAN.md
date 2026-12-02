@@ -217,7 +217,11 @@ hosting, failed jobs, observability, trimming.
   and the quorum delivery limit). Doesn't count as a retry. A body that can't be read still goes to the failed queue at
   once (C3). The periodic worker drops runs with an unknown tag, like runs of undefined ids. Wire format changes on purpose:
   the 0.45.1 fixtures are replaced by 1.0 fixtures.
-- **Time:** inject `TimeProvider` (11 uses of `DateTime.UtcNow` in Core and the RabbitMQ broker). Prerequisite for Phase 5.
+- **Time** ✅. Every clock read and wait in Core goes through the `TimeProvider` in DI (`TryAddSingleton(TimeProvider.System)`):
+  publisher (`runIn`, retry times; exposed as `IJobPublisher.TimeProvider`), job timeouts, `AckBatcher`, worker restart
+  backoff, unknown-tag delays, periodic worker and seeder, in-memory delayed delivery. The RabbitMQ broker had none.
+  `Microsoft.Bcl.TimeProvider` for netstandard2.0. The slow unit tests moved to `FakeTimeProvider` (core suite 39 s → 9 s
+  per TFM); the rest of Phase 5 builds on it.
 - **Configuration:** `services.AddMassiveJobs(o => …).UseRabbitMq(o => …)` returning a builder, on `IOptions<T>`, bindable
   from configuration, validated at startup. RabbitMQ URI / connection string (M8). Fold `Core.Hosting` into Core.
 - **Hosting:** stop drains running jobs within the host's shutdown timeout.
@@ -234,7 +238,8 @@ hosting, failed jobs, observability, trimming.
 
 Rewritten 2026-12-02: no 0.4x compatibility to test, RabbitMQ 4.4+ quorum queues only.
 
-- Unit tests on `FakeTimeProvider` on all TFMs, no real-time waits. Target under 10 s total.
+- Unit tests on `FakeTimeProvider` on all TFMs, no real-time waits. Target under 10 s total. Started in Phase 4: the
+  scheduling, timeout, unknown-tag and publisher tests run on it (`InMemoryTestBase.UseFakeTime`).
 - Golden wire-format fixtures for the 1.0 envelope (added with the registry in Phase 4).
 - RabbitMQ integration tests on **Testcontainers** (`Testcontainers.RabbitMq`) against RabbitMQ 4.4+. Scenarios: broker restart,
   channel kill, consumer cancellation, poison message, unknown tag during a "rolling deploy" (two apps, different registries),

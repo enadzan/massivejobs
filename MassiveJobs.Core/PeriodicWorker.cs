@@ -98,7 +98,7 @@ namespace MassiveJobs.Core
             }
 
             // A run that comes late (no worker was running at its time) runs once; the runs missed since are skipped.
-            var now = DateTime.UtcNow;
+            var now = TimeProvider.UtcNow();
             var nextRunTime = entry.Definition.Schedule.NextAfter(runTime > now ? runTime : now);
 
             using (var scope = ServiceProvider.CreateScope())
@@ -126,6 +126,7 @@ namespace MassiveJobs.Core
         private readonly IServiceProvider _serviceProvider;
         private readonly PeriodicJobRegistry _registry;
         private readonly MassiveJobsSettings _settings;
+        private readonly TimeProvider _timeProvider;
         private readonly ILogger<PeriodicSeeder> _logger;
         private readonly Dictionary<string, DateTime> _seeded = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
@@ -137,6 +138,7 @@ namespace MassiveJobs.Core
             _serviceProvider = serviceProvider;
             _registry = serviceProvider.GetRequiredService<PeriodicJobRegistry>();
             _settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
+            _timeProvider = serviceProvider.GetRequiredService<TimeProvider>();
             _logger = serviceProvider.GetRequiredService<ILogger<PeriodicSeeder>>();
         }
 
@@ -185,7 +187,7 @@ namespace MassiveJobs.Core
 
                 try
                 {
-                    await Task.Delay(_settings.PeriodicSeedInterval, stoppingToken).ConfigureAwait(false);
+                    await _timeProvider.DelayAsync(_settings.PeriodicSeedInterval, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -196,7 +198,7 @@ namespace MassiveJobs.Core
 
         private async Task SeedAsync(CancellationToken cancellationToken)
         {
-            var now = DateTime.UtcNow;
+            var now = _timeProvider.UtcNow();
             var runs = new List<(string Id, DateTime RunTime, JobInfo Message)>();
 
             foreach (var entry in _registry.Entries)

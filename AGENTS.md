@@ -89,7 +89,7 @@ dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll dra
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 82/82 on net10.0 and net11.0, about 40 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 82/82 on net10.0 and net11.0, about 9 s per TFM.
 `MassiveJobs.RabbitMqBroker.Tests` 10/10 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
@@ -101,11 +101,15 @@ Testing notes:
   the tests) so a test can build run messages of other definitions or versions. The test setups register every job in the
   test assembly (`WithJobsFromAssembly`); a job that stands for "a newer version's job" must not be found by the scan, so
   make it a plain class with a `Perform` method (not derived from `Job`) and register it with `WithJob` where needed.
-- The tests use real time. For "eventually" checks use the `WaitFor(condition, timeoutMs)` helper in
-  `TestUtilities` instead of a fixed `Thread.Sleep` followed by an assert. Worst-case pipeline latency
-  (250 ms scheduler check + 100 ms receiver poll + thread wake-ups) is larger than the old fixed sleeps allowed for.
-  Fixed sleeps are fine only for "must not have happened yet" checks.
-- Don't add new sleep-based tests; Phase 5 moves the suite to `FakeTimeProvider`.
+- Anything that waits on time (scheduled jobs, retries, periodic runs, timeouts, unknown-tag delays) is tested on a
+  `FakeTimeProvider`: `UseFakeTime()` before `Build` in `InMemoryTestBase` (or register one as `TimeProvider` and pass it
+  to `new InMemoryMessages(time)`), then `Time.Advance(...)`. Wait for the state that starts a timer before advancing
+  (e.g. `WaitFor(() => Messages.GetDelayedCount(queue) == 1, …)`): a timer created after the advance waits for the next one.
+  `InMemoryMessages.GetDelayedCount(queue)` counts the messages waiting for their delivery time.
+- The processing itself is still asynchronous on real threads: for "eventually" checks use `WaitFor(condition, timeoutMs)`
+  in `TestUtilities`, never a fixed `Thread.Sleep` followed by an assert. For "not yet" checks, advance the fake clock to
+  just before the due time and assert; don't sleep.
+- A few tests still use real time (worker restart backoff, the H1 batch test). Don't add new ones.
 - Building a test project with `-p:TestTargetFrameworks=…` re-restores `obj/` for only those TFMs.
   A later `dotnet test --no-build` then silently runs **nothing**. Run a normal `dotnet build` afterwards.
 
@@ -160,6 +164,10 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     explicit TimeoutMs enforced (abandoned after timeout + 1 s, counts as failed), job disposed afterwards (IDisposable/IAsyncDisposable).
 ```
 
+Time: every clock read and wait goes through the `TimeProvider` in DI (`TimeProvider.System` unless the app registers one):
+`runIn` and retry times (`IJobPublisher.TimeProvider`), job timeouts, ack batching, restart backoff, unknown-tag delays, the
+periodic worker and seeder, and the in-memory broker's delayed delivery. RabbitMQ delays by the broker's clock.
+
 Periodic jobs (`[PeriodicJob(id, cron or seconds)]` on the job class, like XactJobs' `[XactPeriodicJob]`; internal
 `PeriodicJobDefinition`, `PeriodicSchedule`, `PeriodicJobRegistry`): defined wherever the job class is registered. A periodic
 job takes no arguments or a string (the attribute's `Config`). Run times depend only on the schedule (cron in a time zone, UTC by default; intervals
@@ -191,7 +199,9 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 2. **Public API is shipped on NuGet.** Treat every `public`/`protected` member as API. Breaking changes are allowed only
    where the plan says so, and they must be listed in the changelog.
 3. **Tests first for bug fixes.** Reproduce with a failing test (use the in-memory broker where possible), then fix.
-4. **No new `Thread.Sleep`-based timing in tests or library code.** Prefer `TimeProvider` (see plan Phase 4).
+4. **No new `Thread.Sleep`-based timing in tests or library code.** Library code reads the clock and waits only through the
+   `TimeProvider` from DI (never `DateTime.UtcNow`, `Task.Delay(ms)`, `Stopwatch` or `new CancellationTokenSource(ms)`);
+   `TimeProviderExtensions` has the helpers that work on netstandard2.0 too.
 5. **Don't add sync-over-async.** The only allowed spots are the documented sync wrappers (`IJobPublisher.Publish`,
    `IWorkerCoordinator.StartJobWorkers/StopJobWorkers`, `JobBatch.Do`, sync `Dispose` of the RabbitMQ broker). Every `await` in
    library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the four library projects, so a missing one is a
@@ -223,4 +233,5 @@ Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4,
   Never ack with `multiple` outside `AckBatcher`'s lock.
 - The in-memory receiver uses a dedicated thread on purpose: with a thread-pool pump, a burst of sync publishes from
   pool threads fills the queue before it can be drained (`TestPublishParallel`).
-- Tests use real time and the static mediator, so the test assemblies run sequentially. Phase 5 moves them to `FakeTimeProvider`.
+- Tests use the static mediator, so the test assemblies run sequentially. A `FakeTimeProvider` doesn't move RabbitMQ's
+  clock: the broker delivers delayed messages by its own time, so RabbitMQ tests use real time.

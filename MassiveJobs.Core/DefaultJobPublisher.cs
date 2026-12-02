@@ -34,8 +34,10 @@ namespace MassiveJobs.Core
             IMessagePublisher messagePublisher,
             JobRegistry jobRegistry,
             IJobSerializer jobSerializer,
+            TimeProvider timeProvider,
             ILogger<DefaultJobPublisher> logger)
         {
+            TimeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
             _batchSize = settings.PublishBatchSize > 0 ? settings.PublishBatchSize : (ushort)100;
 
             Settings = settings;
@@ -51,6 +53,8 @@ namespace MassiveJobs.Core
             if (settings.ImmediateWorkersCount > 0) _nextImmediateWorkerIndex = start % settings.ImmediateWorkersCount;
             if (settings.LongRunningWorkersCount > 0) _nextLongRunningWorkerIndex = start % settings.LongRunningWorkersCount;
         }
+
+        public TimeProvider TimeProvider { get; }
 
         public virtual void Dispose()
         {

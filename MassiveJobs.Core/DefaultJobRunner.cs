@@ -20,9 +20,12 @@ namespace MassiveJobs.Core
 
         private readonly ILogger<DefaultJobRunner> _logger;
 
-        public DefaultJobRunner(ILogger<DefaultJobRunner> logger)
+        private readonly TimeProvider _timeProvider;
+
+        public DefaultJobRunner(ILogger<DefaultJobRunner> logger, TimeProvider timeProvider)
         {
             _logger = logger;
+            _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         }
 
         public async Task RunJobAsync(JobInfo jobInfo, IServiceScope scope, CancellationToken cancellationToken)
@@ -36,7 +39,7 @@ namespace MassiveJobs.Core
             var timeoutMs = jobInfo.TimeoutMs ?? DefaultJobTimeoutMs;
             var abandoned = false;
 
-            using (var timeoutSource = new CancellationTokenSource(timeoutMs))
+            using (var timeoutSource = _timeProvider.CreateTimeoutSource(TimeSpan.FromMilliseconds(timeoutMs)))
             using (var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
             {
                 var task = Invoke(reflectionInfo, job, jobInfo.Args, linkedSource.Token);
@@ -51,7 +54,7 @@ namespace MassiveJobs.Core
                         using (var delaySource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                         {
                             // Grace period, so a job that honours cancellation right at the timeout isn't abandoned.
-                            var delay = Task.Delay(timeoutMs + AbandonGraceMs, delaySource.Token);
+                            var delay = _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), delaySource.Token);
                             var completed = await Task.WhenAny(task, delay).ConfigureAwait(false);
                             delaySource.Cancel();
 

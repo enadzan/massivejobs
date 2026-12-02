@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -49,6 +48,7 @@ namespace MassiveJobs.Core
         protected readonly MassiveJobsSettings Settings;
         protected readonly IMessagePublisher MessagePublisher;
         protected readonly JobRegistry Jobs;
+        protected readonly TimeProvider TimeProvider;
         protected readonly ILogger Logger;
 
         protected Worker(WorkerType workerType, int index, IServiceProvider serviceProvider, ILogger logger)
@@ -61,6 +61,7 @@ namespace MassiveJobs.Core
             MessagePublisher = serviceProvider.GetRequiredService<IMessagePublisher>();
             Settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
             Jobs = serviceProvider.GetRequiredService<JobRegistry>();
+            TimeProvider = serviceProvider.GetRequiredService<TimeProvider>();
 
             QueueName = GetQueueName(Settings, workerType, index);
         }
@@ -121,7 +122,7 @@ namespace MassiveJobs.Core
 
             while (!stoppingToken.IsCancellationRequested)
             {
-                var stopwatch = Stopwatch.StartNew();
+                var startedAt = TimeProvider.GetTimestamp();
 
                 try
                 {
@@ -151,14 +152,14 @@ namespace MassiveJobs.Core
 
                 if (stoppingToken.IsCancellationRequested) break;
 
-                if (stopwatch.Elapsed >= HealthyRunTime) failures = 0;
+                if (TimeProvider.HasElapsed(startedAt, HealthyRunTime)) failures = 0;
 
                 var delay = RestartDelays[Math.Min(failures++, RestartDelays.Length - 1)];
                 Logger.LogInformation("Restarting worker {QueueName} in {Delay}", QueueName, delay);
 
                 try
                 {
-                    await Task.Delay(delay, stoppingToken).ConfigureAwait(false);
+                    await TimeProvider.DelayAsync(delay, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {

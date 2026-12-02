@@ -1,6 +1,7 @@
 ﻿using System;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using MassiveJobs.Core.Memory;
@@ -17,6 +18,15 @@ namespace MassiveJobs.Core.Tests
         protected InMemoryMessages Messages;
         internal Counter Counter;
         protected IServiceProvider Services;
+
+        /// <summary>The app's clock after <see cref="UseFakeTime"/>; null on the system clock.</summary>
+        protected FakeTimeProvider Time;
+
+        /// <summary>
+        /// The fake clock's start: a quarter second into a second, so that the runs of an every-second job are clearly
+        /// apart from the start.
+        /// </summary>
+        protected static readonly DateTimeOffset FakeStart = new DateTimeOffset(2026, 12, 2, 10, 0, 0, 250, TimeSpan.Zero);
 
         [TestInitialize]
         public void InitBase()
@@ -38,6 +48,17 @@ namespace MassiveJobs.Core.Tests
             Messages.Dispose();
         }
 
+        /// <summary>
+        /// Runs the app on a fake clock (call before <see cref="Build"/>): delayed messages, periodic runs, retries and
+        /// timeouts wait until the test advances <see cref="Time"/>.
+        /// </summary>
+        protected void UseFakeTime()
+        {
+            Time = new FakeTimeProvider(FakeStart);
+            Messages.Dispose();
+            Messages = new InMemoryMessages(Time);
+        }
+
         protected void Build(Action<IServiceCollection> configureServices = null, bool startWorkers = true)
         {
             var services = new ServiceCollection();
@@ -48,6 +69,8 @@ namespace MassiveJobs.Core.Tests
                 .WithDefaultImplementations(Settings)
                 .WithJobsFromAssembly(typeof(InMemoryTestBase).Assembly)
                 .WithInMemoryBroker(Messages);
+
+            if (Time != null) services.AddSingleton<TimeProvider>(Time);
 
             configureServices?.Invoke(services);
 

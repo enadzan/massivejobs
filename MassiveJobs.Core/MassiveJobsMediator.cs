@@ -125,6 +125,8 @@ namespace MassiveJobs.Core
             }
         }
 
+        public TimeProvider TimeProvider => ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+
         public Task StartAsync(CancellationToken cancellationToken = default) => Workers.StartAsync(cancellationToken);
 
         public Task StopAsync(CancellationToken cancellationToken = default) => Workers.StopAsync(cancellationToken);

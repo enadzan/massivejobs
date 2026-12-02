@@ -59,7 +59,13 @@ In 1.0:
   its own receiver.
 - **Broker transactions removed:** `IBrokerTransaction`, `IMessageReceiver.BeginTransaction` and the job `UseTransaction`
   property. They only existed for the SQL Server broker.
-- **`IJobPublisher`** gained `PublishAsync`. Custom implementations must add it.
+- **`IJobPublisher`** gained `PublishAsync` and a `TimeProvider` property (the clock relative run times and retries are
+  measured with). Custom implementations must add both.
+- **Time comes from `TimeProvider`.** The library reads the clock and waits only through the `TimeProvider` in DI
+  (`TimeProvider.System` unless the app registers one). `RetryTimeGenerator.GetNextRetryTime` takes the time to count
+  from. `JobInfo.For(args, TimeSpan runIn, …)` was removed: use the `DateTime runAtUtc` overload, or the publisher's
+  `runIn` extension methods (they use the publisher's clock). `InMemoryMessages` takes an optional `TimeProvider`.
+  RabbitMQ delivers delayed messages by its own clock.
 - **`IJobRunner`** is now `Task RunJobAsync(JobInfo, IServiceScope, CancellationToken)`. It runs the job and throws on failure;
   rescheduling and acknowledging moved to the workers.
 - **`IWorkerCoordinator`** gained `StartAsync`/`StopAsync`. The workers (`Worker`, `WorkerImmediate`, `WorkerScheduled`,
@@ -103,6 +109,9 @@ In 1.0:
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.
+- `TimeProvider` support: register a `FakeTimeProvider` (Microsoft.Extensions.TimeProvider.Testing) to test scheduled
+  jobs, retries, periodic jobs and timeouts without waiting, on the in-memory broker. netstandard2.0 gets it from
+  `Microsoft.Bcl.TimeProvider`.
 - Rolling deploys with new jobs: a worker that receives a job tag it doesn't know delays the message (5 s, growing to
   1 min) for an app that knows it, and moves it to the failed queue after `MassiveJobsSettings.UnknownJobTimeout`
   (default 30 min). A periodic run with an unknown tag is dropped, like a run of an undefined periodic job.

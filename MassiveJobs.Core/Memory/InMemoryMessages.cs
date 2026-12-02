@@ -13,11 +13,18 @@ namespace MassiveJobs.Core.Memory
     {
         private readonly Dictionary<string, InMemoryQueue> _queues = new Dictionary<string, InMemoryQueue>();
         private readonly CancellationTokenSource _disposedSource = new CancellationTokenSource();
+        private readonly TimeProvider _timeProvider;
 
         // Like RabbitMQ: a message keeps its place in the queue when it's requeued, but each delivery gets a new tag. A
         // redelivered message must not reuse its old tag: a receiver's multiple ack would cover it before it was read.
         private ulong _lastPosition;
         private ulong _lastDeliveryTag;
+
+        /// <param name="timeProvider">The clock of the delayed deliveries; the system clock if null. Tests pass a fake one.</param>
+        public InMemoryMessages(TimeProvider timeProvider = null)
+        {
+            _timeProvider = timeProvider ?? TimeProvider.System;
+        }
 
         internal void EnsureQueues(MassiveJobsSettings settings)
         {
@@ -50,7 +57,7 @@ namespace MassiveJobs.Core.Memory
                 var queue = GetQueue(routingKey);
                 if (maxQueueLength > 0 && queue.Ready.Count + queue.Delayed >= maxQueueLength) throw new InvalidOperationException($"Queue {routingKey} is full!");
 
-                var delay = rawMessage.DeliverAtUtc.HasValue ? rawMessage.DeliverAtUtc.Value - DateTime.UtcNow : TimeSpan.Zero;
+                var delay = rawMessage.DeliverAtUtc.HasValue ? rawMessage.DeliverAtUtc.Value - _timeProvider.UtcNow() : TimeSpan.Zero;
                 if (delay > TimeSpan.Zero)
                 {
                     queue.Delayed++;
@@ -79,7 +86,7 @@ namespace MassiveJobs.Core.Memory
                 while (delay > TimeSpan.Zero)
                 {
                     var step = delay < maxStep ? delay : maxStep;
-                    await Task.Delay(step, _disposedSource.Token).ConfigureAwait(false);
+                    await _timeProvider.DelayAsync(step, _disposedSource.Token).ConfigureAwait(false);
                     delay -= step;
                 }
             }
@@ -119,6 +126,17 @@ namespace MassiveJobs.Core.Memory
             lock (_queues)
             {
                 return GetQueue(queueName).Count;
+            }
+        }
+
+        /// <summary>
+        /// Messages of a queue that wait for their delivery time.
+        /// </summary>
+        internal int GetDelayedCount(string queueName)
+        {
+            lock (_queues)
+            {
+                return GetQueue(queueName).Delayed;
             }
         }
 

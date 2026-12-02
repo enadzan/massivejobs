@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using MassiveJobs.Core.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 using static MassiveJobs.Core.Tests.TestUtilities;
 
@@ -25,16 +26,20 @@ namespace MassiveJobs.Core.Tests
 
         private InMemoryMessages _messages;
         private Counter _counter;
+        private FakeTimeProvider _time;
 
         [TestInitialize]
         public void TestInit()
         {
             _counter = new Counter();
-            _messages = new InMemoryMessages();
+            LongRunningJobAsync.Started = 0;
+            _time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
+            _messages = new InMemoryMessages(_time);
 
             var serviceCollection = new ServiceCollection();
 
             serviceCollection.AddSingleton(_counter);
+            serviceCollection.AddSingleton<TimeProvider>(_time);
             serviceCollection.AddLogging();
 
             JobsBuilder.Configure(serviceCollection)
@@ -49,6 +54,17 @@ namespace MassiveJobs.Core.Tests
         {
             JobsBuilder.DisposeJobs();
             _messages.Dispose();
+        }
+
+        private int DelayedCount()
+        {
+            var count = 0;
+            for (var i = 0; i < _settings.ImmediateWorkersCount; i++)
+            {
+                count += _messages.GetDelayedCount(string.Format(_settings.ImmediateQueueNameTemplate, i));
+            }
+
+            return count;
         }
 
         private void CancelWorkers()
@@ -72,9 +88,11 @@ namespace MassiveJobs.Core.Tests
             MockJobInc.Publish(true, TimeSpan.FromSeconds(2));
             MockJobInc.Publish(true, TimeSpan.FromSeconds(2));
 
-            Thread.Sleep(1000);
+            _time.Advance(TimeSpan.FromMilliseconds(1999));
+            Assert.AreEqual(2, DelayedCount(), "not delivered before they're due");
             Assert.AreEqual(0, _counter.Value);
 
+            _time.Advance(TimeSpan.FromMilliseconds(1));
             WaitFor(() => _counter.Value == 2, 3000);
             Assert.AreEqual(2, _counter.Value);
         }
@@ -155,10 +173,14 @@ namespace MassiveJobs.Core.Tests
         public void TestPublishWithTimeoutDefault()
         {
             LongRunningJobAsync.Publish(6000);
+            WaitFor(() => LongRunningJobAsync.Started == 1, 2000);
 
-            Thread.Sleep(7000);
+            // The default timeout (5 s) cancels the job's token; the job stops and is retried later.
+            _time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(() => DelayedCount() == 1 && _messages.GetCount() == 1, 2000);
 
             Assert.AreEqual(0, _counter.Value);
+            Assert.AreEqual(1, DelayedCount(), "the retry waits");
             Assert.AreEqual(1, _messages.GetCount());
         }
 
@@ -166,10 +188,18 @@ namespace MassiveJobs.Core.Tests
         public void TestPublishWithTimeoutCustom()
         {
             LongRunningJobAsync.Publish(2000, 1000);
+            WaitFor(() => LongRunningJobAsync.Started == 1, 2000);
 
-            Thread.Sleep(3000);
+            // The fake clock cancels the token inside Advance.
+            _time.Advance(TimeSpan.FromMilliseconds(999));
+            Assert.IsFalse(LongRunningJobAsync.Token.IsCancellationRequested, "not timed out yet");
+
+            _time.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.IsTrue(LongRunningJobAsync.Token.IsCancellationRequested, "timed out after 1000 ms");
+            WaitFor(() => DelayedCount() == 1 && _messages.GetCount() == 1, 2000);
 
             Assert.AreEqual(0, _counter.Value);
+            Assert.AreEqual(1, DelayedCount(), "the retry waits");
             Assert.AreEqual(1, _messages.GetCount());
         }
         
@@ -269,16 +299,23 @@ namespace MassiveJobs.Core.Tests
 
         private class LongRunningJobAsync: JobAsync<LongRunningJobAsync, int>
         {
-            private readonly Counter _counter;
+            public static int Started;
+            public static CancellationToken Token;
 
-            public LongRunningJobAsync(Counter counter)
+            private readonly Counter _counter;
+            private readonly TimeProvider _time;
+
+            public LongRunningJobAsync(Counter counter, TimeProvider time)
             {
                 _counter = counter;
+                _time = time;
             }
 
             public override async Task Perform(int delayMs, CancellationToken cancellationToken)
             {
-                await Task.Delay(delayMs, cancellationToken);
+                Token = cancellationToken;
+                Interlocked.Increment(ref Started);
+                await _time.DelayAsync(TimeSpan.FromMilliseconds(delayMs), cancellationToken);
                 Interlocked.Increment(ref _counter.Value);
             }
         }

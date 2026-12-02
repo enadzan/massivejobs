@@ -33,7 +33,7 @@ namespace MassiveJobs.Core
         {
             if (JobBatch.IsActive)
             {
-                JobBatch.Add(JobInfo.For<TJob, TArgs>(args, runIn, null, timeoutMs));
+                JobBatch.Add(JobInfo.For<TJob, TArgs>(args, publisher.TimeProvider.UtcNow().Add(runIn), null, timeoutMs));
                 return;
             }
 
