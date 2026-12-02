@@ -39,8 +39,10 @@ namespace MassiveJobs.Core
             var timeoutMs = jobInfo.TimeoutMs ?? DefaultJobTimeoutMs;
             var abandoned = false;
 
-            using (var timeoutSource = _timeProvider.CreateTimeoutSource(TimeSpan.FromMilliseconds(timeoutMs)))
-            using (var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
+            // The job's token: cancelled at the timeout, or with cancellationToken (one source and one registration, not a
+            // timeout source and a linked one).
+            using (var jobSource = _timeProvider.CreateTimeoutSource(TimeSpan.FromMilliseconds(timeoutMs)))
+            using (cancellationToken.Register(CancelSource, jobSource))
             // An explicit timeout is enforced (H2): a job that ignores its cancellation token is abandoned and counts as
             // failed, so it doesn't block a worker slot forever. The job's task keeps running in the background; only
             // cooperative cancellation actually stops it. The grace period (so a job that honours cancellation right at
@@ -54,7 +56,7 @@ namespace MassiveJobs.Core
                     ? _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), abandonSource.Token)
                     : null;
 
-                var task = Invoke(registration.Invoker, job, jobInfo.Args, linkedSource.Token);
+                var task = Invoke(registration.Invoker, job, jobInfo.Args, jobSource.Token);
 
                 try
                 {
@@ -76,7 +78,7 @@ namespace MassiveJobs.Core
 
                     await task.ConfigureAwait(false);
                 }
-                catch (OperationCanceledException ex) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException ex) when (jobSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
                     throw new TimeoutException($"Job {jobInfo.JobType} timed out after {timeoutMs} ms.", ex);
                 }
@@ -91,6 +93,8 @@ namespace MassiveJobs.Core
                 }
             }
         }
+
+        private static readonly Action<object?> CancelSource = source => ((CancellationTokenSource)source!).Cancel();
 
         private static Task Invoke(JobInvoker invoker, object job, object? args, CancellationToken cancellationToken)
         {

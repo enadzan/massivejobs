@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -47,6 +47,22 @@ namespace MassiveJobs.Core.Tests
 
             read = serializer.Deserialize(serializer.Serialize(JobInfo.For<IntJob, int>(7)), typeof(IntJob), typeof(int));
             Assert.AreEqual(7, read.Args);
+        }
+
+        [TestMethod]
+        public void A_failed_or_large_serialization_does_not_affect_the_next_one()
+        {
+            var serializer = new DefaultSerializer(SerializerTestsJsonContext.Default);
+            var expected = Encoding.UTF8.GetString(serializer.Serialize(JobInfo.For<IntJob, int>(7)));
+
+            // No metadata for MissingArgs: throws midway through the envelope.
+            Assert.ThrowsExactly<NotSupportedException>(() => serializer.Serialize(JobInfo.For<MissingArgsJob, MissingArgs>(new MissingArgs())));
+            Assert.AreEqual(expected, Encoding.UTF8.GetString(serializer.Serialize(JobInfo.For<IntJob, int>(7))));
+
+            // Larger than the buffer that's kept for the thread.
+            var large = serializer.Serialize(JobInfo.For<StringJob, string>(new string('x', 200_000)));
+            Assert.IsTrue(large.Length > 200_000);
+            Assert.AreEqual(expected, Encoding.UTF8.GetString(serializer.Serialize(JobInfo.For<IntJob, int>(7))));
         }
 
         [TestMethod]

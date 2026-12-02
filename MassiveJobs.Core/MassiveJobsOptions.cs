@@ -69,6 +69,56 @@ namespace MassiveJobs.Core
         /// </summary>
         public string FailedQueueName => NamePrefix + "massivejobs.failed";
 
+        private QueueNames? _queueNames;
+
+        /// <summary>
+        /// The queue names, formatted once: publishing reads them for every job. Formatted again if the prefix or a count
+        /// changes.
+        /// </summary>
+        internal QueueNames Names
+        {
+            get
+            {
+                var names = _queueNames;
+                if (names == null || !names.IsFor(this)) _queueNames = names = new QueueNames(this);
+                return names;
+            }
+        }
+
+        internal sealed class QueueNames
+        {
+            public QueueNames(MassiveJobsOptions options)
+            {
+                Prefix = options.NamePrefix;
+                Immediate = Format(options.ImmediateQueueNameTemplate, options.ImmediateWorkersCount);
+                LongRunning = Format(options.LongRunningQueueNameTemplate, options.LongRunningWorkersCount);
+                Periodic = options.PeriodicQueueName;
+                Failed = options.FailedQueueName;
+            }
+
+            public string Prefix { get; }
+
+            public string[] Immediate { get; }
+
+            public string[] LongRunning { get; }
+
+            public string Periodic { get; }
+
+            public string Failed { get; }
+
+            public bool IsFor(MassiveJobsOptions options)
+                => ReferenceEquals(Prefix, options.NamePrefix)
+                   && Immediate.Length == Math.Max(0, options.ImmediateWorkersCount)
+                   && LongRunning.Length == Math.Max(0, options.LongRunningWorkersCount);
+
+            private static string[] Format(string template, int count)
+            {
+                var names = new string[Math.Max(0, count)];
+                for (var i = 0; i < names.Length; i++) names[i] = string.Format(template, i);
+                return names;
+            }
+        }
+
         /// <summary>
         /// The most messages a queue holds (RabbitMQ <c>x-max-length</c>); publishing to a full queue fails.
         /// <see cref="QueueLength.NoLimit"/> for no limit.
