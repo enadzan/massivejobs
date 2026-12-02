@@ -241,7 +241,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         // ReSharper disable ClassNeverInstantiated.Local
-        private class MockJob: Job<MockJob>
+        internal class MockJob: Job<MockJob>
         {
             private readonly Counter _counter;
 
@@ -257,7 +257,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class MockJobInc: Job<MockJobInc, bool>
+        internal class MockJobInc: Job<MockJobInc, bool>
         {
             private readonly Counter _counter;
 
@@ -273,7 +273,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class MockJobFailed: Job<MockJobFailed, bool>
+        internal class MockJobFailed: Job<MockJobFailed, bool>
         {
             public static bool ShouldFail { get; set; } = true;
 
@@ -286,7 +286,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class MockAsyncJobFailed: JobAsync<MockAsyncJobFailed>
+        internal class MockAsyncJobFailed: JobAsync<MockAsyncJobFailed>
         {
             public override async Task Perform(CancellationToken cancellationToken)
             {
@@ -296,7 +296,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class MockAsyncJobCanceled: JobAsync<MockAsyncJobCanceled>
+        internal class MockAsyncJobCanceled: JobAsync<MockAsyncJobCanceled>
         {
             public override async Task Perform(CancellationToken cancellationToken)
             {
@@ -305,7 +305,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class LongRunningJobAsync: JobAsync<LongRunningJobAsync, int>
+        internal class LongRunningJobAsync: JobAsync<LongRunningJobAsync, int>
         {
             public static int Started;
             public static CancellationToken Token;

@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MassiveJobs.Core\MassiveJobs.Core.csproj" />
+    <!-- MassiveJobs.Core's source generator; apps get it from the MassiveJobs.Core package. -->
+    <ProjectReference Include="..\MassiveJobs.Core.Generators\MassiveJobs.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

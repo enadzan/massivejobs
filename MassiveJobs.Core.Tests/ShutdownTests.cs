@@ -172,7 +172,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         // ReSharper disable once ClassNeverInstantiated.Local
-        private class ShutdownJob : JobAsync<ShutdownJob, string>
+        internal class ShutdownJob : JobAsync<ShutdownJob, string>
         {
             public const string Honour = "honour";
             public const string Ignore = "ignore";

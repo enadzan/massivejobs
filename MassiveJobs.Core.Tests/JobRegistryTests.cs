@@ -21,34 +21,34 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Tag_is_the_explicit_tag_else_the_attribute_else_the_full_name()
         {
-            Assert.AreEqual("explicit", JobRegistration.Create(typeof(TaggedJob), "explicit").Tag);
-            Assert.AreEqual("tagged", JobRegistration.Create(typeof(TaggedJob)).Tag);
-            Assert.AreEqual(typeof(UntaggedJob).FullName, JobRegistration.Create(typeof(UntaggedJob)).Tag);
+            Assert.AreEqual("explicit", JobRegistration.Create<TaggedJob>("explicit").Tag);
+            Assert.AreEqual("tagged", JobRegistration.Create<TaggedJob>().Tag);
+            Assert.AreEqual(typeof(UntaggedJob).FullName, JobRegistration.Create<UntaggedJob>().Tag);
         }
 
         [TestMethod]
         public void Args_type_comes_from_the_job()
         {
-            Assert.AreEqual(typeof(int), JobRegistration.Create(typeof(TaggedJob)).ArgsType);
-            Assert.AreEqual(typeof(VoidArgs), JobRegistration.Create(typeof(UntaggedJob)).ArgsType);
-            Assert.AreEqual(typeof(string), JobRegistration.Create(typeof(PlainJob)).ArgsType);
-            Assert.AreEqual(typeof(VoidArgs), JobRegistration.Create(typeof(PlainVoidJob)).ArgsType);
+            Assert.AreEqual(typeof(int), JobRegistration.Create<TaggedJob>().ArgsType);
+            Assert.AreEqual(typeof(VoidArgs), JobRegistration.Create<UntaggedJob>().ArgsType);
+            Assert.AreEqual(typeof(string), JobRegistration.Create<PlainJob>().ArgsType);
+            Assert.AreEqual(typeof(VoidArgs), JobRegistration.Create<PlainVoidJob>().ArgsType);
         }
 
         [TestMethod]
         public void A_class_with_several_perform_methods_needs_the_args_type()
         {
-            Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create(typeof(TwoPerformsJob)));
-            Assert.AreEqual(typeof(long), JobRegistration.Create(typeof(TwoPerformsJob), argsType: typeof(long)).ArgsType);
+            // Without the args type it doesn't compile (MJ0002, GeneratorTests).
+            Assert.AreEqual(typeof(long), JobRegistration.Create<TwoPerformsJob, long>().ArgsType);
+            Assert.AreEqual(typeof(int), JobRegistration.Create<TwoPerformsJob, int>().ArgsType);
         }
 
         [TestMethod]
         public void A_type_that_cannot_be_a_job_is_refused()
         {
-            Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create(typeof(AbstractJob)));
-            Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create(typeof(GenericJob<>)));
-            Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create(typeof(NotAJob)));
-            Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create(typeof(TaggedJob), " "));
+            Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create<AbstractJob>());
+            // A class that isn't a job doesn't compile (MJ0001, GeneratorTests).
+            Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create<TaggedJob>(" "));
         }
 
         [TestMethod]
@@ -56,27 +56,27 @@ namespace MassiveJobs.Core.Tests
         {
             Assert.ThrowsExactly<InvalidOperationException>(() => new JobRegistry(new[]
             {
-                JobRegistration.Create(typeof(TaggedJob), "same"), JobRegistration.Create(typeof(UntaggedJob), "same")
+                JobRegistration.Create<TaggedJob>("same"), JobRegistration.Create<UntaggedJob>("same")
             }));
 
             Assert.ThrowsExactly<InvalidOperationException>(() => new JobRegistry(new[]
             {
-                JobRegistration.Create(typeof(TaggedJob), "one"), JobRegistration.Create(typeof(TaggedJob), "two")
+                JobRegistration.Create<TaggedJob>("one"), JobRegistration.Create<TaggedJob>("two")
             }));
 
             // The same registration twice is fine (e.g. a job registered and also used by a periodic definition).
-            var registry = new JobRegistry(new[] { JobRegistration.Create(typeof(TaggedJob)), JobRegistration.Create(typeof(TaggedJob)) });
+            var registry = new JobRegistry(new[] { JobRegistration.Create<TaggedJob>(), JobRegistration.Create<TaggedJob>() });
             Assert.AreEqual(1, registry.Registrations.Count);
         }
 
         [TestMethod]
         public void Publishing_an_unregistered_job_throws()
         {
-            var registry = new JobRegistry(new[] { JobRegistration.Create(typeof(TaggedJob)) });
+            var registry = new JobRegistry(new[] { JobRegistration.Create<TaggedJob>() });
 
-            Assert.AreEqual("tagged", registry.GetForPublishing(JobInfo.For<TaggedJob, int>(1)).Tag);
-            Assert.ThrowsExactly<InvalidOperationException>(() => registry.GetForPublishing(JobInfo.For<UntaggedJob, VoidArgs>(null)));
-            Assert.ThrowsExactly<InvalidOperationException>(() => registry.GetForPublishing(JobInfo.For<TaggedJob, long>(1)), "other args");
+            Assert.AreEqual("tagged", registry.GetRegistration(JobInfo.For<TaggedJob, int>(1)).Tag);
+            Assert.ThrowsExactly<InvalidOperationException>(() => registry.GetRegistration(JobInfo.For<UntaggedJob, VoidArgs>(null)));
+            Assert.ThrowsExactly<InvalidOperationException>(() => registry.GetRegistration(JobInfo.For<TaggedJob, long>(1)), "other args");
         }
 
         [TestMethod]
@@ -161,15 +161,5 @@ namespace MassiveJobs.Core.Tests
         {
         }
 
-        public class GenericJob<T> : Job<GenericJob<T>, T>
-        {
-            public override void Perform(T args)
-            {
-            }
-        }
-
-        public class NotAJob
-        {
-        }
     }
 }

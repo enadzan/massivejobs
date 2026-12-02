@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
 
+using MassiveJobs.Core.Serialization;
+
 namespace MassiveJobs.Core
 {
     /// <summary>
@@ -41,9 +43,16 @@ namespace MassiveJobs.Core
             if (serviceProvider == null) throw new ArgumentNullException(nameof(serviceProvider));
 
             // Fail at startup, not at the first publish: invalid options (OptionsValidationException), a bad registration
-            // (duplicate tag, a type that can't be a job), no broker, or invalid broker options.
+            // (duplicate tag, a type that can't be a job), arguments that can't be serialized, no broker, or invalid
+            // broker options.
             serviceProvider.GetRequiredService<MassiveJobsOptions>();
-            serviceProvider.GetRequiredService<JobRegistry>();
+            var jobs = serviceProvider.GetRequiredService<JobRegistry>();
+
+            if (serviceProvider.GetRequiredService<IJobSerializer>() is DefaultSerializer serializer)
+            {
+                foreach (var registration in jobs.Registrations) serializer.CheckArgsType(registration.ArgsType);
+            }
+
             serviceProvider.GetRequiredService<PeriodicJobRegistry>();
 
             if (serviceProvider.GetService<IMessagePublisher>() == null || serviceProvider.GetService<IMessageConsumer>() == null)

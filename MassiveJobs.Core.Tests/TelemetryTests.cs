@@ -224,7 +224,7 @@ namespace MassiveJobs.Core.Tests
 
         // ReSharper disable once ClassNeverInstantiated.Local
         [JobTag("traced")]
-        private class TracedJob : JobAsync<TracedJob, string>
+        internal class TracedJob : JobAsync<TracedJob, string>
         {
             public static ConcurrentQueue<string> ActivityIds = new ConcurrentQueue<string>();
             public static int Started;

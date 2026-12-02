@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <!-- The test frameworks without net481: the drain compares commits, one framework at a time is enough -->
-    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>$(NetTestTargetFrameworks)</TargetFrameworks>
     <IsPackable>false</IsPackable>
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MassiveJobs.RabbitMqBroker\MassiveJobs.RabbitMqBroker.csproj" />
+    <!-- MassiveJobs.Core's source generator; apps get it from the MassiveJobs.Core package. -->
+    <ProjectReference Include="..\MassiveJobs.Core.Generators\MassiveJobs.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

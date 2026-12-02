@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(NetTestTargetFrameworks)</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="MSTest.TestAdapter" />
+    <PackageReference Include="MSTest.TestFramework" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Core: the assembly the test code compiles against. The generator: run in-process by the tests. -->
+    <ProjectReference Include="..\MassiveJobs.Core\MassiveJobs.Core.csproj" />
+    <ProjectReference Include="..\MassiveJobs.Core.Generators\MassiveJobs.Core.Generators.csproj" />
+  </ItemGroup>
+
+</Project>

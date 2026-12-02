@@ -57,7 +57,7 @@ namespace MassiveJobs.RabbitMqBroker
                 AutomaticRecoveryEnabled = false,
                 TopologyRecoveryEnabled = false,
                 RequestedHeartbeat = TimeSpan.FromSeconds(10),
-                ClientProvidedName = $"MassiveJobs.NET/{GetEntryFileName()}"
+                ClientProvidedName = $"MassiveJobs.NET/{GetEntryName()}"
             };
 
             var uri = options.GetUri();
@@ -252,18 +252,9 @@ namespace MassiveJobs.RabbitMqBroker
         /// </summary>
         private protected virtual Task OnDisposingAsync() => Task.CompletedTask;
 
-        private static string GetEntryFileName()
-        {
-            try
-            {
-                var location = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? "unknown";
-                return Path.GetFileName(location);
-            }
-            catch
-            {
-                return "unknown";
-            }
-        }
+        // The app's name, e.g. "MassiveJobs.NET/MyApp" in the management UI. Not Assembly.Location: it's empty in single-file
+        // and Native AOT apps.
+        private static string GetEntryName() => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "unknown";
 
         /// <summary>
         /// Declares the exchange and the queues. All queues are quorum queues: replicated, and they deliver messages at

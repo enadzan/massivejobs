@@ -33,11 +33,13 @@ the drain benchmark.
 |---|---|---|
 | Libraries | `net11.0;net10.0;netstandard2.0` | `netstandard2.0` serves .NET Framework 4.6.2+ and net8/net9 apps |
 | Tests | `net11.0;net10.0`, plus `net481` on Windows | net481 runs the `netstandard2.0` asset on .NET Framework |
+| Generator tests, benchmark, AOT smoke | `net11.0;net10.0` | `NetTestTargetFrameworks`: need .NET |
+| Source generator | `netstandard2.0` | What Roslyn loads; Microsoft.CodeAnalysis.CSharp 4.8 (pinned: newer wouldn't load in older compilers) |
 
-Both lists are defined once in `Directory.Build.props` (`LibraryTargetFrameworks`, `TestTargetFrameworks`).
+The lists are defined once in `Directory.Build.props` (`LibraryTargetFrameworks`, `TestTargetFrameworks`, `NetTestTargetFrameworks`).
 Code that needs APIs missing from `netstandard2.0` must use `#if NET` or a polyfill package (added only when it's actually used).
 The libraries have nullable reference types enabled (`Directory.Build.props`; the tests and benchmark don't). Annotate
-what can be null rather than suppress with `!`; the nullable attributes netstandard2.0 lacks go in `NullableAttributes.cs`
+what can be null rather than suppress with `!`; the nullable and trimming attributes netstandard2.0 lacks go in `CodeAnalysisAttributes.cs`
 (internal, `#if !NET`), and `string.IsNullOrEmpty` doesn't narrow there (test for null explicitly).
 Microsoft.Extensions.* packages use 10.0.x for `netstandard2.0`/`net10.0` and 11.0.x for `net11.0`.
 On net11.0 the `*.Abstractions` packages and System.Text.Json are part of Microsoft.NETCore.App, so NuGet prunes them
@@ -49,9 +51,12 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 |---|---|
 | `MassiveJobs.Core/` | Core package: `AddMassiveJobs` + `MassiveJobsBuilder` + the hosted service, job API (`Job<TJob,TArgs>`, `JobAsync<…>`, `JobBatch`), publisher, workers, serializers, cron, in-memory broker |
 | `MassiveJobs.Core/Cron/` | Self-contained cron parser (`CronSequenceGenerator`, Spring-style 6-field with seconds) |
-| `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementation `DefaultSerializer` (System.Text.Json, the only wire format since 1.0) |
+| `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementation `DefaultSerializer` (System.Text.Json, the only wire format since 1.0; the arguments through `MassiveJobsOptions.JsonTypeInfoResolver`) |
 | `MassiveJobs.Core/Memory/` | In-memory broker (`InMemoryMessages`, publisher/consumer/receiver) |
-| `MassiveJobs.Core/ReflectionUtilities/` | Cached reflection for job constructors and `Perform` methods |
+| `MassiveJobs.Core/Generated/` | What the generated code calls (`GeneratedJobsAttribute`, `IGeneratedJobs`, `GeneratedJobsCollector`, `[JobTypeArgument]`) and `GeneratedJobRegistry`, which reads it |
+| `MassiveJobs.Core.Generators/` | The source generator (`JobsGenerator`, diagnostics MJ0001–MJ0006), packed into the Core package as its analyzer |
+| `MassiveJobs.Core.Generators.Tests/` | MSTest 4: runs the generator on test code with `CSharpGeneratorDriver` and compiles the result |
+| `MassiveJobs.AotSmoke/` | Runs both kinds of jobs with a `JsonSerializerContext`; CI publishes it with Native AOT (warnings are errors) and runs it |
 | `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport and `UseRabbitMq` (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4) |
 | `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages of the 1.0 wire format |
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
@@ -72,6 +77,7 @@ Needs SDK 11 (installed on the dev box: SDKs 10.0.x and 11.0.x; runtimes 8, 9, 1
 dotnet build MassiveJobs.slnx                     # no warnings expected
 dotnet test MassiveJobs.Core.Tests                # net11.0 and net10.0 (plus net481 on Windows)
 dotnet test MassiveJobs.Core.Tests -f net10.0     # one TFM
+dotnet test MassiveJobs.Core.Generators.Tests     # the generator's diagnostics and output
 dotnet pack MassiveJobs.slnx -c Release -o artifacts
 
 # Same as CI: warnings become errors and ContinuousIntegrationBuild is on
@@ -86,12 +92,18 @@ docker rm -f mj-rabbit
 # Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsOptions.BatchSize
 dotnet build MassiveJobs.Benchmarks -c Release
 dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll drain --jobs 20000 --runs 3 --rabbitmq
+
+# Trim analysis of the libraries and the generated code: must not warn, and the app prints OK. Native AOT needs a C
+# toolchain (clang), which this dev box lacks: CI publishes it with AOT. Not -p:PublishTrimmed: that reaches the
+# referenced projects' netstandard2.0 builds, which can't be trimmed.
+dotnet publish MassiveJobs.AotSmoke -c Release -f net10.0 -p:SmokeTrimmedOnly=true -o artifacts/aot-smoke && artifacts/aot-smoke/MassiveJobs.AotSmoke
 ```
 
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 115/115 on net10.0 and net11.0, about 9 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 121/121 on net10.0 and net11.0, about 10 s per TFM.
+`MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
@@ -99,7 +111,10 @@ it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until 
 Testing notes:
 - New in-memory tests derive from `InMemoryTestBase` (one worker of each kind, `Build(configureServices)`; define periodic
   jobs inside it with the internal `services.AddMassiveJobs().WithPeriodicJob(PeriodicJobDefinition)`, or with `[PeriodicJob]` on a plain
-  class registered by `WithJob`: a `Job`-derived class with the attribute would be found by every test's assembly scan). `PeriodicJobRegistry` is internal (visible to
+  class registered by `WithJob`: a `Job`-derived class with the attribute would be found by every test's assembly scan).
+  Job classes in tests are internal or public, never private: generated code can't name a private nested class
+  (`WithJobsFromAssembly` skips it with warning MJ0005, `WithJob` of a private plain class is error MJ0006).
+  A case that doesn't compile (a class that isn't a job, an ambiguous `Perform`) is a test in `MassiveJobs.Core.Generators.Tests`. `PeriodicJobRegistry` is internal (visible to
   the tests) so a test can build run messages of other definitions or versions. The test setups register every job in the
   test assembly (`WithJobsFromAssembly`); a job that stands for "a newer version's job" must not be found by the scan, so
   make it a plain class with a `Perform` method (not derived from `Job`) and register it with `WithJob` where needed.
@@ -125,7 +140,8 @@ Setup: `services.AddMassiveJobs(o => …)` registers the options (`IOptions<Mass
 singleton the library's classes take is its `Value`), the default services (`TryAdd`, so an app or test can replace them),
 and `MassiveJobsHostedService`. `MassiveJobsBuilder` registers jobs and the broker (`UseInMemoryBroker`, `UseRabbitMq`).
 `MassiveJobsMediator.Initialize(provider)` (the hosted service calls it at start) resolves the options, both registries and
-the broker, so every configuration error surfaces there; then it sets the static mediator. Without a host, tests and apps
+the broker, and checks that the serializer has metadata for every registered job's arguments, so every configuration error
+surfaces there; then it sets the static mediator. Without a host, tests and apps
 call it themselves (`TestUtilities.StartJobs`).
 
 Publish path:
@@ -174,9 +190,27 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     for the id (copies). Otherwise publishes the job + the next run (delayed) in one call, then acks.
   PeriodicSeeder (every app with workers and periodic definitions): publishes the next run of each defined periodic job at start, then every
     PeriodicSeedInterval (1 min) when the next run time changed. Restores chains dropped during a deployment.
-  DefaultJobRunner: ActivatorUtilities.CreateInstance in the job's scope, sync Perform runs via Task.Run, async awaited,
+  DefaultJobRunner: the job's JobRegistration creates it (ActivatorUtilities.CreateInstance<TJob>) in the job's scope and
+    calls Perform through its JobInvoker (see Jobs without reflection); sync Perform runs via Task.Run, async awaited,
     explicit TimeoutMs enforced (abandoned after timeout + 1 s, counts as failed), job disposed afterwards (IDisposable/IAsyncDisposable).
 ```
+
+Jobs without reflection (source generator): `MassiveJobs.Core.Generators` runs in every project that references Core
+and writes one class, `MassiveJobsGenerated.Jobs_{assembly}` (an `IGeneratedJobs`, found through the assembly's
+`[GeneratedJobs]` attribute by `GeneratedJobRegistry`, once per assembly):
+- `jobs.Job<T>()` for each concrete, non-generic class derived from `Job`/`JobAsync` that generated code can name: the
+  list `WithJobsFromAssembly` registers. Such a job runs through its base class (internal `IJobPerformer`, implemented
+  explicitly by `JobAsync<…>`; the sync `Job<…>` runs its `Perform` inside that override, inline).
+- `jobs.PlainJob<T, TArgs>(isAsync, invoker)` for each plain class (a public `Perform`: `()`, `(CancellationToken)`,
+  `(TArgs)`, `(TArgs, CancellationToken)`; void, `Task` or `ValueTask`) passed as a type argument marked `[JobTypeArgument]`:
+  `WithJob<T>()`, `WithJob<T, TArgs>()` and the tests' `PeriodicJobDefinition.For`. A marked type parameter passes the
+  job on to its own callers; an unmarked one is error MJ0004. `JobRegistration.Create<T>` finds the invoker in T's assembly,
+  else in any loaded one (the call site can be in another assembly than the job).
+- The generated code compiles as C# 7.3 (.NET Framework projects): no `!`, `static` lambdas, `#nullable` or module
+  initializers. `GeneratorTests.The_generated_code_compiles_as_csharp_7_3` checks it.
+Job arguments are (de)serialized with System.Text.Json metadata: `MassiveJobsOptions.JsonTypeInfoResolver` (an app's
+`JsonSerializerContext`), else reflection where it's enabled; primitives and strings need none. `DefaultSerializer` writes
+and reads the envelope with `Utf8JsonWriter`/`Utf8JsonReader`. Both libraries are `IsAotCompatible` on .NET.
 
 Time: every clock read and wait goes through the `TimeProvider` in DI (`TimeProvider.System` unless the app registers one):
 `runIn` and retry times (`IJobPublisher.TimeProvider`), job timeouts, ack batching, restart backoff, unknown-tag delays, the
@@ -242,6 +276,11 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
    The last published version is 0.45.1 (July 2021). `master` contains unreleased breaking changes since then.
 9. License is **LGPL-3.0-only**. Don't paste in code under incompatible licenses.
+10. **No reflection over job types, no trim or AOT warnings.** Jobs are found and invoked by generated code; don't add
+   `GetTypes`, `GetMethod`, `MakeGenericType`, `Activator.CreateInstance(type)` or similar in the libraries. A generic
+   parameter that ends up in `ActivatorUtilities.CreateInstance<T>` carries `[DynamicallyAccessedMembers(PublicConstructors)]`;
+   one that names a job carries `[JobTypeArgument]` (and its arguments type `[JobArgsTypeArgument]`). The libraries build
+   with the trim/AOT analyzers on (`IsAotCompatible`); `MassiveJobs.AotSmoke` checks the whole graph.
 
 ## Known hazards (read before touching these areas)
 

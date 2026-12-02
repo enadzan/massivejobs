@@ -284,7 +284,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         // ReSharper disable ClassNeverInstantiated.Local
-        private class CountingJob : Job<CountingJob>
+        internal class CountingJob : Job<CountingJob>
         {
             private readonly Counter _counter;
 
@@ -299,14 +299,14 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class ArgsJob : Job<ArgsJob, int>
+        internal class ArgsJob : Job<ArgsJob, int>
         {
             public override void Perform(int args)
             {
             }
         }
 
-        private class FailingJob : Job<FailingJob>
+        internal class FailingJob : Job<FailingJob>
         {
             public override void Perform()
             {

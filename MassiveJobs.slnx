@@ -15,12 +15,15 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="MassiveJobs.Core/MassiveJobs.Core.csproj" />
+    <Project Path="MassiveJobs.Core.Generators/MassiveJobs.Core.Generators.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker/MassiveJobs.RabbitMqBroker.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="MassiveJobs.Benchmarks/MassiveJobs.Benchmarks.csproj" />
+    <Project Path="MassiveJobs.AotSmoke/MassiveJobs.AotSmoke.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="MassiveJobs.Core.Generators.Tests/MassiveJobs.Core.Generators.Tests.csproj" />
     <Project Path="MassiveJobs.Core.Tests/MassiveJobs.Core.Tests.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker.Tests/MassiveJobs.RabbitMqBroker.Tests.csproj" />
   </Folder>

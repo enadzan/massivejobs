@@ -37,7 +37,9 @@ namespace MassiveJobs.Core
                     continue;
                 }
 
-                Add(JobRegistration.Create(definition.JobType, argsType: definition.ArgsType));
+                var create = definition.CreateRegistration ?? throw new InvalidOperationException(
+                    $"Periodic job '{definition.Id}' runs {definition.JobType}, which isn't registered");
+                Add(create());
             }
         }
 
@@ -56,10 +58,10 @@ namespace MassiveJobs.Core
         }
 
         /// <summary>
-        /// The registration of a job about to be published. Throws if the job isn't registered, or is registered with
-        /// other arguments.
+        /// The registration of a job to publish or run. Throws if the job isn't registered, or is registered with other
+        /// arguments.
         /// </summary>
-        internal JobRegistration GetForPublishing(JobInfo job)
+        internal JobRegistration GetRegistration(JobInfo job)
         {
             if (!TryGetByType(job.JobType, out var registration))
             {

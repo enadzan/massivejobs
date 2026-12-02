@@ -240,7 +240,7 @@ namespace MassiveJobs.Core.Tests
         // ReSharper disable ClassNeverInstantiated.Local
 
         // Not derived from Job, so the assembly scan doesn't register it: it stands for a job of a newer version.
-        private class NewVersionJob
+        internal class NewVersionJob
         {
             private readonly Counter _counter;
 
@@ -255,7 +255,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class IncrementJob : Job<IncrementJob, bool>
+        internal class IncrementJob : Job<IncrementJob, bool>
         {
             private readonly Counter _counter;
 
@@ -270,7 +270,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class SlowIncrementJob : JobAsync<SlowIncrementJob, bool>
+        internal class SlowIncrementJob : JobAsync<SlowIncrementJob, bool>
         {
             private readonly Counter _counter;
 
@@ -286,7 +286,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class AlwaysFailingJob : Job<AlwaysFailingJob, bool>
+        internal class AlwaysFailingJob : Job<AlwaysFailingJob, bool>
         {
             public override void Perform(bool _)
             {

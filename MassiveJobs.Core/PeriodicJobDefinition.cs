@@ -1,4 +1,7 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
+
+using MassiveJobs.Core.Generated;
 
 namespace MassiveJobs.Core
 {
@@ -10,7 +13,8 @@ namespace MassiveJobs.Core
     /// </summary>
     internal sealed class PeriodicJobDefinition
     {
-        public PeriodicJobDefinition(string id, Type jobType, Type argsType, object? args, PeriodicSchedule schedule, int? timeoutMs = null)
+        public PeriodicJobDefinition(string id, Type jobType, Type argsType, object? args, PeriodicSchedule schedule, int? timeoutMs = null,
+            Func<JobRegistration>? createRegistration = null)
         {
             if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("A periodic job needs an id", nameof(id));
 
@@ -20,6 +24,7 @@ namespace MassiveJobs.Core
             Args = args;
             Schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
             TimeoutMs = timeoutMs;
+            CreateRegistration = createRegistration;
         }
 
         public string Id { get; }
@@ -29,10 +34,18 @@ namespace MassiveJobs.Core
         public PeriodicSchedule Schedule { get; }
         public int? TimeoutMs { get; }
 
-        public static PeriodicJobDefinition For<TJob>(string id, PeriodicSchedule schedule, int? timeoutMs = null)
-            => new PeriodicJobDefinition(id, typeof(TJob), typeof(VoidArgs), null, schedule, timeoutMs);
+        /// <summary>
+        /// Registers the job, for a definition that isn't one of a registered job's attributes (tests define periodic
+        /// jobs without attributes).
+        /// </summary>
+        public Func<JobRegistration>? CreateRegistration { get; }
 
-        public static PeriodicJobDefinition For<TJob, TArgs>(string id, PeriodicSchedule schedule, TArgs args, int? timeoutMs = null)
-            => new PeriodicJobDefinition(id, typeof(TJob), typeof(TArgs), args, schedule, timeoutMs);
+        public static PeriodicJobDefinition For<[JobTypeArgument, DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TJob>(
+            string id, PeriodicSchedule schedule, int? timeoutMs = null)
+            => new PeriodicJobDefinition(id, typeof(TJob), typeof(VoidArgs), null, schedule, timeoutMs, () => JobRegistration.Create<TJob, VoidArgs>());
+
+        public static PeriodicJobDefinition For<[JobTypeArgument, DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TJob,
+            [JobArgsTypeArgument] TArgs>(string id, PeriodicSchedule schedule, TArgs args, int? timeoutMs = null)
+            => new PeriodicJobDefinition(id, typeof(TJob), typeof(TArgs), args, schedule, timeoutMs, () => JobRegistration.Create<TJob, TArgs>());
     }
 }

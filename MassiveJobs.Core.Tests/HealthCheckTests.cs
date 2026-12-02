@@ -108,7 +108,7 @@ namespace MassiveJobs.Core.Tests
             Assert.AreEqual(HealthStatus.Healthy, report.Entries["massivejobs"].Status);
         }
 
-        private sealed class BreakableConsumer : IMessageConsumer
+        internal sealed class BreakableConsumer : IMessageConsumer
         {
             private readonly IMessageConsumer _inner;
             private readonly string _queueName;

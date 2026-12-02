@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using MassiveJobs.Core.Memory;
@@ -46,6 +47,34 @@ namespace MassiveJobs.Core.Tests
             finally
             {
                 StubbornJob.Release.TrySetResult(true);
+            }
+        }
+
+        [TestMethod]
+        public void The_grace_period_of_an_explicit_timeout_starts_with_the_job()
+        {
+            UseFakeTime();
+            Build();
+
+            // The job moves the clock as it starts, before its first await: as if time passed between the job's start
+            // and the runner's next step (a test advancing the clock, a busy machine). The grace period must still end
+            // 1.5 s after the start, not 1.5 s after that step.
+            ClockMovingJob.Time = Time;
+            ClockMovingJob.Started = 0;
+            ClockMovingJob.Release = new TaskCompletionSource<bool>();
+            try
+            {
+                ClockMovingJob.Publish(500);
+                WaitFor(() => ClockMovingJob.Started == 1, 2000);
+
+                Time.Advance(TimeSpan.FromMilliseconds(1));
+                WaitFor(() => Messages.GetDelayedCount(ImmediateQueue) == 1, 2000);
+
+                Assert.AreEqual(1, Messages.GetDelayedCount(ImmediateQueue), "abandoned at timeout + grace, counted from the start");
+            }
+            finally
+            {
+                ClockMovingJob.Release.TrySetResult(true);
             }
         }
 
@@ -151,7 +180,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         // ReSharper disable ClassNeverInstantiated.Local
-        private class IncrementJob : Job<IncrementJob, bool>
+        internal class IncrementJob : Job<IncrementJob, bool>
         {
             private readonly Counter _counter;
 
@@ -166,7 +195,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class StubbornJob : JobAsync<StubbornJob>
+        internal class StubbornJob : JobAsync<StubbornJob>
         {
             public static int Started;
             public static TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
@@ -180,7 +209,24 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class DisposableJob : Job<DisposableJob>, IDisposable
+        internal class ClockMovingJob : JobAsync<ClockMovingJob>
+        {
+            public static FakeTimeProvider Time;
+            public static int Started;
+            public static TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
+
+            public override async Task Perform(CancellationToken cancellationToken)
+            {
+                // Runs inside the runner's call to Perform, before the job's first await.
+                Time?.Advance(TimeSpan.FromMilliseconds(1499));
+                Interlocked.Increment(ref Started);
+
+                // Ignores the token on purpose.
+                await Release.Task;
+            }
+        }
+
+        internal class DisposableJob : Job<DisposableJob>, IDisposable
         {
             private readonly Counter _counter;
 
@@ -200,7 +246,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class DependentJob : Job<DependentJob>
+        internal class DependentJob : Job<DependentJob>
         {
             private readonly Counter _counter;
             private readonly IJobPublisher _publisher;
@@ -221,7 +267,7 @@ namespace MassiveJobs.Core.Tests
         /// <summary>
         /// A consumer whose receivers for one queue can be made to fail, like a closed broker channel.
         /// </summary>
-        private class LosingConsumer : IMessageConsumer
+        internal class LosingConsumer : IMessageConsumer
         {
             private readonly IMessageConsumer _inner;
             private readonly string _queueName;
@@ -251,7 +297,7 @@ namespace MassiveJobs.Core.Tests
             public void Dispose() => _inner.Dispose();
         }
 
-        private class LosableReceiver : IMessageReceiver
+        internal class LosableReceiver : IMessageReceiver
         {
             private readonly IMessageReceiver _inner;
             private readonly Channel<RawMessage> _messages = Channel.CreateUnbounded<RawMessage>();

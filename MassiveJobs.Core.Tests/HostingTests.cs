@@ -228,7 +228,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         // Not derived from Job: the other tests' assembly scans don't register them.
-        private class HostedJob
+        internal class HostedJob
         {
             private readonly Counter _counter;
 
@@ -242,7 +242,7 @@ namespace MassiveJobs.Core.Tests
             public void Perform() => Interlocked.Increment(ref _counter.Value);
         }
 
-        private class BlockingJob
+        internal class BlockingJob
         {
             public static int Started;
             public static int Finished;
@@ -279,7 +279,7 @@ namespace MassiveJobs.Core.Tests
             private static int _released;
         }
 
-        private class OtherModuleJob
+        internal class OtherModuleJob
         {
             public void Perform()
             {

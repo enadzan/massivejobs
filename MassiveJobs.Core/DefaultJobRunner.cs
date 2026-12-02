@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-using MassiveJobs.Core.ReflectionUtilities;
+using MassiveJobs.Core.Generated;
 
 namespace MassiveJobs.Core
 {
@@ -22,54 +22,55 @@ namespace MassiveJobs.Core
 
         private readonly TimeProvider _timeProvider;
 
-        public DefaultJobRunner(ILogger<DefaultJobRunner> logger, TimeProvider timeProvider)
+        private readonly JobRegistry _jobs;
+
+        public DefaultJobRunner(ILogger<DefaultJobRunner> logger, TimeProvider timeProvider, JobRegistry jobs)
         {
             _logger = logger;
             _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+            _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         }
 
         public async Task RunJobAsync(JobInfo jobInfo, IServiceScope scope, CancellationToken cancellationToken)
         {
-            var reflectionInfo = ReflectionCache.GetJobReflectionInfo(jobInfo.JobType, jobInfo.ArgsType);
-
-            // ActivatorUtilities picks the constructor deterministically and resolves its parameters from the job's
-            // scope, including a scoped IJobPublisher (M2).
-            var job = ActivatorUtilities.CreateInstance(scope.ServiceProvider, jobInfo.JobType);
+            var registration = _jobs.GetRegistration(jobInfo);
+            var job = registration.CreateJob(scope.ServiceProvider);
 
             var timeoutMs = jobInfo.TimeoutMs ?? DefaultJobTimeoutMs;
             var abandoned = false;
 
             using (var timeoutSource = _timeProvider.CreateTimeoutSource(TimeSpan.FromMilliseconds(timeoutMs)))
             using (var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
+            // An explicit timeout is enforced (H2): a job that ignores its cancellation token is abandoned and counts as
+            // failed, so it doesn't block a worker slot forever. The job's task keeps running in the background; only
+            // cooperative cancellation actually stops it. The grace period (so a job that honours cancellation right at
+            // the timeout isn't abandoned) starts before the job, like the timeout: started after it, a clock read in
+            // between would push it later than the timeout's.
+            // Not linked to cancellationToken: a job cancelled by the shutdown is awaited like any other (the worker
+            // decides how long to wait), not left running while it's disposed.
+            using (var abandonSource = jobInfo.TimeoutMs.HasValue ? new CancellationTokenSource() : null)
             {
-                var task = Invoke(reflectionInfo, job, jobInfo.Args, linkedSource.Token);
+                var abandonAfter = abandonSource != null
+                    ? _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), abandonSource.Token)
+                    : null;
+
+                var task = Invoke(registration.Invoker, job, jobInfo.Args, linkedSource.Token);
 
                 try
                 {
-                    if (jobInfo.TimeoutMs.HasValue && !task.IsCompleted)
+                    if (abandonAfter != null && !task.IsCompleted)
                     {
-                        // An explicit timeout is enforced (H2): a job that ignores its cancellation token is abandoned
-                        // and counts as failed, so it doesn't block a worker slot forever. The job's task keeps
-                        // running in the background; only cooperative cancellation actually stops it.
-                        // Not linked to cancellationToken: a job cancelled by the shutdown is awaited like any other
-                        // (the worker decides how long to wait), not left running while it's disposed.
-                        using (var delaySource = new CancellationTokenSource())
+                        var completed = await Task.WhenAny(task, abandonAfter).ConfigureAwait(false);
+
+                        if (completed != task)
                         {
-                            // Grace period, so a job that honours cancellation right at the timeout isn't abandoned.
-                            var delay = _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), delaySource.Token);
-                            var completed = await Task.WhenAny(task, delay).ConfigureAwait(false);
-                            delaySource.Cancel();
+                            abandoned = true;
+                            ObserveAbandoned(task, job, jobInfo);
 
-                            if (completed != task)
-                            {
-                                abandoned = true;
-                                ObserveAbandoned(task, job, jobInfo);
+                            cancellationToken.ThrowIfCancellationRequested();
 
-                                cancellationToken.ThrowIfCancellationRequested();
-
-                                throw new TimeoutException(
-                                    $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.");
-                            }
+                            throw new TimeoutException(
+                                $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.");
                         }
                     }
 
@@ -81,6 +82,8 @@ namespace MassiveJobs.Core
                 }
                 finally
                 {
+                    abandonSource?.Cancel();
+
                     if (!abandoned)
                     {
                         await DisposeJobAsync(job).ConfigureAwait(false);
@@ -89,13 +92,13 @@ namespace MassiveJobs.Core
             }
         }
 
-        private static Task Invoke(JobReflectionInfo reflectionInfo, object job, object? args, CancellationToken cancellationToken)
+        private static Task Invoke(JobInvoker invoker, object job, object? args, CancellationToken cancellationToken)
         {
-            if (reflectionInfo.IsAsync)
+            if (invoker.IsAsync)
             {
                 try
                 {
-                    return (Task?)reflectionInfo.Perform(job, args, cancellationToken) ?? Task.CompletedTask;
+                    return (Task?)invoker.Perform(job, args, cancellationToken) ?? Task.CompletedTask;
                 }
                 catch (Exception ex)
                 {
@@ -105,7 +108,7 @@ namespace MassiveJobs.Core
             }
 
             // Synchronous Perform: run it on the thread pool so it doesn't block the worker's consumer loop.
-            return Task.Run(() => { reflectionInfo.Perform(job, args, cancellationToken); }, CancellationToken.None);
+            return Task.Run(() => { invoker.Perform(job, args, cancellationToken); }, CancellationToken.None);
         }
 
         private void ObserveAbandoned(Task task, object job, JobInfo jobInfo)

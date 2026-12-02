@@ -227,7 +227,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         // ReSharper disable once ClassNeverInstantiated.Local
-        private class FlakyJob : Job<FlakyJob, string>
+        internal class FlakyJob : Job<FlakyJob, string>
         {
             public static volatile bool Succeed;
             public static int Runs;
