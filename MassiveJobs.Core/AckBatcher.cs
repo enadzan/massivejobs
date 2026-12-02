@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -49,7 +49,7 @@ namespace MassiveJobs.Core
         /// Reads the next message and registers it as in flight, in one step: a message read but not registered yet
         /// could otherwise be covered by another loop's multiple ack before its job ran.
         /// </summary>
-        public bool TryTake(System.Threading.Channels.ChannelReader<RawMessage> reader, out RawMessage message)
+        public bool TryTake(System.Threading.Channels.ChannelReader<RawMessage> reader, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out RawMessage? message)
         {
             lock (_lock)
             {

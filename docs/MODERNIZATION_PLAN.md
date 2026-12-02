@@ -259,7 +259,10 @@ hosting, failed jobs, observability, trimming.
   connection isn't checked: it connects on demand.
   Logging ✅ (L1): every message is a `[LoggerMessage]` method of an internal `Log` class per assembly, with stable event
   ids; the last interpolated messages (`SafeDispose`) are gone.
-- **Cleanup:** seal classes not designed for inheritance; nullable annotations.
+- **Cleanup ✅:** classes not designed for inheritance sealed, reflection and helper classes internal. Nullable reference
+  types enabled for both libraries (`Directory.Build.props`), 192 warnings resolved by annotating what can be null, not by
+  suppressing; `NotNullWhen` is defined internally for netstandard2.0 (`NullableAttributes.cs`). The four `Perform`
+  delegates became one. Drain benchmark unchanged (41,500 jobs/s median).
 - **Trimming/AOT:** `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` on the reflection paths. A source generator for job
   invokers is a post-1.0 option.
 

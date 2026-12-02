@@ -23,7 +23,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <param name="configure">Sets the <see cref="MassiveJobsOptions"/>. They can also come from configuration
         /// (<c>services.AddOptions&lt;MassiveJobsOptions&gt;().BindConfiguration("MassiveJobs")</c>).</param>
-        public static MassiveJobsBuilder AddMassiveJobs(this IServiceCollection services, Action<MassiveJobsOptions> configure = null)
+        public static MassiveJobsBuilder AddMassiveJobs(this IServiceCollection services, Action<MassiveJobsOptions>? configure = null)
         {
             if (services == null) throw new ArgumentNullException(nameof(services));
 

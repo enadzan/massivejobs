@@ -56,7 +56,7 @@ namespace MassiveJobs.Core
         private const string OutcomeTag = "massivejobs.outcome";
         private const string PeriodicJobIdTag = "massivejobs.periodic_job.id";
 
-        private static readonly string Version = typeof(MassiveJobsDiagnostics).Assembly.GetName().Version?.ToString(3);
+        private static readonly string? Version = typeof(MassiveJobsDiagnostics).Assembly.GetName().Version?.ToString(3);
 
         public static readonly ActivitySource Source = new ActivitySource(MassiveJobsTelemetry.ActivitySourceName, Version);
 
@@ -98,7 +98,7 @@ namespace MassiveJobs.Core
         /// The trace context to send with a published job, so that its runs link to this trace. Null without an activity,
         /// or with one whose id isn't in the W3C format.
         /// </summary>
-        public static string GetCurrentTraceParent()
+        public static string? GetCurrentTraceParent()
         {
             var current = Activity.Current;
             return current?.IdFormat == ActivityIdFormat.W3C ? current.Id : null;
@@ -108,14 +108,14 @@ namespace MassiveJobs.Core
         /// Starts the activity of a job's run: a root (the job can run long after it was published), linked to the trace that
         /// published it. Null if nothing listens, or it isn't sampled.
         /// </summary>
-        public static Activity StartRun(RawMessage message, JobInfo job, string queueName)
+        public static Activity? StartRun(RawMessage message, JobInfo job, string queueName)
         {
             if (!Source.HasListeners()) return null;
 
             // Changes Activity.Current only for the caller's async flow (the run).
             Activity.Current = null;
 
-            List<ActivityLink> links = null;
+            List<ActivityLink>? links = null;
             var traceParent = message.GetHeaderString(TraceParentHeader);
             if (traceParent != null && ActivityContext.TryParse(traceParent, null, out var publishedBy))
             {
@@ -139,7 +139,7 @@ namespace MassiveJobs.Core
         }
 
         /// <summary>The run's outcome, and its exception: retried and failed are errors.</summary>
-        public static void SetOutcome(Activity activity, string outcome, Exception exception)
+        public static void SetOutcome(Activity? activity, string outcome, Exception? exception)
         {
             if (activity == null || !activity.IsAllDataRequested) return;
 
@@ -159,7 +159,7 @@ namespace MassiveJobs.Core
             }
         }
 
-        public static void RecordRun(string queueName, string jobTag, string outcome, TimeSpan duration)
+        public static void RecordRun(string queueName, string? jobTag, string outcome, TimeSpan duration)
         {
             if (!Attempts.Enabled && !Duration.Enabled) return;
 
@@ -171,7 +171,7 @@ namespace MassiveJobs.Core
 
         public static bool PublishedEnabled => Published.Enabled;
 
-        public static void RecordPublished(string queueName, string jobTag, int count)
+        public static void RecordPublished(string queueName, string? jobTag, int count)
         {
             Published.Add(count, new TagList { { QueueTag, queueName }, { JobTagTag, jobTag } });
         }
@@ -183,12 +183,12 @@ namespace MassiveJobs.Core
 
         public static void RecordUnreadable(string queueName)
         {
-            Unreadable.Add(1, new KeyValuePair<string, object>(QueueTag, queueName));
+            Unreadable.Add(1, new KeyValuePair<string, object?>(QueueTag, queueName));
         }
 
         public static void RecordPeriodicRun(string periodicJobId, string outcome)
         {
-            PeriodicRuns.Add(1, new KeyValuePair<string, object>(PeriodicJobIdTag, periodicJobId), new KeyValuePair<string, object>(OutcomeTag, outcome));
+            PeriodicRuns.Add(1, new KeyValuePair<string, object?>(PeriodicJobIdTag, periodicJobId), new KeyValuePair<string, object?>(OutcomeTag, outcome));
         }
 
         // One measurement per queue: an observable instrument mustn't report the same tags twice (several apps in a process).
@@ -196,7 +196,7 @@ namespace MassiveJobs.Core
         {
             return Workers.Keys
                 .GroupBy(w => w.QueueName)
-                .Select(g => new Measurement<int>(g.Sum(w => w.RunningJobs), new KeyValuePair<string, object>(QueueTag, g.Key)));
+                .Select(g => new Measurement<int>(g.Sum(w => w.RunningJobs), new KeyValuePair<string, object?>(QueueTag, g.Key)));
         }
     }
 }

@@ -21,8 +21,8 @@ namespace MassiveJobs.Core
         private readonly TimeProvider _timeProvider;
         private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
 
-        private List<Worker> _workers;
-        private PeriodicSeeder _seeder;
+        private List<Worker>? _workers;
+        private PeriodicSeeder? _seeder;
         private int _disposed;
 
         public WorkerCoordinator(MassiveJobsOptions options, TimeProvider timeProvider, IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
@@ -54,7 +54,7 @@ namespace MassiveJobs.Core
                     _seeder.Start();
                 }
 
-                Log.WorkersStarted(_logger, _workers.Count);
+                Log.WorkersStarted(_logger, workers.Count);
             }
             finally
             {
@@ -121,7 +121,7 @@ namespace MassiveJobs.Core
         }
 
         /// <summary>The started workers; null while they aren't started.</summary>
-        internal IReadOnlyList<Worker> Workers => Volatile.Read(ref _workers);
+        internal IReadOnlyList<Worker>? Workers => Volatile.Read(ref _workers);
 
         private bool DefinesPeriodicJobs => _serviceProvider.GetRequiredService<PeriodicJobRegistry>().Entries.Count > 0;
 

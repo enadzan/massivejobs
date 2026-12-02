@@ -17,7 +17,7 @@ namespace MassiveJobs.Core
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<MassiveJobsHostedService> _logger;
-        private MassiveJobsMediator _mediator;
+        private MassiveJobsMediator? _mediator;
 
         public MassiveJobsHostedService(IServiceProvider serviceProvider, ILogger<MassiveJobsHostedService> logger)
         {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Reflection;
 
@@ -12,7 +12,7 @@ namespace MassiveJobs.Core.Serialization
     {
         private static readonly ConcurrentDictionary<Type, EnvelopeInfo> Envelopes = new ConcurrentDictionary<Type, EnvelopeInfo>();
 
-        protected abstract object DeserializeEnvelope(ReadOnlySpan<byte> data, Type envelopeType);
+        protected abstract object? DeserializeEnvelope(ReadOnlySpan<byte> data, Type envelopeType);
         protected abstract byte[] SerializeEnvelope(Type argsType, SerializedEnvelope<object> envelope);
 
         public JobInfo Deserialize(ReadOnlySpan<byte> data, Type jobType, Type argsType)
@@ -49,7 +49,7 @@ namespace MassiveJobs.Core.Serialization
         private static EnvelopeInfo CreateEnvelopeInfo(Type argsType)
         {
             var method = typeof(BaseSerializer)
-                .GetMethod(nameof(ToJobInfo), BindingFlags.Static | BindingFlags.NonPublic)
+                .GetMethod(nameof(ToJobInfo), BindingFlags.Static | BindingFlags.NonPublic)!
                 .MakeGenericMethod(argsType);
 
             var toJobInfo = (Func<object, JobInfo>)method.CreateDelegate(typeof(Func<object, JobInfo>));
@@ -91,13 +91,13 @@ namespace MassiveJobs.Core.Serialization
         /// </summary>
         protected class SerializedEnvelope<TArgs>
         {
-            public TArgs A { get; set; }
+            public TArgs? A { get; set; }
             public DateTime? At { get; set; }
             public int? R { get; set; }
-            public string E { get; set; }
+            public string? E { get; set; }
             public int? T { get; set; }
-            public string G { get; set; }
-            public PeriodicRunInfo P { get; set; }
+            public string? G { get; set; }
+            public PeriodicRunInfo? P { get; set; }
         }
     }
 }

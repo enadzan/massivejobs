@@ -11,7 +11,7 @@ namespace MassiveJobs.Core
     /// </summary>
     internal sealed class MassiveJobsOptionsValidator : IValidateOptions<MassiveJobsOptions>
     {
-        public ValidateOptionsResult Validate(string name, MassiveJobsOptions options)
+        public ValidateOptionsResult Validate(string? name, MassiveJobsOptions options)
         {
             var errors = new List<string>();
 

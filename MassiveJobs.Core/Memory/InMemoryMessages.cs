@@ -21,7 +21,7 @@ namespace MassiveJobs.Core.Memory
         private ulong _lastDeliveryTag;
 
         /// <param name="timeProvider">The clock of the delayed deliveries; the system clock if null. Tests pass a fake one.</param>
-        public InMemoryMessages(TimeProvider timeProvider = null)
+        public InMemoryMessages(TimeProvider? timeProvider = null)
         {
             _timeProvider = timeProvider ?? TimeProvider.System;
         }
@@ -66,7 +66,7 @@ namespace MassiveJobs.Core.Memory
                         TypeTag = rawMessage.TypeTag,
                         Body = rawMessage.Body,
                         IsPersistent = rawMessage.IsPersistent,
-                        Headers = rawMessage.Headers != null ? new Dictionary<string, object>(rawMessage.Headers) : null
+                        Headers = rawMessage.Headers != null ? new Dictionary<string, object?>(rawMessage.Headers) : null
                     };
 
                     _ = DeliverLaterAsync(routingKey, delayed, delay);
@@ -111,7 +111,7 @@ namespace MassiveJobs.Core.Memory
                 TypeTag = rawMessage.TypeTag,
                 Body = rawMessage.Body,
                 IsPersistent = rawMessage.IsPersistent,
-                Headers = rawMessage.Headers != null ? new Dictionary<string, object>(rawMessage.Headers) : null,
+                Headers = rawMessage.Headers != null ? new Dictionary<string, object?>(rawMessage.Headers) : null,
             };
 
             queue.Ready.Add(++_lastPosition, copy);

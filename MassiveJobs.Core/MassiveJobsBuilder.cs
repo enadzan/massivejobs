@@ -30,13 +30,13 @@ namespace MassiveJobs.Core
         /// publish the job and apps that run it must register it under the same tag. The job's
         /// <see cref="PeriodicJobAttribute"/>s make it a periodic job of this app.
         /// </summary>
-        public MassiveJobsBuilder WithJob<TJob>(string tag = null) => AddRegistration(JobRegistration.Create(typeof(TJob), tag));
+        public MassiveJobsBuilder WithJob<TJob>(string? tag = null) => AddRegistration(JobRegistration.Create(typeof(TJob), tag));
 
         /// <summary>
         /// Registers a job with its arguments type. Needed only for a class that isn't a <c>Job</c>/<c>JobAsync</c> and
         /// has <c>Perform</c> methods for several argument types; see <see cref="WithJob{TJob}"/>.
         /// </summary>
-        public MassiveJobsBuilder WithJob<TJob, TArgs>(string tag = null) => AddRegistration(JobRegistration.Create(typeof(TJob), tag, typeof(TArgs)));
+        public MassiveJobsBuilder WithJob<TJob, TArgs>(string? tag = null) => AddRegistration(JobRegistration.Create(typeof(TJob), tag, typeof(TArgs)));
 
         /// <summary>
         /// Registers every job in <paramref name="assembly"/> (concrete classes derived from <c>Job</c> or <c>JobAsync</c>),
@@ -58,7 +58,7 @@ namespace MassiveJobs.Core
         /// </summary>
         /// <param name="messages">The message store, e.g. to share one between several service providers in a test; by
         /// default a new one, on the app's <see cref="TimeProvider"/>.</param>
-        public MassiveJobsBuilder UseInMemoryBroker(InMemoryMessages messages = null)
+        public MassiveJobsBuilder UseInMemoryBroker(InMemoryMessages? messages = null)
         {
             if (messages != null) Services.AddSingleton(messages);
             else Services.AddSingleton(sp => new InMemoryMessages(sp.GetService<TimeProvider>()));

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace MassiveJobs.Core
 {
@@ -38,7 +38,7 @@ namespace MassiveJobs.Core
         public string Id { get; }
 
         /// <summary>The cron expression, or null for an interval.</summary>
-        public string CronExpression { get; }
+        public string? CronExpression { get; }
 
         /// <summary>The interval in seconds, or 0 for a cron expression.</summary>
         public int IntervalSeconds { get; }
@@ -48,10 +48,10 @@ namespace MassiveJobs.Core
         /// Windows ids on every OS, .NET Framework only Windows ids. The id is part of the version: apps sharing the job must
         /// use the same string.
         /// </summary>
-        public string TimeZone { get; set; }
+        public string? TimeZone { get; set; }
 
         /// <summary>Passed to the job's string argument, which it needs then.</summary>
-        public string Config { get; set; }
+        public string? Config { get; set; }
 
         /// <summary>The job's timeout in milliseconds; 0 (the default) for none.</summary>
         public int TimeoutMs { get; set; }

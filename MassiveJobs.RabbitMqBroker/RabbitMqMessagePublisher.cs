@@ -79,12 +79,12 @@ namespace MassiveJobs.RabbitMqBroker
             }
         }
 
-        private static IDictionary<string, object> GetHeaders(RawMessage message)
+        private static IDictionary<string, object?>? GetHeaders(RawMessage message)
         {
             if (!message.DeliverAtUtc.HasValue) return message.Headers;
 
             // A copy: the caller's dictionary isn't changed.
-            var headers = message.Headers != null ? new Dictionary<string, object>(message.Headers) : new Dictionary<string, object>();
+            var headers = message.Headers != null ? new Dictionary<string, object?>(message.Headers) : new Dictionary<string, object?>();
 
             var deliverAt = message.DeliverAtUtc.Value;
             if (deliverAt.Kind != DateTimeKind.Utc) deliverAt = DateTime.SpecifyKind(deliverAt, DateTimeKind.Utc);

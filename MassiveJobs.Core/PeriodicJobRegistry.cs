@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -31,7 +32,7 @@ namespace MassiveJobs.Core
 
         public IReadOnlyCollection<Entry> Entries => _entries.Values;
 
-        public bool TryGet(string id, out Entry entry) => _entries.TryGetValue(id, out entry);
+        public bool TryGet(string id, [NotNullWhen(true)] out Entry? entry) => _entries.TryGetValue(id, out entry);
 
         /// <summary>
         /// A hash of everything that makes the definition: the job's tag, its arguments as serialized, the schedule and the timeout.

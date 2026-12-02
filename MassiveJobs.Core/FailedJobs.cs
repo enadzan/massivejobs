@@ -41,12 +41,12 @@ namespace MassiveJobs.Core
         /// came from, if that's known (<see cref="FailedJob.OriginalQueue"/>); otherwise it stays in the failed queue.
         /// </para>
         /// </summary>
-        Task<int> RequeueAsync(Func<FailedJob, bool> filter = null, CancellationToken cancellationToken = default);
+        Task<int> RequeueAsync(Func<FailedJob, bool>? filter = null, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Deletes the failed jobs that <paramref name="filter"/> accepts, or all of them if it's null. Returns how many.
         /// </summary>
-        Task<long> PurgeAsync(Func<FailedJob, bool> filter = null, CancellationToken cancellationToken = default);
+        Task<long> PurgeAsync(Func<FailedJob, bool>? filter = null, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
@@ -54,7 +54,7 @@ namespace MassiveJobs.Core
     /// </summary>
     public sealed class FailedJob
     {
-        internal FailedJob(RawMessage message, JobInfo job, string readError, string error, string originalQueue)
+        internal FailedJob(RawMessage message, JobInfo? job, string? readError, string? error, string? originalQueue)
         {
             JobTag = message.TypeTag;
             Job = job;
@@ -62,38 +62,38 @@ namespace MassiveJobs.Core
             Error = error;
             OriginalQueue = originalQueue;
             Body = message.Body;
-            Headers = new ReadOnlyDictionary<string, object>(message.Headers ?? new Dictionary<string, object>());
+            Headers = new ReadOnlyDictionary<string, object?>(message.Headers ?? new Dictionary<string, object?>());
         }
 
-        /// <summary>The job's tag (the message type).</summary>
-        public string JobTag { get; }
+        /// <summary>The job's tag (the message type); null in a message that has none.</summary>
+        public string? JobTag { get; }
 
         /// <summary>
         /// The job, with its arguments, last error (<see cref="JobInfo.Err"/>) and retry count; null when this app can't
         /// read the message (see <see cref="ReadError"/>).
         /// </summary>
-        public JobInfo Job { get; }
+        public JobInfo? Job { get; }
 
         /// <summary>Why <see cref="Job"/> is null: the tag isn't registered in this app, or the body can't be read.</summary>
-        public string ReadError { get; }
+        public string? ReadError { get; }
 
         /// <summary>
         /// Why the message is in the failed queue: the job's last error, the reason a worker moved it here, or the
         /// broker's (delivered too many times).
         /// </summary>
-        public string Error { get; }
+        public string? Error { get; }
 
         /// <summary>
         /// The queue a worker or the broker moved the message from; null for a job that ran out of retries (requeued, it's
         /// routed like a new job).
         /// </summary>
-        public string OriginalQueue { get; }
+        public string? OriginalQueue { get; }
 
         /// <summary>The message body (the serialized job).</summary>
         public byte[] Body { get; }
 
         /// <summary>The message headers. On RabbitMQ, text values are UTF-8 bytes.</summary>
-        public IReadOnlyDictionary<string, object> Headers { get; }
+        public IReadOnlyDictionary<string, object?> Headers { get; }
     }
 
     internal sealed class FailedJobs : IFailedJobs
@@ -142,7 +142,7 @@ namespace MassiveJobs.Core
             return failedJobs;
         }
 
-        public async Task<int> RequeueAsync(Func<FailedJob, bool> filter = null, CancellationToken cancellationToken = default)
+        public async Task<int> RequeueAsync(Func<FailedJob, bool>? filter = null, CancellationToken cancellationToken = default)
         {
             var requeued = 0;
             var notRequeued = 0;
@@ -190,7 +190,7 @@ namespace MassiveJobs.Core
             return requeued;
         }
 
-        public async Task<long> PurgeAsync(Func<FailedJob, bool> filter = null, CancellationToken cancellationToken = default)
+        public async Task<long> PurgeAsync(Func<FailedJob, bool>? filter = null, CancellationToken cancellationToken = default)
         {
             long purged = 0;
 
@@ -218,8 +218,8 @@ namespace MassiveJobs.Core
 
         private FailedJob Read(RawMessage message)
         {
-            JobInfo job = null;
-            string readError = null;
+            JobInfo? job = null;
+            string? readError = null;
 
             if (string.IsNullOrEmpty(message.TypeTag))
             {
@@ -272,9 +272,10 @@ namespace MassiveJobs.Core
         private static RawMessage CopyForRequeue(RawMessage message)
         {
             var copy = Worker.CopyForRepublish(message);
-            copy.Headers.Remove(Worker.ErrorHeader);
-            copy.Headers.Remove(Worker.OriginalQueueHeader);
-            copy.Headers.Remove(Worker.UnknownSinceHeader);
+            var headers = copy.Headers!;
+            headers.Remove(Worker.ErrorHeader);
+            headers.Remove(Worker.OriginalQueueHeader);
+            headers.Remove(Worker.UnknownSinceHeader);
             return copy;
         }
     }

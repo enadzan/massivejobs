@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using Microsoft.Extensions.Logging;
 
@@ -29,7 +29,7 @@ namespace MassiveJobs.Core
         public static partial void WorkersStopped(ILogger logger);
 
         [LoggerMessage(EventId = 7, Level = LogLevel.Information, Message = "Dropping a periodic run of job tag {JobTag}: it isn't registered in this app")]
-        public static partial void PeriodicRunOfUnknownTag(ILogger logger, string jobTag);
+        public static partial void PeriodicRunOfUnknownTag(ILogger logger, string? jobTag);
 
         [LoggerMessage(EventId = 8, Level = LogLevel.Warning, Message = "Dropping a message in {QueueName} that isn't a periodic run ({JobType})")]
         public static partial void NotAPeriodicRun(ILogger logger, string queueName, Type jobType);
@@ -86,7 +86,7 @@ namespace MassiveJobs.Core
         public static partial void ReceiverDisposeFailed(ILogger logger, Exception exception, string queueName);
 
         [LoggerMessage(EventId = 26, Level = LogLevel.Error, Message = "Moving undeserializable message (type tag {TypeTag}) from {QueueName} to {FailedQueueName}: {Error}")]
-        public static partial void MovingUnreadableMessage(ILogger logger, string typeTag, string queueName, string failedQueueName, string error);
+        public static partial void MovingUnreadableMessage(ILogger logger, string? typeTag, string queueName, string failedQueueName, string error);
 
         [LoggerMessage(EventId = 27, Level = LogLevel.Warning, Message = "Failed acknowledging finished jobs of {QueueName}; they will run again")]
         public static partial void AckFailed(ILogger logger, Exception exception, string queueName);

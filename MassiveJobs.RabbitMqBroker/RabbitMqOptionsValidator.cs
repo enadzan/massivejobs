@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -12,14 +12,14 @@ namespace MassiveJobs.RabbitMqBroker
     /// </summary>
     internal sealed class RabbitMqOptionsValidator : IValidateOptions<RabbitMqOptions>
     {
-        public ValidateOptionsResult Validate(string name, RabbitMqOptions options)
+        public ValidateOptionsResult Validate(string? name, RabbitMqOptions options)
         {
             var errors = new List<string>();
             var tls = options.SslEnabled;
 
-            if (!string.IsNullOrWhiteSpace(options.ConnectionString))
+            if (options.ConnectionString is string connectionString && !string.IsNullOrWhiteSpace(connectionString))
             {
-                if (!Uri.TryCreate(options.ConnectionString.Trim(), UriKind.Absolute, out var uri)
+                if (!Uri.TryCreate(connectionString.Trim(), UriKind.Absolute, out var uri)
                     || (uri.Scheme != "amqp" && uri.Scheme != "amqps")
                     || string.IsNullOrEmpty(uri.Host))
                 {

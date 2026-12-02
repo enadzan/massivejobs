@@ -120,7 +120,7 @@ namespace MassiveJobs.Core
 
                 var startedAt = TimeProvider.GetTimestamp();
                 var outcome = MassiveJobsDiagnostics.Completed;
-                Exception failure = null;
+                Exception? failure = null;
 
                 // The job's own activities (HttpClient's, EF's) are inside this one, and so is the publish of its retry, which
                 // links the retry to this run.
@@ -188,6 +188,7 @@ namespace MassiveJobs.Core
         /// </summary>
         private async Task HandleUnknownTagAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken jobsToken)
         {
+            var tag = message.TypeTag!; // HasUnknownTag: not empty
             var now = TimeProvider.UtcNow();
             var since = GetUnknownSince(message) ?? now;
             var unknownFor = now - since;
@@ -196,9 +197,9 @@ namespace MassiveJobs.Core
             if (unknownFor >= timeout)
             {
                 await MoveToFailedQueueAsync(receiver, message,
-                    $"Job tag '{message.TypeTag}' isn't registered (unknown for {unknownFor})", jobsToken).ConfigureAwait(false);
+                    $"Job tag '{tag}' isn't registered (unknown for {unknownFor})", jobsToken).ConfigureAwait(false);
                 batcher.Settled(message.DeliveryTag);
-                MassiveJobsDiagnostics.RecordUnknownTag(QueueName, message.TypeTag, MassiveJobsDiagnostics.Failed);
+                MassiveJobsDiagnostics.RecordUnknownTag(QueueName, tag, MassiveJobsDiagnostics.Failed);
                 return;
             }
 
@@ -206,10 +207,10 @@ namespace MassiveJobs.Core
             var delay = unknownFor < UnknownTagMinDelay ? UnknownTagMinDelay : unknownFor > UnknownTagMaxDelay ? UnknownTagMaxDelay : unknownFor;
             if (delay > timeout - unknownFor) delay = timeout - unknownFor;
 
-            LogUnknownTag(message.TypeTag, now);
+            LogUnknownTag(tag, now);
 
             var delayed = CopyForRepublish(message);
-            delayed.Headers[UnknownSinceHeader] = new DateTimeOffset(since).ToUnixTimeMilliseconds();
+            delayed.Headers![UnknownSinceHeader] = new DateTimeOffset(since).ToUnixTimeMilliseconds();
             delayed.DeliverAtUtc = now + delay;
 
             try
@@ -226,7 +227,7 @@ namespace MassiveJobs.Core
             }
 
             await batcher.FinishedAsync(message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
-            MassiveJobsDiagnostics.RecordUnknownTag(QueueName, message.TypeTag, MassiveJobsDiagnostics.Delayed);
+            MassiveJobsDiagnostics.RecordUnknownTag(QueueName, tag, MassiveJobsDiagnostics.Delayed);
         }
 
         private void LogUnknownTag(string tag, DateTime now)

@@ -11,8 +11,9 @@ namespace MassiveJobs.Core
     /// </summary>
     public sealed class RawMessage
     {
-        public string TypeTag;
-        public byte[] Body;
+        /// <summary>The job's tag (on RabbitMQ the message type). Null in a message that some other publisher sent.</summary>
+        public string? TypeTag;
+        public byte[] Body = Array.Empty<byte>();
         public bool IsPersistent;
 
         /// <summary>
@@ -29,13 +30,13 @@ namespace MassiveJobs.Core
         /// <summary>
         /// Optional broker message headers. Null when there are none.
         /// </summary>
-        public IDictionary<string, object> Headers;
+        public IDictionary<string, object?>? Headers;
     }
 
     internal static class RawMessageExtensions
     {
         /// <summary>A header's text: RabbitMQ delivers text headers as UTF-8 bytes.</summary>
-        public static string GetHeaderString(this RawMessage message, string name)
+        public static string? GetHeaderString(this RawMessage message, string name)
         {
             if (message.Headers == null || !message.Headers.TryGetValue(name, out var value)) return null;
 
@@ -143,7 +144,7 @@ namespace MassiveJobs.Core
     /// </summary>
     public sealed class ReceiverLostException : Exception
     {
-        public ReceiverLostException(string message, Exception innerException = null)
+        public ReceiverLostException(string message, Exception? innerException = null)
             : base(message, innerException)
         {
         }

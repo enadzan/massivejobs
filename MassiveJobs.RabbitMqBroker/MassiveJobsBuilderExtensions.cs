@@ -21,7 +21,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="configure">Sets the <see cref="RabbitMqOptions"/>. They can also come from configuration
         /// (<c>services.AddOptions&lt;RabbitMqOptions&gt;().BindConfiguration("RabbitMq")</c>). Without either, MassiveJobs
         /// connects to localhost as guest.</param>
-        public static MassiveJobsBuilder UseRabbitMq(this MassiveJobsBuilder builder, Action<RabbitMqOptions> configure = null)
+        public static MassiveJobsBuilder UseRabbitMq(this MassiveJobsBuilder builder, Action<RabbitMqOptions>? configure = null)
         {
             if (builder == null) throw new ArgumentNullException(nameof(builder));
 

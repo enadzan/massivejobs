@@ -142,7 +142,7 @@ namespace MassiveJobs.Core
                     Body = JobSerializer.Serialize(job),
                     IsPersistent = true,
                     DeliverAtUtc = isFailedQueue ? null : job.RunAtUtc,
-                    Headers = traceParent != null ? new Dictionary<string, object> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent } : null
+                    Headers = traceParent != null ? new Dictionary<string, object?> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent } : null
                 });
 
                 if (batch.Count >= _batchSize)

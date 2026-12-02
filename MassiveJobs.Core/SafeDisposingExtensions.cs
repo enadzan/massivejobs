@@ -5,7 +5,7 @@ namespace MassiveJobs.Core
 {
     internal static class SafeDisposingExtensions
     {
-        public static void SafeDispose(this IDisposable disposable, ILogger logger = null)
+        public static void SafeDispose(this IDisposable? disposable, ILogger? logger = null)
         {
             try
             {
@@ -19,7 +19,7 @@ namespace MassiveJobs.Core
             }
             catch (Exception ex)
             {
-                if (logger != null) Log.DisposeFailed(logger, ex, disposable.GetType());
+                if (logger != null) Log.DisposeFailed(logger, ex, disposable!.GetType());
             }
         }
     }

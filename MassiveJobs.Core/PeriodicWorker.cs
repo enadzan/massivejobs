@@ -53,7 +53,7 @@ namespace MassiveJobs.Core
                 return;
             }
 
-            JobInfo run;
+            JobInfo? run;
             using (var scope = ServiceProvider.CreateScope())
             {
                 if (!TryDeserializeJob(message, scope, out run, out var error))
@@ -67,7 +67,7 @@ namespace MassiveJobs.Core
             var id = run.GroupKey;
             var runInfo = run.PeriodicRunInfo;
 
-            if (runInfo == null || string.IsNullOrEmpty(id))
+            if (runInfo == null || id == null || id.Length == 0)
             {
                 Log.NotAPeriodicRun(Logger, QueueName, run.JobType);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
@@ -134,8 +134,8 @@ namespace MassiveJobs.Core
         private readonly ILogger<PeriodicSeeder> _logger;
         private readonly Dictionary<string, DateTime> _seeded = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
-        private CancellationTokenSource _stopSource;
-        private Task _runTask;
+        private CancellationTokenSource? _stopSource;
+        private Task? _runTask;
 
         public PeriodicSeeder(IServiceProvider serviceProvider)
         {
@@ -159,14 +159,14 @@ namespace MassiveJobs.Core
         {
             if (_runTask == null) return;
 
-            _stopSource.Cancel();
+            _stopSource!.Cancel();
             try
             {
                 await _runTask.ConfigureAwait(false);
             }
             finally
             {
-                _stopSource.Dispose();
+                _stopSource?.Dispose();
                 _stopSource = null;
                 _runTask = null;
             }

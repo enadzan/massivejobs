@@ -109,6 +109,12 @@ In 1.0:
   package's own classes can derive from `RabbitMqMessageBroker`. Internal now: `ReflectionUtilities`
   (`ReflectionCache`, `JobReflectionInfo`, `PerformMethodType`), `ExceptionExtensions`, `SafeDisposingExtensions`.
   Still open for inheritance: `DefaultJobPublisher` (routing), `BaseSerializer` (custom serializers), the job base classes.
+- **Nullable annotations.** Both packages are annotated for nullable reference types; apps with nullable enabled may get
+  new warnings where they pass or read null. Null where it's allowed: `JobInfo.Args`, `Err`, `GroupKey`,
+  `PeriodicRunInfo`; `RawMessage.TypeTag` (a message from another publisher may have none); `FailedJob`'s `JobTag`, `Job`,
+  `ReadError`, `Error` and `OriginalQueue`; the `RabbitMqOptions` strings; the optional parameters. Header dictionaries
+  are `IDictionary<string, object?>` (`RawMessage.Headers`, itself nullable) and `IReadOnlyDictionary<string, object?>`
+  (`FailedJob.Headers`). `RawMessage.Body` defaults to an empty array. `BaseSerializer.DeserializeEnvelope` returns `object?`.
 - **`IJobRunner`** is now `Task RunJobAsync(JobInfo, IServiceScope, CancellationToken)`. It runs the job and throws on failure;
   rescheduling and acknowledging moved to the workers.
 - **`IWorkerCoordinator`** gained `StartAsync`/`StopAsync`. The workers (`Worker`, `WorkerImmediate`, `WorkerScheduled`,

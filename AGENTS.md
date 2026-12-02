@@ -36,6 +36,9 @@ the drain benchmark.
 
 Both lists are defined once in `Directory.Build.props` (`LibraryTargetFrameworks`, `TestTargetFrameworks`).
 Code that needs APIs missing from `netstandard2.0` must use `#if NET` or a polyfill package (added only when it's actually used).
+The libraries have nullable reference types enabled (`Directory.Build.props`; the tests and benchmark don't). Annotate
+what can be null rather than suppress with `!`; the nullable attributes netstandard2.0 lacks go in `NullableAttributes.cs`
+(internal, `#if !NET`), and `string.IsNullOrEmpty` doesn't narrow there (test for null explicitly).
 Microsoft.Extensions.* packages use 10.0.x for `netstandard2.0`/`net10.0` and 11.0.x for `net11.0`.
 On net11.0 the `*.Abstractions` packages and System.Text.Json are part of Microsoft.NETCore.App, so NuGet prunes them
 and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions` (not in-box). That's expected.

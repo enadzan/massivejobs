@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using MassiveJobs.Core.Cron;
 
@@ -11,9 +11,9 @@ namespace MassiveJobs.Core
     /// </summary>
     internal sealed class PeriodicSchedule
     {
-        private readonly CronSequenceGenerator _cron;
+        private readonly CronSequenceGenerator? _cron;
 
-        private PeriodicSchedule(string cronExpression, string timeZoneId, int intervalSeconds)
+        private PeriodicSchedule(string? cronExpression, string? timeZoneId, int intervalSeconds)
         {
             CronExpression = cronExpression;
             TimeZoneId = timeZoneId;
@@ -27,10 +27,10 @@ namespace MassiveJobs.Core
         }
 
         /// <summary>The cron expression (6 fields, with seconds), or null for an interval schedule.</summary>
-        public string CronExpression { get; }
+        public string? CronExpression { get; }
 
         /// <summary>The time zone of the cron expression; null is UTC.</summary>
-        public string TimeZoneId { get; }
+        public string? TimeZoneId { get; }
 
         /// <summary>The interval of an interval schedule, or 0 for a cron schedule.</summary>
         public int IntervalSeconds { get; }
@@ -44,7 +44,7 @@ namespace MassiveJobs.Core
         /// .NET Framework only Windows ids. The id is part of the definition's version, so apps sharing a periodic job must
         /// use the same id string: a fleet that mixes .NET Framework and Linux apps needs the Windows id everywhere.
         /// </remarks>
-        public static PeriodicSchedule Cron(string cronExpression, string timeZoneId = null)
+        public static PeriodicSchedule Cron(string cronExpression, string? timeZoneId = null)
         {
             if (!CronSequenceGenerator.IsValidExpression(cronExpression))
             {

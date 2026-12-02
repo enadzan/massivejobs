@@ -89,13 +89,13 @@ namespace MassiveJobs.Core
             }
         }
 
-        private static Task Invoke(JobReflectionInfo reflectionInfo, object job, object args, CancellationToken cancellationToken)
+        private static Task Invoke(JobReflectionInfo reflectionInfo, object job, object? args, CancellationToken cancellationToken)
         {
             if (reflectionInfo.IsAsync)
             {
                 try
                 {
-                    return (Task)InvokePerform(reflectionInfo, job, args, cancellationToken) ?? Task.CompletedTask;
+                    return (Task?)reflectionInfo.Perform(job, args, cancellationToken) ?? Task.CompletedTask;
                 }
                 catch (Exception ex)
                 {
@@ -105,24 +105,7 @@ namespace MassiveJobs.Core
             }
 
             // Synchronous Perform: run it on the thread pool so it doesn't block the worker's consumer loop.
-            return Task.Run(() => { InvokePerform(reflectionInfo, job, args, cancellationToken); }, CancellationToken.None);
-        }
-
-        private static object InvokePerform(JobReflectionInfo reflectionInfo, object job, object args, CancellationToken cancellationToken)
-        {
-            switch (reflectionInfo.PerfMethodType)
-            {
-                case PerformMethodType.NoArgs:
-                    return reflectionInfo.PerformDelegate1(job);
-                case PerformMethodType.NeedsArgs:
-                    return reflectionInfo.PerformDelegate2(job, args);
-                case PerformMethodType.NeedsCancellationToken:
-                    return reflectionInfo.PerformDelegate3(job, cancellationToken);
-                case PerformMethodType.NeedsArgsAndCancellationToken:
-                    return reflectionInfo.PerformDelegate4(job, args, cancellationToken);
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(reflectionInfo.PerfMethodType));
-            }
+            return Task.Run(() => { reflectionInfo.Perform(job, args, cancellationToken); }, CancellationToken.None);
         }
 
         private void ObserveAbandoned(Task task, object job, JobInfo jobInfo)

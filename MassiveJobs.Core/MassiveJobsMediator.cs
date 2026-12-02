@@ -16,7 +16,7 @@ namespace MassiveJobs.Core
     {
         private static readonly object InitializationLock = new object();
 
-        private static MassiveJobsMediator _defaultMediator;
+        private static MassiveJobsMediator? _defaultMediator;
 
         public static MassiveJobsMediator DefaultInstance => _defaultMediator
                                                              ?? throw new InvalidOperationException("MassiveJobsMediator is not initialized");
@@ -64,7 +64,7 @@ namespace MassiveJobs.Core
         /// </summary>
         public static void Deinitialize()
         {
-            MassiveJobsMediator mediator;
+            MassiveJobsMediator? mediator;
 
             lock (InitializationLock)
             {
@@ -79,7 +79,7 @@ namespace MassiveJobs.Core
         /// Clears the ambient instance only if it is <paramref name="mediator"/>, so a host shutting down doesn't
         /// clear an instance another host set. Stops <paramref name="mediator"/>'s workers either way.
         /// </summary>
-        public static void Deinitialize(MassiveJobsMediator mediator)
+        public static void Deinitialize(MassiveJobsMediator? mediator)
         {
             if (mediator == null) return;
 

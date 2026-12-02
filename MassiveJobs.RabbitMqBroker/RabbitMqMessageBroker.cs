@@ -29,9 +29,9 @@ namespace MassiveJobs.RabbitMqBroker
         private readonly ConnectionFactory _connectionFactory;
 
         // The nodes to try, or null to connect to the connection string's host.
-        private readonly IList<string> _hostNames;
+        private readonly IList<string>? _hostNames;
 
-        private volatile IConnection _connection;
+        private volatile IConnection? _connection;
         private int _disposed;
 
         private protected RabbitMqMessageBroker(RabbitMqOptions rabbitMqOptions, MassiveJobsOptions massiveJobsOptions, ILogger logger)
@@ -75,7 +75,7 @@ namespace MassiveJobs.RabbitMqBroker
             }
 
             if (options.SslServerName != null) factory.Ssl.ServerName = options.SslServerName;
-            factory.Ssl.CertPath = options.SslClientCertPath;
+            if (options.SslClientCertPath != null) factory.Ssl.CertPath = options.SslClientCertPath;
             factory.Ssl.CertPassphrase = options.SslClientCertPassPhrase;
 
             return factory;
@@ -149,7 +149,7 @@ namespace MassiveJobs.RabbitMqBroker
 
         private static void CheckServerVersion(IConnection connection)
         {
-            string text = null;
+            string? text = null;
             if (connection.ServerProperties != null && connection.ServerProperties.TryGetValue("version", out var value))
             {
                 text = value is byte[] bytes ? System.Text.Encoding.UTF8.GetString(bytes) : value?.ToString();
@@ -293,7 +293,7 @@ namespace MassiveJobs.RabbitMqBroker
 
             // No delivery limit: browsing the failed jobs (IFailedJobs) returns the messages it looks at to the queue, and
             // over the default limit (20) the broker would drop them.
-            var failedArguments = new Dictionary<string, object> { ["x-queue-type"] = "quorum", ["x-delivery-limit"] = -1 };
+            var failedArguments = new Dictionary<string, object?> { ["x-queue-type"] = "quorum", ["x-delivery-limit"] = -1 };
             await DeclareAndBindQueueAsync(channel, options.FailedQueueName, failedArguments, cancellationToken).ConfigureAwait(false);
         }
 
@@ -305,9 +305,9 @@ namespace MassiveJobs.RabbitMqBroker
         /// again) is moved to the failed queue by the broker, instead of being dropped (quorum queues' delivery limit,
         /// 20 by default).
         /// </summary>
-        private Dictionary<string, object> JobQueueArguments()
+        private Dictionary<string, object?> JobQueueArguments()
         {
-            var arguments = new Dictionary<string, object>
+            var arguments = new Dictionary<string, object?>
             {
                 ["x-queue-type"] = "quorum",
                 ["x-dead-letter-exchange"] = ExchangeName,
@@ -325,7 +325,7 @@ namespace MassiveJobs.RabbitMqBroker
             return arguments;
         }
 
-        private protected async Task DeclareAndBindQueueAsync(IChannel channel, string queueName, IDictionary<string, object> arguments,
+        private protected async Task DeclareAndBindQueueAsync(IChannel channel, string queueName, IDictionary<string, object?> arguments,
             CancellationToken cancellationToken)
         {
             await channel.QueueDeclareAsync(queueName, durable: true, exclusive: false, autoDelete: false, arguments: arguments,

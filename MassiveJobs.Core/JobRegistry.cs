@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace MassiveJobs.Core
 {
@@ -17,7 +18,7 @@ namespace MassiveJobs.Core
         private readonly Dictionary<string, JobRegistration> _byTag = new Dictionary<string, JobRegistration>(StringComparer.Ordinal);
         private readonly Dictionary<Type, JobRegistration> _byType = new Dictionary<Type, JobRegistration>();
 
-        internal JobRegistry(IEnumerable<JobRegistration> registrations, IEnumerable<PeriodicJobDefinition> periodicJobs = null)
+        internal JobRegistry(IEnumerable<JobRegistration> registrations, IEnumerable<PeriodicJobDefinition>? periodicJobs = null)
         {
             foreach (var registration in registrations) Add(registration);
 
@@ -42,13 +43,13 @@ namespace MassiveJobs.Core
 
         public IReadOnlyCollection<JobRegistration> Registrations => _byTag.Values;
 
-        public bool TryGetByTag(string tag, out JobRegistration registration)
+        public bool TryGetByTag(string? tag, [NotNullWhen(true)] out JobRegistration? registration)
         {
             registration = null;
             return tag != null && _byTag.TryGetValue(tag, out registration);
         }
 
-        public bool TryGetByType(Type jobType, out JobRegistration registration)
+        public bool TryGetByType(Type? jobType, [NotNullWhen(true)] out JobRegistration? registration)
         {
             registration = null;
             return jobType != null && _byType.TryGetValue(jobType, out registration);

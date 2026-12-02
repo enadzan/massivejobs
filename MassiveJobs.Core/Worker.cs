@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -46,11 +47,11 @@ namespace MassiveJobs.Core
         internal static readonly TimeSpan JobCancellationTimeout = TimeSpan.FromSeconds(5);
 
         // Cancelled when the worker stops: it takes no new messages.
-        private CancellationTokenSource _stopSource;
+        private CancellationTokenSource? _stopSource;
 
         // The jobs' token: cancelled when the worker stops without waiting (any more) for its running jobs.
-        private CancellationTokenSource _jobsSource;
-        private Task _runTask;
+        private CancellationTokenSource? _jobsSource;
+        private Task? _runTask;
 
         // Jobs running now, for the shutdown log and the metrics.
         private int _runningJobs;
@@ -118,9 +119,9 @@ namespace MassiveJobs.Core
         /// </summary>
         public async Task StopAsync(CancellationToken abortToken)
         {
-            Task runTask;
-            CancellationTokenSource stopSource;
-            CancellationTokenSource jobsSource;
+            Task? runTask;
+            CancellationTokenSource? stopSource;
+            CancellationTokenSource? jobsSource;
 
             lock (_startStopLock)
             {
@@ -132,13 +133,14 @@ namespace MassiveJobs.Core
                 _jobsSource = null;
             }
 
-            if (runTask == null) return;
+            // Set together by Start.
+            if (runTask == null || stopSource == null || jobsSource == null) return;
 
             MassiveJobsDiagnostics.Unregister(this);
             stopSource.Cancel();
 
             var gaveUp = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            ITimer giveUpTimer = null;
+            ITimer? giveUpTimer = null;
 
             // Runs synchronously when the token is cancelled (or right here if it already is), so the wait for the
             // cancelled jobs starts at that moment.
@@ -293,7 +295,7 @@ namespace MassiveJobs.Core
         /// Deserializes a message, catching every failure (missing or unknown job tag, corrupt body).
         /// Returns false with <paramref name="error"/> set when the message can't be turned into a job.
         /// </summary>
-        protected bool TryDeserializeJob(RawMessage rawMessage, IServiceScope scope, out JobInfo job, out string error)
+        protected bool TryDeserializeJob(RawMessage rawMessage, IServiceScope scope, [NotNullWhen(true)] out JobInfo? job, [NotNullWhen(false)] out string? error)
         {
             job = null;
 
@@ -336,7 +338,7 @@ namespace MassiveJobs.Core
             Log.MovingUnreadableMessage(Logger, rawMessage.TypeTag, QueueName, Options.FailedQueueName, error);
 
             var failedMessage = CopyForRepublish(rawMessage);
-            failedMessage.Headers[ErrorHeader] = error;
+            failedMessage.Headers![ErrorHeader] = error;
             failedMessage.Headers[OriginalQueueHeader] = QueueName;
 
             await MessagePublisher.PublishAsync(Options.FailedQueueName, new[] { failedMessage }, cancellationToken).ConfigureAwait(false);
@@ -349,7 +351,7 @@ namespace MassiveJobs.Core
         /// </summary>
         internal static RawMessage CopyForRepublish(RawMessage rawMessage)
         {
-            var headers = new Dictionary<string, object>();
+            var headers = new Dictionary<string, object?>();
 
             if (rawMessage.Headers != null)
             {

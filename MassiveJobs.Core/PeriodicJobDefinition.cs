@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace MassiveJobs.Core
 {
@@ -10,7 +10,7 @@ namespace MassiveJobs.Core
     /// </summary>
     internal sealed class PeriodicJobDefinition
     {
-        public PeriodicJobDefinition(string id, Type jobType, Type argsType, object args, PeriodicSchedule schedule, int? timeoutMs = null)
+        public PeriodicJobDefinition(string id, Type jobType, Type argsType, object? args, PeriodicSchedule schedule, int? timeoutMs = null)
         {
             if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("A periodic job needs an id", nameof(id));
 
@@ -25,7 +25,7 @@ namespace MassiveJobs.Core
         public string Id { get; }
         public Type JobType { get; }
         public Type ArgsType { get; }
-        public object Args { get; }
+        public object? Args { get; }
         public PeriodicSchedule Schedule { get; }
         public int? TimeoutMs { get; }
 

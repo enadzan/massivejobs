@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -35,7 +35,7 @@ namespace MassiveJobs.Core
         /// Registers <paramref name="jobType"/>. <paramref name="argsType"/> is needed only for a class that isn't a
         /// <c>Job</c>/<c>JobAsync</c> and has more than one <c>Perform</c> method. Throws if the type can't be a job.
         /// </summary>
-        internal static JobRegistration Create(Type jobType, string tag = null, Type argsType = null)
+        internal static JobRegistration Create(Type jobType, string? tag = null, Type? argsType = null)
         {
             if (jobType == null) throw new ArgumentNullException(nameof(jobType));
 
@@ -77,7 +77,7 @@ namespace MassiveJobs.Core
             var argsTypes = jobType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
                 .Where(m => m.Name == "Perform")
                 .Select(m => GetPerformArgsType(m.GetParameters()))
-                .Where(t => t != null)
+                .OfType<Type>()
                 .Distinct()
                 .ToList();
 
@@ -88,9 +88,9 @@ namespace MassiveJobs.Core
                 : $"{jobType} has Perform methods for several argument types: register it with the arguments type (WithJob<TJob, TArgs>)");
         }
 
-        private static Type GetBaseArgsType(Type type)
+        private static Type? GetBaseArgsType(Type type)
         {
-            for (var t = type; t != null; t = t.BaseType)
+            for (Type? t = type; t != null; t = t.BaseType)
             {
                 if (!t.IsGenericType) continue;
 
@@ -102,7 +102,7 @@ namespace MassiveJobs.Core
             return null;
         }
 
-        private static Type GetPerformArgsType(ParameterInfo[] parameters)
+        private static Type? GetPerformArgsType(ParameterInfo[] parameters)
         {
             switch (parameters.Length)
             {

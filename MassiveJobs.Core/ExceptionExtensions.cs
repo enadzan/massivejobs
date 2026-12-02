@@ -5,7 +5,7 @@ namespace MassiveJobs.Core
 {
     internal static class ExceptionExtensions
     {
-        public static string GetSummary(this Exception ex)
+        public static string GetSummary(this Exception? ex)
         {
             if (ex is AggregateException aggEx)
             {
