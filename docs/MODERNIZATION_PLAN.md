@@ -254,6 +254,9 @@ hosting, failed jobs, observability, trimming.
   Traces and metrics ✅, following XactJobs (`XactJobsTracing`, `XactJobsMetrics`): one root Consumer activity per run,
   linked to the publisher's `traceparent` header; metric names in `MassiveJobsTelemetry`'s docs. Drain benchmark unchanged
   without listeners (42,000 jobs/s median).
+  Health check ✅: `MassiveJobsHealthCheck` over the workers' receivers (healthy, degraded while reconnecting, unhealthy
+  after 1 min). Only the HealthChecks abstractions (registering needs the app's `AddHealthChecks()`). The publisher's
+  connection isn't checked: it connects on demand.
 - **Cleanup:** seal classes not designed for inheritance; nullable annotations.
 - **Trimming/AOT:** `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` on the reflection paths. A source generator for job
   invokers is a post-1.0 option.

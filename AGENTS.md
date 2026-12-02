@@ -38,7 +38,7 @@ Both lists are defined once in `Directory.Build.props` (`LibraryTargetFrameworks
 Code that needs APIs missing from `netstandard2.0` must use `#if NET` or a polyfill package (added only when it's actually used).
 Microsoft.Extensions.* packages use 10.0.x for `netstandard2.0`/`net10.0` and 11.0.x for `net11.0`.
 On net11.0 the `*.Abstractions` packages and System.Text.Json are part of Microsoft.NETCore.App, so NuGet prunes them
-and the net11.0 package groups list no Microsoft.Extensions dependencies. That's expected.
+and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions` (not in-box). That's expected.
 
 ## Repository layout
 
@@ -88,7 +88,7 @@ dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll dra
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 111/111 on net10.0 and net11.0, about 9 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 115/115 on net10.0 and net11.0, about 9 s per TFM.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
@@ -187,6 +187,9 @@ in it, and a retry published inside it links to it). Metrics: `massivejobs.job.a
 completed/retried/failed/interrupted, queue, job tag), `.job.running` (observable, per queue), `.job.published`,
 `massivejobs.message.unknown_tag`, `.message.unreadable`, `massivejobs.periodic.runs`. Nothing is created while nothing
 listens (`HasListeners`, `Enabled`). Only registered tags are metric tags, except `unknown_tag`'s (rare).
+`MassiveJobsHealthCheck` (`AddHealthChecks().AddCheck<MassiveJobsHealthCheck>(…)`): each `Worker` records whether it has a
+receiver and since when it hasn't; healthy when all have one (or no workers run), degraded while one reconnects, the
+registration's failure status after 1 min without one.
 
 Periodic jobs (`[PeriodicJob(id, cron or seconds)]` on the job class, like XactJobs' `[XactPeriodicJob]`; internal
 `PeriodicJobDefinition`, `PeriodicSchedule`, `PeriodicJobRegistry`): defined wherever the job class is registered. A periodic

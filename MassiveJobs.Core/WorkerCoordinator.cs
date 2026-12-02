@@ -40,11 +40,13 @@ namespace MassiveJobs.Core
             {
                 if (_workers != null) return;
 
-                _workers = CreateWorkers();
-                foreach (var worker in _workers)
+                var workers = CreateWorkers();
+                foreach (var worker in workers)
                 {
                     worker.Start();
                 }
+
+                Volatile.Write(ref _workers, workers);
 
                 if (DefinesPeriodicJobs)
                 {
@@ -117,6 +119,9 @@ namespace MassiveJobs.Core
             source.Cancel();
             return source;
         }
+
+        /// <summary>The started workers; null while they aren't started.</summary>
+        internal IReadOnlyList<Worker> Workers => Volatile.Read(ref _workers);
 
         private bool DefinesPeriodicJobs => _serviceProvider.GetRequiredService<PeriodicJobRegistry>().Entries.Count > 0;
 

@@ -52,8 +52,12 @@ namespace MassiveJobs.Core
         private CancellationTokenSource _jobsSource;
         private Task _runTask;
 
-        // Jobs running now, for the shutdown log.
+        // Jobs running now, for the shutdown log and the metrics.
         private int _runningJobs;
+
+        // When the worker last stopped receiving (TimeProvider timestamp), or ReceivingNow while it has a receiver.
+        private const long ReceivingNow = -1;
+        private long _notReceivingSince;
 
         protected readonly WorkerType WorkerType;
         protected internal readonly string QueueName;
@@ -77,6 +81,7 @@ namespace MassiveJobs.Core
             TimeProvider = serviceProvider.GetRequiredService<TimeProvider>();
 
             QueueName = GetQueueName(Options, workerType, index);
+            _notReceivingSince = TimeProvider.GetTimestamp();
         }
 
         protected abstract ReceiverOptions ReceiverOptions { get; }
@@ -97,6 +102,7 @@ namespace MassiveJobs.Core
 
                 _stopSource = new CancellationTokenSource();
                 _jobsSource = new CancellationTokenSource();
+                Volatile.Write(ref _notReceivingSince, TimeProvider.GetTimestamp());
 
                 var stoppingToken = _stopSource.Token;
                 var jobsToken = _jobsSource.Token;
@@ -193,6 +199,7 @@ namespace MassiveJobs.Core
                 try
                 {
                     var receiver = await _messageConsumer.CreateReceiverAsync(QueueName, ReceiverOptions, stoppingToken).ConfigureAwait(false);
+                    Volatile.Write(ref _notReceivingSince, ReceivingNow);
                     try
                     {
                         await ProcessAsync(receiver, stoppingToken, jobsToken).ConfigureAwait(false);
@@ -204,6 +211,7 @@ namespace MassiveJobs.Core
                     }
                     finally
                     {
+                        Volatile.Write(ref _notReceivingSince, TimeProvider.GetTimestamp());
                         await DisposeReceiverAsync(receiver).ConfigureAwait(false);
                     }
                 }
@@ -235,6 +243,19 @@ namespace MassiveJobs.Core
         }
 
         internal int RunningJobs => Volatile.Read(ref _runningJobs);
+
+        /// <summary>
+        /// Null while the worker has a receiver; otherwise how long it has been without one (connecting, or waiting to
+        /// reconnect).
+        /// </summary>
+        internal TimeSpan? NotReceivingFor
+        {
+            get
+            {
+                var since = Volatile.Read(ref _notReceivingSince);
+                return since == ReceivingNow ? (TimeSpan?)null : TimeProvider.GetElapsedTime(since);
+            }
+        }
 
         /// <summary>Runs a job, counted as running meanwhile.</summary>
         protected async Task RunJobAsync(IJobRunner jobRunner, JobInfo job, IServiceScope scope, CancellationToken jobsToken)

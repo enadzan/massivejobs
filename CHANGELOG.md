@@ -163,6 +163,9 @@ In 1.0:
   `MeterName`), for OpenTelemetry: an activity per run of a job, linked to the trace that published it (a `traceparent`
   message header); counters and histograms of runs by outcome, their duration, running and published jobs, unknown tags,
   unreadable messages and periodic runs. Nothing is recorded while nothing listens.
+- `MassiveJobsHealthCheck`: `services.AddHealthChecks().AddCheck<MassiveJobsHealthCheck>("massivejobs")`. Degraded while a
+  worker reconnects to the broker, unhealthy after a minute without consuming. Core depends on
+  `Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions`.
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.
