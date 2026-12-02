@@ -14,6 +14,11 @@
 - **Periodic jobs are defined in code**, with `[PeriodicJob]` on the job class (see below), instead of published at runtime.
 - **Register your jobs.** Only registered jobs can be published and run: `WithJob<MyJob>("my-job")` or
   `WithJobsFromAssembly(assembly)`, in every app that publishes or runs them (see below).
+- **Jobs are found at compile time.** MassiveJobs.Core brings a source generator that lists each project's job classes and
+  writes the code that calls `Perform`; nothing is found by reflection at runtime. A project that registers jobs needs a
+  C# compiler from the .NET 8 SDK or Visual Studio 2022 17.8 on. Private nested job classes must become internal (the
+  generator warns, MJ0005). Under trimming or Native AOT, list the jobs' argument types in a `JsonSerializerContext` and
+  set `MassiveJobsOptions.JsonTypeInfoResolver`.
 - **Two packages, one way to configure.** `MassiveJobs.Core.Hosting` and `MassiveJobs.RabbitMqBroker.Hosting` are gone:
   remove them and use `MassiveJobs.Core` and `MassiveJobs.RabbitMqBroker`. Every app configures MassiveJobs the same way:
 
@@ -108,13 +113,13 @@ In 1.0:
   `RabbitMqOptions`, the in-memory broker classes and the RabbitMQ consumer, publisher and browser. Only the RabbitMQ
   package's own classes can derive from `RabbitMqMessageBroker`. Internal now: `ReflectionUtilities`
   (`ReflectionCache`, `JobReflectionInfo`, `PerformMethodType`), `ExceptionExtensions`, `SafeDisposingExtensions`.
-  Still open for inheritance: `DefaultJobPublisher` (routing), `BaseSerializer` (custom serializers), the job base classes.
+  Still open for inheritance: `DefaultJobPublisher` (routing), the job base classes.
 - **Nullable annotations.** Both packages are annotated for nullable reference types; apps with nullable enabled may get
   new warnings where they pass or read null. Null where it's allowed: `JobInfo.Args`, `Err`, `GroupKey`,
   `PeriodicRunInfo`; `RawMessage.TypeTag` (a message from another publisher may have none); `FailedJob`'s `JobTag`, `Job`,
   `ReadError`, `Error` and `OriginalQueue`; the `RabbitMqOptions` strings; the optional parameters. Header dictionaries
   are `IDictionary<string, object?>` (`RawMessage.Headers`, itself nullable) and `IReadOnlyDictionary<string, object?>`
-  (`FailedJob.Headers`). `RawMessage.Body` defaults to an empty array. `BaseSerializer.DeserializeEnvelope` returns `object?`.
+  (`FailedJob.Headers`). `RawMessage.Body` defaults to an empty array.
 - **`IJobRunner`** is now `Task RunJobAsync(JobInfo, IServiceScope, CancellationToken)`. It runs the job and throws on failure;
   rescheduling and acknowledging moved to the workers.
 - **`IWorkerCoordinator`** gained `StartAsync`/`StopAsync`. The workers (`Worker`, `WorkerImmediate`, `WorkerScheduled`,
@@ -130,6 +135,20 @@ In 1.0:
   (`MassiveJobsMediator.Deinitialize`) still cancels running jobs at once.
 - **Job construction** uses `ActivatorUtilities`: the constructor is chosen deterministically and every parameter is
   resolved from the job's scope (an `IJobPublisher` parameter gets the scoped publisher, as before).
+- **Source generator instead of reflection.** The jobs `WithJobsFromAssembly` registers, and the code that calls a
+  plain class's `Perform`, are generated when the project compiles (the analyzer `MassiveJobs.Core.Generators.dll` in the
+  MassiveJobs.Core package; C# 7.3 output, so .NET Framework projects work too). The assembly scan and the reflection
+  path are gone:
+  - `WithJobsFromAssembly` throws for an assembly the generator didn't run for (one that doesn't reference
+    MassiveJobs.Core), and skips private and protected nested job classes (warning MJ0005).
+  - A plain class (not derived from `Job`/`JobAsync`) runs only if the generator saw it passed to `WithJob<T>()` (or to a
+    type parameter marked `[JobTypeArgument]`). What can't be a job is a compile error: no public `Perform` (MJ0001),
+    `Perform` methods for several argument types without `WithJob<TJob, TArgs>` (MJ0002), no `Perform` for the given
+    arguments (MJ0003), a job type that is an unmarked type parameter (MJ0004), a private job class (MJ0006).
+  - `BaseSerializer` was removed: implement `IJobSerializer`. `DefaultSerializer` writes the envelope itself (the bytes
+    are unchanged) and takes an optional `IJsonTypeInfoResolver` for the arguments.
+  - `DefaultJobRunner`'s constructor takes the `JobRegistry`.
+  - `ReflectionUtilities` (internal since this release) was deleted.
 
 ### Fixed
 
@@ -184,6 +203,11 @@ In 1.0:
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.
+- Trimming and Native AOT: both libraries are `IsAotCompatible` on .NET and free of trim and AOT warnings. Job arguments
+  can be serialized with source-generated metadata: `MassiveJobsOptions.JsonTypeInfoResolver = MyJsonContext.Default`.
+  At start MassiveJobs checks that every registered job's arguments have metadata. Strings and other primitives need none.
+- `JobTypeArgumentAttribute` and `JobArgsTypeArgumentAttribute`, for an app's own generic methods that register jobs.
+- The RabbitMQ connection's name is `MassiveJobs.NET/{entry assembly name}` (it was the file name, empty in single-file apps).
 - `TimeProvider` support: register a `FakeTimeProvider` (Microsoft.Extensions.TimeProvider.Testing) to test scheduled
   jobs, retries, periodic jobs and timeouts without waiting, on the in-memory broker. netstandard2.0 gets it from
   `Microsoft.Bcl.TimeProvider`.

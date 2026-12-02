@@ -21,7 +21,7 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Registering_a_job_reads_its_periodic_jobs()
         {
-            var registration = JobRegistration.Create(typeof(TwoSchedulesJob));
+            var registration = JobRegistration.Create<TwoSchedulesJob>();
             var jobs = registration.PeriodicJobs.OrderBy(d => d.Id).ToList();
 
             Assert.AreEqual(2, jobs.Count);
@@ -43,14 +43,19 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Invalid_attributes_fail_the_registration()
         {
-            foreach (var type in new[]
+            foreach (var (name, create) in new (string, Func<JobRegistration>)[]
                      {
-                         typeof(BadCronJob), typeof(UnknownTimeZoneJob), typeof(ConfigWithoutStringJob), typeof(IntArgsJob),
-                         typeof(EmptyIdJob), typeof(TimeZoneOnIntervalJob), typeof(ZeroIntervalJob)
+                         (nameof(BadCronJob), () => JobRegistration.Create<BadCronJob>()),
+                         (nameof(UnknownTimeZoneJob), () => JobRegistration.Create<UnknownTimeZoneJob>()),
+                         (nameof(ConfigWithoutStringJob), () => JobRegistration.Create<ConfigWithoutStringJob>()),
+                         (nameof(IntArgsJob), () => JobRegistration.Create<IntArgsJob>()),
+                         (nameof(EmptyIdJob), () => JobRegistration.Create<EmptyIdJob>()),
+                         (nameof(TimeZoneOnIntervalJob), () => JobRegistration.Create<TimeZoneOnIntervalJob>()),
+                         (nameof(ZeroIntervalJob), () => JobRegistration.Create<ZeroIntervalJob>())
                      })
             {
-                var ex = Assert.ThrowsExactly<ArgumentException>(() => JobRegistration.Create(type), type.Name);
-                StringAssert.Contains(ex.Message, "[PeriodicJob]", type.Name);
+                var ex = Assert.ThrowsExactly<ArgumentException>(() => create(), name);
+                StringAssert.Contains(ex.Message, "[PeriodicJob]", name);
             }
         }
 
@@ -75,7 +80,7 @@ namespace MassiveJobs.Core.Tests
 
         [PeriodicJob("often", 30)]
         [PeriodicJob("nightly", "0 0 3 * * ?", TimeZone = "UTC", Config = "night", TimeoutMs = 60000)]
-        private class TwoSchedulesJob
+        internal class TwoSchedulesJob
         {
             public void Perform(string config)
             {
@@ -84,13 +89,13 @@ namespace MassiveJobs.Core.Tests
 
         [PeriodicJob("a", 1, Config = "a")]
         [PeriodicJob("b", 1, Config = "b")]
-        private class ConfigJob
+        internal class ConfigJob
         {
             public void Perform(string config) => Configs.Enqueue(config);
         }
 
         [PeriodicJob("same", 60)]
-        private class SameIdJob1
+        internal class SameIdJob1
         {
             public void Perform()
             {
@@ -98,7 +103,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob("same", 60)]
-        private class SameIdJob2
+        internal class SameIdJob2
         {
             public void Perform()
             {
@@ -106,7 +111,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob("bad-cron", "not a cron")]
-        private class BadCronJob
+        internal class BadCronJob
         {
             public void Perform()
             {
@@ -114,7 +119,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob("unknown-tz", "0 0 3 * * ?", TimeZone = "No/Such_Zone")]
-        private class UnknownTimeZoneJob
+        internal class UnknownTimeZoneJob
         {
             public void Perform()
             {
@@ -122,7 +127,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob("config", 60, Config = "x")]
-        private class ConfigWithoutStringJob
+        internal class ConfigWithoutStringJob
         {
             public void Perform()
             {
@@ -130,7 +135,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob("int-args", 60)]
-        private class IntArgsJob
+        internal class IntArgsJob
         {
             public void Perform(int args)
             {
@@ -138,7 +143,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob(" ", 60)]
-        private class EmptyIdJob
+        internal class EmptyIdJob
         {
             public void Perform()
             {
@@ -146,7 +151,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob("tz-interval", 60, TimeZone = "UTC")]
-        private class TimeZoneOnIntervalJob
+        internal class TimeZoneOnIntervalJob
         {
             public void Perform()
             {
@@ -154,7 +159,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [PeriodicJob("zero", 0)]
-        private class ZeroIntervalJob
+        internal class ZeroIntervalJob
         {
             public void Perform()
             {

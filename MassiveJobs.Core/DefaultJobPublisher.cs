@@ -138,7 +138,7 @@ namespace MassiveJobs.Core
             {
                 batch.Add(new RawMessage
                 {
-                    TypeTag = JobRegistry.GetForPublishing(job).Tag,
+                    TypeTag = JobRegistry.GetRegistration(job).Tag,
                     Body = JobSerializer.Serialize(job),
                     IsPersistent = true,
                     DeliverAtUtc = isFailedQueue ? null : job.RunAtUtc,

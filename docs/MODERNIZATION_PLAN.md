@@ -261,10 +261,18 @@ hosting, failed jobs, observability, trimming.
   ids; the last interpolated messages (`SafeDispose`) are gone.
 - **Cleanup ✅:** classes not designed for inheritance sealed, reflection and helper classes internal. Nullable reference
   types enabled for both libraries (`Directory.Build.props`), 192 warnings resolved by annotating what can be null, not by
-  suppressing; `NotNullWhen` is defined internally for netstandard2.0 (`NullableAttributes.cs`). The four `Perform`
+  suppressing; `NotNullWhen` is defined internally for netstandard2.0 (`NullableAttributes.cs`, now `CodeAnalysisAttributes.cs`). The four `Perform`
   delegates became one. Drain benchmark unchanged (41,500 jobs/s median).
-- **Trimming/AOT:** `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` on the reflection paths. A source generator for job
-  invokers is a post-1.0 option.
+- **Source generator, trimming and Native AOT ✅** (brought into 1.0, maintainer decision 2026-12-02, so the API could still
+  change): no reflection path is left, instead of annotating one with `[RequiresUnreferencedCode]`.
+  `MassiveJobs.Core.Generators` (packed into the Core package) lists each project's `Job`/`JobAsync` classes for
+  `WithJobsFromAssembly` and writes the invokers of plain classes passed to `WithJob<T>()` (or any type parameter marked
+  `[JobTypeArgument]`); what can't be a job is a compile error (MJ0001–MJ0006). Decisions: generator only (no reflection
+  fallback; a job the generator didn't see fails at registration); plain jobs are found from `WithJob<T>()` calls, not by
+  scanning every class with a `Perform`. `DefaultSerializer` writes the envelope itself (byte-identical, the 1.0 fixtures
+  pass) and takes the arguments' metadata from `MassiveJobsOptions.JsonTypeInfoResolver`, checked at start. Both libraries
+  are `IsAotCompatible`; `MassiveJobs.AotSmoke` is published with Native AOT in CI (trimmed locally: no clang here).
+  Drain benchmark unchanged (master 40,300–41,900 vs 42,200–43,200 jobs/s median, side by side), 3% less allocated per job.
 
 ### Phase 5: Test suite
 

@@ -49,6 +49,12 @@ jobs:
           --logger trx --results-directory TestResults
           --collect "XPlat Code Coverage"
 
+      - name: Generator tests
+        run: >
+          dotnet test MassiveJobs.Core.Generators.Tests/MassiveJobs.Core.Generators.Tests.csproj
+          --configuration Release --no-build
+          --logger trx --results-directory TestResults
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -75,6 +81,25 @@ jobs:
         with:
           name: packages
           path: artifacts/*nupkg
+
+  aot:
+    name: Native AOT smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      # Warnings are errors in CI: a trim or AOT warning in MassiveJobs or the generated code fails the publish.
+      - name: Publish
+        run: dotnet publish MassiveJobs.AotSmoke --configuration Release --framework net10.0 --output aot-smoke
+
+      - name: Run
+        run: ./aot-smoke/MassiveJobs.AotSmoke
 
   integration:
     name: RabbitMQ integration tests

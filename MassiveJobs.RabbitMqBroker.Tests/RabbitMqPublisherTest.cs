@@ -104,7 +104,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             Assert.AreEqual(1, _performCount);
         }
 
-        private class DummyJob: Job<DummyJob>
+        internal class DummyJob: Job<DummyJob>
         {
             public override void Perform()
             {
@@ -112,7 +112,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             }
         }
 
-        private class DummyJobWithArgs : Job<DummyJobWithArgs, DummyJobArgs>
+        internal class DummyJobWithArgs : Job<DummyJobWithArgs, DummyJobArgs>
         {
             public override void Perform(DummyJobArgs _)
             {
@@ -120,7 +120,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             }
         }
 
-        private class DummyJobWithArgs2 : Job<DummyJobWithArgs2, DummyJobArgs2>
+        internal class DummyJobWithArgs2 : Job<DummyJobWithArgs2, DummyJobArgs2>
         {
             public override void Perform(DummyJobArgs2 _)
             {
@@ -129,14 +129,14 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             }
         }
 
-        private class DummyJobArgs
+        internal class DummyJobArgs
         {
             public int SomeId { get; set; }
 
             public string SomeName { get; set; }
         }
 
-        private class DummyJobArgs2
+        internal class DummyJobArgs2
         {
             public int SomeId2 { get; set; }
 

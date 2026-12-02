@@ -40,7 +40,7 @@ namespace Microsoft.Extensions.DependencyInjection
 
             services.TryAddSingleton<IWorkerCoordinator, WorkerCoordinator>();
             services.TryAddSingleton<IJobRunner, DefaultJobRunner>();
-            services.TryAddSingleton<IJobSerializer, DefaultSerializer>();
+            services.TryAddSingleton<IJobSerializer>(sp => new DefaultSerializer(sp.GetRequiredService<MassiveJobsOptions>().JsonTypeInfoResolver));
             services.TryAddScoped<IJobPublisher, DefaultJobPublisher>();
             services.TryAddSingleton<IFailedJobs, FailedJobs>();
             services.TryAddSingleton<PeriodicJobRegistry>();

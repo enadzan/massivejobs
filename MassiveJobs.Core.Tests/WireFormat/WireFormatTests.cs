@@ -33,8 +33,8 @@ namespace MassiveJobs.Core.Tests.WireFormat
 
         private static readonly JobRegistry Registry = new JobRegistry(new[]
         {
-            JobRegistration.Create(typeof(GoldenJob)),
-            JobRegistration.Create(typeof(GoldenVoidJob))
+            JobRegistration.Create<GoldenJob>(),
+            JobRegistration.Create<GoldenVoidJob>()
         });
 
         private static JobInfo Case(string name)
@@ -128,7 +128,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
         {
             var job = Case(caseName);
 
-            Assert.AreEqual(typeTag, Registry.GetForPublishing(job).Tag, "job tag");
+            Assert.AreEqual(typeTag, Registry.GetRegistration(job).Tag, "job tag");
             Assert.AreEqual(body, Convert.ToBase64String(new DefaultSerializer().Serialize(job)), caseName);
         }
 
@@ -160,7 +160,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
             return CaseNames.Select(name =>
             {
                 var job = Case(name);
-                return (name, Registry.GetForPublishing(job).Tag, Convert.ToBase64String(new DefaultSerializer().Serialize(job)));
+                return (name, Registry.GetRegistration(job).Tag, Convert.ToBase64String(new DefaultSerializer().Serialize(job)));
             });
         }
     }

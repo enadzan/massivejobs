@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Text.Json.Serialization.Metadata;
 
 namespace MassiveJobs.Core
 {
@@ -109,6 +110,14 @@ namespace MassiveJobs.Core
         /// jobs. The app that publishes the job decides. Default 10 s.
         /// </summary>
         public TimeSpan LongRunningThreshold { get; set; } = TimeSpan.FromSeconds(10);
+
+        /// <summary>
+        /// The System.Text.Json metadata of the jobs' arguments types, e.g. <c>MyJobsJsonContext.Default</c> for
+        /// <c>[JsonSerializable(typeof(MyArgs))] partial class MyJobsJsonContext : JsonSerializerContext</c>. Needed under
+        /// Native AOT and trimming; otherwise null uses reflection. Strings and the other primitive types need none.
+        /// MassiveJobs checks at start that every registered job's arguments type has metadata.
+        /// </summary>
+        public IJsonTypeInfoResolver? JsonTypeInfoResolver { get; set; }
 
         internal const int DefaultBatchSize = 200;
 

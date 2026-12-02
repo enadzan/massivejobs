@@ -49,7 +49,7 @@ namespace MassiveJobs.Core
             };
 
             var body = serializer.Serialize(template);
-            var text = jobs.GetForPublishing(template).Tag + "\n" + definition.Schedule + "\n";
+            var text = jobs.GetRegistration(template).Tag + "\n" + definition.Schedule + "\n";
 
             using (var sha = SHA256.Create())
             {

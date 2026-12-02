@@ -151,7 +151,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         // ReSharper disable ClassNeverInstantiated.Local
-        private class IncrementJob : Job<IncrementJob, bool>
+        internal class IncrementJob : Job<IncrementJob, bool>
         {
             private readonly Counter _counter;
 
@@ -166,7 +166,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class StubbornJob : JobAsync<StubbornJob>
+        internal class StubbornJob : JobAsync<StubbornJob>
         {
             public static int Started;
             public static TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
@@ -180,7 +180,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class DisposableJob : Job<DisposableJob>, IDisposable
+        internal class DisposableJob : Job<DisposableJob>, IDisposable
         {
             private readonly Counter _counter;
 
@@ -200,7 +200,7 @@ namespace MassiveJobs.Core.Tests
             }
         }
 
-        private class DependentJob : Job<DependentJob>
+        internal class DependentJob : Job<DependentJob>
         {
             private readonly Counter _counter;
             private readonly IJobPublisher _publisher;
@@ -221,7 +221,7 @@ namespace MassiveJobs.Core.Tests
         /// <summary>
         /// A consumer whose receivers for one queue can be made to fail, like a closed broker channel.
         /// </summary>
-        private class LosingConsumer : IMessageConsumer
+        internal class LosingConsumer : IMessageConsumer
         {
             private readonly IMessageConsumer _inner;
             private readonly string _queueName;
@@ -251,7 +251,7 @@ namespace MassiveJobs.Core.Tests
             public void Dispose() => _inner.Dispose();
         }
 
-        private class LosableReceiver : IMessageReceiver
+        internal class LosableReceiver : IMessageReceiver
         {
             private readonly IMessageReceiver _inner;
             private readonly Channel<RawMessage> _messages = Channel.CreateUnbounded<RawMessage>();

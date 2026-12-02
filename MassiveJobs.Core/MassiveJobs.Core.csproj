@@ -19,4 +19,10 @@
     <PackageReference Include="System.Diagnostics.DiagnosticSource" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
   </ItemGroup>
 
+  <!-- The source generator, packed as the package's analyzer (built, not referenced: Core itself has no jobs). -->
+  <ItemGroup>
+    <ProjectReference Include="..\MassiveJobs.Core.Generators\MassiveJobs.Core.Generators.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="..\MassiveJobs.Core.Generators\bin\$(Configuration)\netstandard2.0\MassiveJobs.Core.Generators.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
 </Project>

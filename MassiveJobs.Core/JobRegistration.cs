@@ -1,10 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 
-using MassiveJobs.Core.ReflectionUtilities;
+using Microsoft.Extensions.DependencyInjection;
+
+using MassiveJobs.Core.Generated;
 
 namespace MassiveJobs.Core
 {
@@ -13,11 +15,13 @@ namespace MassiveJobs.Core
     /// </summary>
     public sealed class JobRegistration
     {
-        private JobRegistration(Type jobType, Type argsType, string tag)
+        private JobRegistration(Type jobType, Type argsType, string tag, JobInvoker invoker, Func<IServiceProvider, object> createJob)
         {
             JobType = jobType;
             ArgsType = argsType;
             Tag = tag;
+            Invoker = invoker;
+            CreateJob = createJob;
             PeriodicJobs = ReadPeriodicJobs(jobType, argsType);
         }
 
@@ -31,61 +35,109 @@ namespace MassiveJobs.Core
         /// <summary>The periodic jobs of the job's <see cref="PeriodicJobAttribute"/>s.</summary>
         internal IReadOnlyList<PeriodicJobDefinition> PeriodicJobs { get; }
 
-        /// <summary>
-        /// Registers <paramref name="jobType"/>. <paramref name="argsType"/> is needed only for a class that isn't a
-        /// <c>Job</c>/<c>JobAsync</c> and has more than one <c>Perform</c> method. Throws if the type can't be a job.
-        /// </summary>
-        internal static JobRegistration Create(Type jobType, string? tag = null, Type? argsType = null)
-        {
-            if (jobType == null) throw new ArgumentNullException(nameof(jobType));
+        /// <summary>Calls the job's <c>Perform</c>.</summary>
+        internal JobInvoker Invoker { get; }
 
-            if (jobType.IsAbstract || jobType.IsInterface || jobType.ContainsGenericParameters)
+        /// <summary>
+        /// Creates the job in a scope. ActivatorUtilities picks the constructor deterministically and resolves its
+        /// parameters from the scope, including a scoped IJobPublisher (M2).
+        /// </summary>
+        internal Func<IServiceProvider, object> CreateJob { get; }
+
+        /// <summary>
+        /// Registers <typeparamref name="TJob"/>. A class derived from <c>Job</c>/<c>JobAsync</c> runs through its base
+        /// class; a plain class through the invoker MassiveJobs' source generator generated for it.
+        /// <paramref name="argsType"/> is needed only for a plain class with <c>Perform</c> methods for several argument
+        /// types. Throws if the type can't be a job.
+        /// </summary>
+        internal static JobRegistration Create<[JobTypeArgument, DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TJob>(
+            string? tag = null, Type? argsType = null)
+        {
+            var jobType = typeof(TJob);
+
+            if (!jobType.IsClass || jobType.IsAbstract)
             {
-                throw new ArgumentException($"{jobType} can't be a job: it must be a concrete, closed class", nameof(jobType));
+                throw new ArgumentException($"{jobType} can't be a job: it must be a concrete class", nameof(TJob));
             }
 
-            argsType = argsType ?? InferArgsType(jobType);
+            JobInvoker invoker;
+            var baseArgsType = GetBaseArgsType(jobType);
+            if (baseArgsType != null)
+            {
+                if (argsType != null && argsType != baseArgsType)
+                {
+                    throw new ArgumentException($"{jobType} takes {baseArgsType}, not {argsType}", nameof(argsType));
+                }
 
-            // Throws if there's no Perform method for these arguments.
-            ReflectionCache.GetJobReflectionInfo(jobType, argsType);
+                argsType = baseArgsType;
+                invoker = BaseClassInvoker;
+            }
+            else
+            {
+                var plain = FindPlainJob(jobType, argsType);
+                argsType = plain.ArgsType;
+                invoker = plain.Invoker;
+            }
 
             tag = tag ?? jobType.GetCustomAttribute<JobTagAttribute>(false)?.Tag ?? jobType.FullName;
 
             if (string.IsNullOrWhiteSpace(tag)) throw new ArgumentException($"The tag of job {jobType} is empty", nameof(tag));
 
-            return new JobRegistration(jobType, argsType, tag);
+            return new JobRegistration(jobType, argsType, tag!, invoker, sp => ActivatorUtilities.CreateInstance<TJob>(sp)!);
         }
 
         /// <summary>
-        /// The jobs in <paramref name="assembly"/>: concrete classes derived from <c>Job</c> or <c>JobAsync</c>.
+        /// Registers <typeparamref name="TJob"/> with the arguments <typeparamref name="TArgs"/>: see <see cref="Create{TJob}"/>.
+        /// </summary>
+        internal static JobRegistration Create<[JobTypeArgument, DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TJob,
+            [JobArgsTypeArgument] TArgs>(string? tag = null)
+            => Create<TJob>(tag, typeof(TArgs));
+
+        /// <summary>
+        /// The jobs in <paramref name="assembly"/>: concrete classes derived from <c>Job</c> or <c>JobAsync</c>, as MassiveJobs'
+        /// source generator listed them when the assembly was compiled.
         /// </summary>
         internal static IEnumerable<JobRegistration> FromAssembly(Assembly assembly)
         {
             if (assembly == null) throw new ArgumentNullException(nameof(assembly));
 
-            return assembly.GetTypes()
-                .Where(t => t.IsClass && !t.IsAbstract && !t.ContainsGenericParameters && GetBaseArgsType(t) != null)
-                .Select(t => Create(t));
+            var generated = GeneratedJobRegistry.ForAssembly(assembly) ?? throw new InvalidOperationException(
+                $"Assembly {assembly.GetName().Name} has no jobs generated by MassiveJobs' source generator. The generator runs in " +
+                "projects that reference the MassiveJobs.Core package (with a project reference to MassiveJobs.Core, reference " +
+                "MassiveJobs.Core.Generators as an analyzer).");
+
+            return generated.Jobs.Select(create => create()).ToList();
         }
 
-        private static Type InferArgsType(Type jobType)
+        // The job's base class calls its Perform (always a task: the sync Perform of Job<…> runs inside its override).
+        private static readonly JobInvoker BaseClassInvoker = new JobInvoker(true, (job, args, ct) => ((IJobPerformer)job).Perform(args, ct));
+
+        private static PlainJobInvoker FindPlainJob(Type jobType, Type? argsType)
         {
-            var fromBase = GetBaseArgsType(jobType);
-            if (fromBase != null) return fromBase;
+            var found = GeneratedJobRegistry.FindPlainJob(jobType);
 
-            // A plain class with Perform(), Perform(CancellationToken), Perform(TArgs) or Perform(TArgs, CancellationToken).
-            var argsTypes = jobType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .Where(m => m.Name == "Perform")
-                .Select(m => GetPerformArgsType(m.GetParameters()))
-                .OfType<Type>()
-                .Distinct()
-                .ToList();
+            if (found.Count == 0)
+            {
+                throw new ArgumentException(
+                    $"{jobType} isn't derived from Job or JobAsync, and MassiveJobs' source generator generated no invoker for it. " +
+                    $"The generator generates one at each WithJob<{jobType.Name}>() call it compiles: is that call in a project that " +
+                    "references the MassiveJobs.Core package?", nameof(jobType));
+            }
 
-            if (argsTypes.Count == 1) return argsTypes[0];
+            if (argsType != null)
+            {
+                return found.FirstOrDefault(p => p.ArgsType == argsType) ?? throw new ArgumentException(
+                    $"{jobType} has no generated invoker for arguments {argsType} (only for {string.Join(", ", found.Select(p => p.ArgsType.Name))}): " +
+                    $"register it with WithJob<{jobType.Name}, {argsType.Name}>()", nameof(argsType));
+            }
 
-            throw new ArgumentException(argsTypes.Count == 0
-                ? $"{jobType} can't be a job: it has no Perform method"
-                : $"{jobType} has Perform methods for several argument types: register it with the arguments type (WithJob<TJob, TArgs>)");
+            if (found.Count > 1)
+            {
+                throw new ArgumentException(
+                    $"{jobType} has Perform methods for several argument types: register it with the arguments type (WithJob<TJob, TArgs>)");
+            }
+
+            return found[0];
         }
 
         private static Type? GetBaseArgsType(Type type)
@@ -100,21 +152,6 @@ namespace MassiveJobs.Core
             }
 
             return null;
-        }
-
-        private static Type? GetPerformArgsType(ParameterInfo[] parameters)
-        {
-            switch (parameters.Length)
-            {
-                case 0:
-                    return typeof(VoidArgs);
-                case 1:
-                    return parameters[0].ParameterType == typeof(CancellationToken) ? typeof(VoidArgs) : parameters[0].ParameterType;
-                case 2:
-                    return parameters[1].ParameterType == typeof(CancellationToken) ? parameters[0].ParameterType : null;
-                default:
-                    return null;
-            }
         }
 
         private static IReadOnlyList<PeriodicJobDefinition> ReadPeriodicJobs(Type jobType, Type argsType)

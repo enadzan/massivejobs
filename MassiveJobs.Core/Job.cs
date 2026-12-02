@@ -4,9 +4,20 @@ using System.Threading.Tasks;
 
 namespace MassiveJobs.Core
 {
-    public abstract class JobAsync<TJob, TArgs>
+    /// <summary>
+    /// How a worker runs a job derived from <see cref="JobAsync{TJob, TArgs}"/> or <see cref="JobAsync{TJob}"/>: through
+    /// the base class, without reflection.
+    /// </summary>
+    internal interface IJobPerformer
+    {
+        Task Perform(object? args, CancellationToken cancellationToken);
+    }
+
+    public abstract class JobAsync<TJob, TArgs> : IJobPerformer
     {
         public abstract Task Perform(TArgs args, CancellationToken cancellationToken);
+
+        Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform((TArgs)args!, cancellationToken);
 
         public static void Publish(TArgs args, int? timeoutMs = null)
         {
@@ -75,9 +86,11 @@ namespace MassiveJobs.Core
         }
     }
 
-    public abstract class JobAsync<TJob>
+    public abstract class JobAsync<TJob> : IJobPerformer
     {
         public abstract Task Perform(CancellationToken cancellationToken);
+
+        Task IJobPerformer.Perform(object? args, CancellationToken cancellationToken) => Perform(cancellationToken);
 
         public static void Publish(int? timeoutMs = null)
         {

@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-using MassiveJobs.Core.ReflectionUtilities;
+using MassiveJobs.Core.Generated;
 
 namespace MassiveJobs.Core
 {
@@ -22,19 +22,19 @@ namespace MassiveJobs.Core
 
         private readonly TimeProvider _timeProvider;
 
-        public DefaultJobRunner(ILogger<DefaultJobRunner> logger, TimeProvider timeProvider)
+        private readonly JobRegistry _jobs;
+
+        public DefaultJobRunner(ILogger<DefaultJobRunner> logger, TimeProvider timeProvider, JobRegistry jobs)
         {
             _logger = logger;
             _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+            _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         }
 
         public async Task RunJobAsync(JobInfo jobInfo, IServiceScope scope, CancellationToken cancellationToken)
         {
-            var reflectionInfo = ReflectionCache.GetJobReflectionInfo(jobInfo.JobType, jobInfo.ArgsType);
-
-            // ActivatorUtilities picks the constructor deterministically and resolves its parameters from the job's
-            // scope, including a scoped IJobPublisher (M2).
-            var job = ActivatorUtilities.CreateInstance(scope.ServiceProvider, jobInfo.JobType);
+            var registration = _jobs.GetRegistration(jobInfo);
+            var job = registration.CreateJob(scope.ServiceProvider);
 
             var timeoutMs = jobInfo.TimeoutMs ?? DefaultJobTimeoutMs;
             var abandoned = false;
@@ -42,7 +42,7 @@ namespace MassiveJobs.Core
             using (var timeoutSource = _timeProvider.CreateTimeoutSource(TimeSpan.FromMilliseconds(timeoutMs)))
             using (var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
             {
-                var task = Invoke(reflectionInfo, job, jobInfo.Args, linkedSource.Token);
+                var task = Invoke(registration.Invoker, job, jobInfo.Args, linkedSource.Token);
 
                 try
                 {
@@ -89,13 +89,13 @@ namespace MassiveJobs.Core
             }
         }
 
-        private static Task Invoke(JobReflectionInfo reflectionInfo, object job, object? args, CancellationToken cancellationToken)
+        private static Task Invoke(JobInvoker invoker, object job, object? args, CancellationToken cancellationToken)
         {
-            if (reflectionInfo.IsAsync)
+            if (invoker.IsAsync)
             {
                 try
                 {
-                    return (Task?)reflectionInfo.Perform(job, args, cancellationToken) ?? Task.CompletedTask;
+                    return (Task?)invoker.Perform(job, args, cancellationToken) ?? Task.CompletedTask;
                 }
                 catch (Exception ex)
                 {
@@ -105,7 +105,7 @@ namespace MassiveJobs.Core
             }
 
             // Synchronous Perform: run it on the thread pool so it doesn't block the worker's consumer loop.
-            return Task.Run(() => { reflectionInfo.Perform(job, args, cancellationToken); }, CancellationToken.None);
+            return Task.Run(() => { invoker.Perform(job, args, cancellationToken); }, CancellationToken.None);
         }
 
         private void ObserveAbandoned(Task task, object job, JobInfo jobInfo)

@@ -10,15 +10,22 @@
     <AnalysisLevel>latest</AnalysisLevel>
   </PropertyGroup>
 
-  <!-- The published libraries are annotated for nullable reference types (the tests and the benchmark aren't). -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker'">
+  <!-- The published libraries and the generator are annotated for nullable reference types (the tests and the benchmark aren't). -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker' or '$(MSBuildProjectName)' == 'MassiveJobs.Core.Generators'">
     <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- Trim and Native AOT analyzers on the libraries' .NET targets (the netstandard2.0 asset can't be analyzed). -->
+  <PropertyGroup Condition="('$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker') and '$(TargetFramework)' != 'netstandard2.0'">
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <!-- Target frameworks. netstandard2.0 is the asset .NET Framework 4.6.2+ and net8/net9 apps consume. -->
   <PropertyGroup>
     <LibraryTargetFrameworks>net11.0;net10.0;netstandard2.0</LibraryTargetFrameworks>
-    <TestTargetFrameworks>net11.0;net10.0</TestTargetFrameworks>
+    <!-- Tests that need .NET (the generator's tests compile code against the running runtime) -->
+    <NetTestTargetFrameworks>net11.0;net10.0</NetTestTargetFrameworks>
+    <TestTargetFrameworks>$(NetTestTargetFrameworks)</TestTargetFrameworks>
     <!-- .NET Framework tests can only run on Windows; they exercise the netstandard2.0 asset there. -->
     <TestTargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(TestTargetFrameworks);net481</TestTargetFrameworks>
   </PropertyGroup>

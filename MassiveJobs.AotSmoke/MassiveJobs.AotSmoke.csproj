@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs jobs of both kinds (derived from Job, plain class) with the code MassiveJobs' generator generated and arguments
+    serialized by a JsonSerializerContext. Published with Native AOT in CI; locally (no C toolchain) publish it trimmed:
+      dotnet publish MassiveJobs.AotSmoke -c Release -f net10.0 -p:SmokeTrimmedOnly=true -o artifacts/aot-smoke
+    (-p:PublishTrimmed would reach the referenced projects too, and their netstandard2.0 builds can't be trimmed.)
+    Either way the publish must not warn, and the app must print "OK".
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>$(NetTestTargetFrameworks)</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+    <PublishAot Condition="'$(SmokeTrimmedOnly)' != 'true'">true</PublishAot>
+    <PublishTrimmed Condition="'$(SmokeTrimmedOnly)' == 'true'">true</PublishTrimmed>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MassiveJobs.RabbitMqBroker\MassiveJobs.RabbitMqBroker.csproj" />
+    <!-- MassiveJobs.Core's source generator; apps get it from the MassiveJobs.Core package. -->
+    <ProjectReference Include="..\MassiveJobs.Core.Generators\MassiveJobs.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

@@ -62,7 +62,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         /// <summary>
         /// One app: its own service provider and workers. Not the static mediator, so several can run at once.
         /// </summary>
-        private sealed class App : IAsyncDisposable
+        internal sealed class App : IAsyncDisposable
         {
             private readonly ServiceProvider _services;
 
@@ -341,46 +341,46 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         // test): each test registers the ones it needs. The V1/V2 classes stand for two versions of one class.
 
         [PeriodicJob("every-second", 1)]
-        private class EverySecondJob
+        internal class EverySecondJob
         {
             public void Perform() => Interlocked.Increment(ref _performCount);
         }
 
         [PeriodicJob("kept", 1)]
-        private class KeptJob
+        internal class KeptJob
         {
             public void Perform() => Interlocked.Increment(ref _otherCount);
         }
 
         [JobTag("removed-job")]
         [PeriodicJob("removed", 1)]
-        private class RemovedJobV1
+        internal class RemovedJobV1
         {
             public void Perform() => Interlocked.Increment(ref _performCount);
         }
 
         [JobTag("removed-job")]
-        private class RemovedJobV2
+        internal class RemovedJobV2
         {
             public void Perform() => Interlocked.Increment(ref _performCount);
         }
 
         [JobTag("changed-job")]
         [PeriodicJob("changed", 1, Config = "1")]
-        private class ChangedJobV1
+        internal class ChangedJobV1
         {
             public void Perform(string config) => Interlocked.Add(ref _performCount, int.Parse(config));
         }
 
         [JobTag("changed-job")]
         [PeriodicJob("changed", 1, Config = "1000")]
-        private class ChangedJobV2
+        internal class ChangedJobV2
         {
             public void Perform(string config) => Interlocked.Add(ref _performCount, int.Parse(config));
         }
 
         // Not derived from Job, so the assembly scan doesn't register it: only the "new version" registers it.
-        private class NewVersionJob
+        internal class NewVersionJob
         {
             public void Perform(int args)
             {
@@ -388,7 +388,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             }
         }
 
-        private class FlakyJob : Job<FlakyJob>
+        internal class FlakyJob : Job<FlakyJob>
         {
             public static volatile bool Succeed;
 
@@ -399,7 +399,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             }
         }
 
-        private class CountingJob : Job<CountingJob>
+        internal class CountingJob : Job<CountingJob>
         {
             public override void Perform()
             {
