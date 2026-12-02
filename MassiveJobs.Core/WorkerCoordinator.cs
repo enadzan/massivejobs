@@ -1,209 +1,115 @@
 ﻿using System;
-using System.Threading;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
 namespace MassiveJobs.Core
 {
-    public class WorkerCoordinator : IWorkerCoordinator
+    /// <summary>
+    /// Creates, starts and stops the workers. Each worker reconnects on its own, so the coordinator no longer
+    /// restarts every worker when one of them fails.
+    /// </summary>
+    internal sealed class WorkerCoordinator : IWorkerCoordinator
     {
-        protected readonly ILogger<WorkerCoordinator> Logger;
-        protected readonly List<IWorker> Workers;
-        protected readonly object WorkersLock = new object();
-
-        protected readonly IMessageConsumer MessageConsumer;
-        protected readonly IServiceProvider ServiceProvider;
-
-        private readonly Timer _reconnectTimer;
+        private readonly ILogger<WorkerCoordinator> _logger;
+        private readonly IServiceProvider _serviceProvider;
         private readonly MassiveJobsSettings _settings;
+        private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
 
-        private readonly int[] _reconnectTimes = {1, 2, 5, 10, 30, 60, 120};
-        private int _reconnectTimeIndex;
+        private List<Worker> _workers;
+        private int _disposed;
 
-        public WorkerCoordinator(IMessageConsumer messageConsumser, MassiveJobsSettings settings, 
-            IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
+        public WorkerCoordinator(MassiveJobsSettings settings, IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
         {
             _settings = settings;
-
-            ServiceProvider = serviceProvider;
-            Logger = logger;
-
-            _reconnectTimer = new Timer(Reconnect);
-
-            Workers = new List<IWorker>();
-
-            MessageConsumer = messageConsumser;
-            MessageConsumer.Disconnected += MessageBrokerDisconnected;
+            _serviceProvider = serviceProvider;
+            _logger = logger;
         }
 
-        public virtual void Dispose()
+        public async Task StartAsync(CancellationToken cancellationToken = default)
         {
-            StopJobWorkers(false);
-        }
-
-        public void StartJobWorkers()
-        {
-            lock (WorkersLock)
+            await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                if (Workers.Count > 0) return;
-                try
-                {
-                    CreateWorkers();
+                if (_workers != null) return;
 
-                    foreach (var worker in Workers)
-                    {
-                        worker.Start();
-                    }
-
-                    // reset reconnect time index upon first successful connect
-                    _reconnectTimeIndex = 0;
-                }
-                catch (Exception ex)
+                _workers = CreateWorkers();
+                foreach (var worker in _workers)
                 {
-                    Logger.LogError(ex, "Failed starting workers");
-                    StopJobWorkers(true);
+                    worker.Start();
                 }
+
+                _logger.LogInformation("Started {WorkerCount} workers", _workers.Count);
+            }
+            finally
+            {
+                _lock.Release();
             }
         }
 
-        public void StopJobWorkers()
+        public async Task StopAsync(CancellationToken cancellationToken = default)
         {
-            StopJobWorkers(false);
-        }
-
-        private void StopJobWorkers(bool reconnect)
-        {
-            lock (WorkersLock)
+            await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                _reconnectTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                if (_workers == null) return;
 
-                try
-                {
-                    foreach (var worker in Workers)
-                    {
-                        try
-                        {
-                            worker.BeginStop();
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.LogError(ex, "Begin stop for a worker failed");
-                        }
-                    }
+                await Task.WhenAll(_workers.Select(w => w.StopAsync())).ConfigureAwait(false);
+                _workers = null;
 
-                    foreach (var worker in Workers)
-                    {
-                        try
-                        {
-                            worker.WaitUntilStopped();
-                            worker.SafeDispose(Logger);
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.LogError(ex, "Stopping a worker failed");
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError(ex, "Stopping workers failed");
-                }
-
-                Workers.Clear();
-
-                if (reconnect)
-                {
-                    if (_reconnectTimeIndex < _reconnectTimes.Length - 1)
-                    {
-                        _reconnectTimeIndex++;
-                    }
-
-                    _reconnectTimer.Change(_reconnectTimes[_reconnectTimeIndex] * 1000, Timeout.Infinite);
-                    Logger.LogDebug("Reconnect timer started");
-                }
+                _logger.LogInformation("Stopped workers");
+            }
+            finally
+            {
+                _lock.Release();
             }
         }
 
-        protected void OnWorkerError(Exception _)
+        // Starting doesn't do I/O (workers connect in the background), so blocking here is short.
+        public void StartJobWorkers() => StartAsync().GetAwaiter().GetResult();
+
+        // Sync-over-async by design: callers expect the workers to be stopped when this returns.
+        public void StopJobWorkers() => StopAsync().GetAwaiter().GetResult();
+
+        public void Dispose()
         {
-            StopJobWorkers(true);
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+            // The semaphore isn't disposed: a late Stop from another owner (e.g. the static mediator) must still work.
+            StopJobWorkers();
         }
 
-        /// <summary>
-        /// This method should never be called by a sub-class.
-        /// This method is protected only to allow inheritors to create additional workers by overriding this method.
-        /// </summary>
-        protected virtual void CreateWorkers()
+        private List<Worker> CreateWorkers()
         {
-            // ReSharper disable InconsistentlySynchronizedField
-            MessageConsumer.Connect();
-
-            var errorWorker = new WorkerScheduled(WorkerType.Error, 0, ServiceProvider);
-            errorWorker.Error += OnWorkerError;
-
-            Workers.Add(errorWorker);
+            var workers = new List<Worker>
+            {
+                new ScheduledWorker(WorkerType.Error, 0, _serviceProvider)
+            };
 
             for (var i = 0; i < _settings.ScheduledWorkersCount; i++)
             {
-                //var queueName = string.Format(_settings.ScheduledQueueNameTemplate, i);
-
-                var worker = new WorkerScheduled(WorkerType.Scheduled, i, ServiceProvider);
-                worker.Error += OnWorkerError;
-
-                Workers.Add(worker);
+                workers.Add(new ScheduledWorker(WorkerType.Scheduled, i, _serviceProvider));
             }
 
             for (var i = 0; i < _settings.PeriodicWorkersCount; i++)
             {
-                //var queueName = string.Format(_settings.PeriodicQueueNameTemplate, i);
-
-                var worker = new WorkerScheduled(WorkerType.Periodic, i, ServiceProvider);
-                worker.Error += OnWorkerError;
-
-                Workers.Add(worker);
+                workers.Add(new PeriodicWorker(i, _serviceProvider));
             }
 
             for (var i = 0; i < _settings.ImmediateWorkersCount; i++)
             {
-                //var queueName = string.Format(_settings.ImmediateQueueNameTemplate, i);
-
-                var worker = new WorkerImmediate(WorkerType.Immedate, i, ServiceProvider);
-                worker.Error += OnWorkerError;
-
-                Workers.Add(worker);
+                workers.Add(new ImmediateWorker(WorkerType.Immediate, i, _serviceProvider));
             }
 
             for (var i = 0; i < _settings.LongRunningWorkersCount; i++)
             {
-                //var queueName = string.Format(_settings.LongRunningQueueNameTemplate, i);
-
-                var worker = new WorkerImmediate(WorkerType.LongRunning, i, ServiceProvider);
-                worker.Error += OnWorkerError;
-
-                Workers.Add(worker);
+                workers.Add(new ImmediateWorker(WorkerType.LongRunning, i, _serviceProvider));
             }
 
-            // ReSharper restore InconsistentlySynchronizedField
-        }
-
-        private void Reconnect(object state)
-        {
-            Logger.LogDebug("Reconnecting");
-            StartJobWorkers();
-        }
-
-        /// <summary>
-        /// This can be called from a different thread so must be in lock
-        /// </summary>
-        /// <param name="sender"></param>
-        private void MessageBrokerDisconnected(IMessageConsumer sender)
-        {
-            Logger.LogWarning("Message broker disconnected... stopping workers");
-
-            StopJobWorkers(true);
-
-            Logger.LogWarning("Message broker disconnected... stopped workers");
+            return workers;
         }
     }
 }

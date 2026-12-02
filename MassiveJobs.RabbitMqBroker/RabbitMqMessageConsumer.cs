@@ -1,6 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 using RabbitMQ.Client;
@@ -13,119 +16,170 @@ namespace MassiveJobs.RabbitMqBroker
     public class RabbitMqMessageConsumer : RabbitMqMessageBroker, IMessageConsumer
     {
         private readonly ILoggerFactory _loggerFactory;
-        private readonly ushort _prefetchCount;
-
-        public event MessageConsumerDisconnected Disconnected;
 
         public RabbitMqMessageConsumer(RabbitMqSettings rmqSettings,
             MassiveJobsSettings jobsSettings,
             ILoggerFactory loggerFactory,
             ILogger<RabbitMqMessageConsumer> consumerLogger)
-            : base(rmqSettings, jobsSettings, false, consumerLogger)
+            : base(rmqSettings, jobsSettings, consumerLogger)
         {
             _loggerFactory = loggerFactory;
-            _prefetchCount = rmqSettings.PrefetchCount;
         }
 
-        public void Connect()
+        public async Task ConnectAsync(CancellationToken cancellationToken = default)
         {
-            EnsureConnectionExists();
+            await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        public IMessageReceiver CreateReceiver(string queueName)
+        public async Task<IMessageReceiver> CreateReceiverAsync(string queueName, ReceiverOptions options, CancellationToken cancellationToken = default)
         {
-            EnsureConnectionExists();
+            var connection = await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-            return new MessageReceiver(
-                Connection,
-                queueName,
-                _prefetchCount,
-                _loggerFactory.CreateLogger<MessageReceiver>()
-            );
+            var receiver = new MessageReceiver(queueName, _loggerFactory.CreateLogger<MessageReceiver>());
+            try
+            {
+                await receiver.StartAsync(connection, options?.PrefetchCount ?? RabbitMqSettings.PrefetchCount, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await receiver.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+
+            return receiver;
         }
 
-        protected override void OnDisconnected()
+        private sealed class MessageReceiver : IMessageReceiver
         {
-            Disconnected?.Invoke(this);
-        }
-
-        private class MessageReceiver : IMessageReceiver
-        {
-            private readonly IModel _model;
-            private readonly EventingBasicConsumer _consumer;
             private readonly string _queueName;
             private readonly ILogger<MessageReceiver> _logger;
+            private readonly Channel<RawMessage> _messages = Channel.CreateUnbounded<RawMessage>(new UnboundedChannelOptions { SingleWriter = true });
 
-            public event MessageReceivedHandler MessageReceived;
+            // Acks and nacks come from several worker tasks; one at a time on the channel.
+            private readonly SemaphoreSlim _channelLock = new SemaphoreSlim(1, 1);
 
-            public MessageReceiver(IConnection connection, string queueName, ushort prefetchCount,
-                ILogger<MessageReceiver> logger)
+            private IChannel _channel;
+            private AsyncEventingBasicConsumer _consumer;
+            private volatile bool _disposing;
+
+            public MessageReceiver(string queueName, ILogger<MessageReceiver> logger)
             {
                 _queueName = queueName;
                 _logger = logger;
-
-                _model = connection.CreateModel();
-                _model.BasicQos(0, prefetchCount, false);
-
-                _consumer = new EventingBasicConsumer(_model);
-                _consumer.Received += ConsumerOnReceived;
             }
 
-            public void Dispose()
+            public ChannelReader<RawMessage> Messages => _messages.Reader;
+
+            public async Task StartAsync(IConnection connection, ushort prefetchCount, CancellationToken cancellationToken)
             {
-                if (_consumer != null)
+                _channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                // C1: a closed channel used to go unnoticed and the worker stopped consuming silently. Now the
+                // message stream fails and the worker re-creates its receiver.
+                _channel.ChannelShutdownAsync += OnChannelShutdownAsync;
+
+                await _channel.BasicQosAsync(0, prefetchCount, false, cancellationToken).ConfigureAwait(false);
+
+                _consumer = new AsyncEventingBasicConsumer(_channel);
+                _consumer.ReceivedAsync += OnReceivedAsync;
+
+                // Raised when the broker cancels the consumer, e.g. RabbitMQ 4.4's consumer_timeout_response = notify_consumer
+                // or a deleted queue. Also raised by our own cancel during disposal, which is ignored.
+                _consumer.UnregisteredAsync += OnUnregisteredAsync;
+
+                await _channel.BasicConsumeAsync(_queueName, false, _consumer, cancellationToken).ConfigureAwait(false);
+            }
+
+            private Task OnReceivedAsync(object sender, BasicDeliverEventArgs e)
+            {
+                var message = new RawMessage
                 {
-                    _consumer.Received -= ConsumerOnReceived;
+                    TypeTag = e.BasicProperties.Type,
+                    IsPersistent = e.BasicProperties.Persistent,
+                    Body = e.Body.ToArray(), // the body's memory is only valid during this callback
+                    DeliveryTag = e.DeliveryTag,
+                    Headers = e.BasicProperties.Headers != null ? new Dictionary<string, object>(e.BasicProperties.Headers) : null
+                };
+
+                _messages.Writer.TryWrite(message);
+                return Task.CompletedTask;
+            }
+
+            private Task OnChannelShutdownAsync(object sender, ShutdownEventArgs e)
+            {
+                if (!_disposing)
+                {
+                    _messages.Writer.TryComplete(new ReceiverLostException(
+                        $"RabbitMQ channel for {_queueName} was closed ({e.Initiator}: {e.ReplyCode} {e.ReplyText})", e.Exception));
                 }
 
-                _model.SafeClose();
+                return Task.CompletedTask;
             }
 
-            public void AckBatchProcessed(ulong lastDeliveryTag)
+            private Task OnUnregisteredAsync(object sender, ConsumerEventArgs e)
             {
-                _model.BasicAck(lastDeliveryTag, true);
+                if (!_disposing)
+                {
+                    _messages.Writer.TryComplete(new ReceiverLostException($"RabbitMQ consumer for {_queueName} was cancelled by the broker"));
+                }
+
+                return Task.CompletedTask;
             }
 
-            public void AckMessageProcessed(IServiceScope scope, ulong deliveryTag)
+            public async Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken = default)
             {
-                _model.BasicAck(deliveryTag, false);
-            }
-
-            public void AckBatchMessageProcessed(IServiceScope scope, ulong deliveryTag)
-            {
-            }
-
-            private void ConsumerOnReceived(object sender, BasicDeliverEventArgs e)
-            {
+                await _channelLock.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    if (MessageReceived == null) return;
+                    await _channel.BasicAckAsync(deliveryTag, false, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _channelLock.Release();
+                }
+            }
 
-                    var message = new RawMessage
-                    {
-                        TypeTag = e.BasicProperties?.Type,
-                        IsPersistent = e.BasicProperties?.Persistent ?? false,
-                        Body = e.Body.ToArray(),
-                        DeliveryTag = e.DeliveryTag,
-                        Headers = e.BasicProperties?.Headers
-                    };
+            public async Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default)
+            {
+                await _channelLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await _channel.BasicNackAsync(deliveryTag, false, requeue, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _channelLock.Release();
+                }
+            }
 
-                    MessageReceived(this, message);
+            public async ValueTask DisposeAsync()
+            {
+                if (_disposing) return;
+                _disposing = true;
+
+                _messages.Writer.TryComplete();
+
+                var channel = _channel;
+                if (channel == null) return;
+
+                channel.ChannelShutdownAsync -= OnChannelShutdownAsync;
+
+                if (_consumer != null)
+                {
+                    _consumer.ReceivedAsync -= OnReceivedAsync;
+                    _consumer.UnregisteredAsync -= OnUnregisteredAsync;
+                }
+
+                try
+                {
+                    // Closing the channel returns every unacknowledged delivery to the queue.
+                    if (channel.IsOpen) await channel.CloseAsync().ConfigureAwait(false);
+                    await channel.DisposeAsync().ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, $"Error in {nameof(ConsumerOnReceived)}");
+                    _logger.LogDebug(ex, "Failed closing the RabbitMQ channel for {QueueName}", _queueName);
                 }
-            }
-
-            public void Start()
-            {
-                _model.BasicConsume(_consumer, _queueName, exclusive: false);
-            }
-
-            public IBrokerTransaction BeginTransaction(IServiceScope scope)
-            {
-                return null;
             }
         }
     }

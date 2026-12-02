@@ -1,16 +1,24 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MassiveJobs.Core
 {
+    /// <summary>
+    /// Ambient instance behind the static API (<c>Job&lt;…&gt;.Publish</c>, <see cref="JobBatch.Do(Action)"/>).
+    /// The workers and the injected <see cref="IJobPublisher"/> don't use it. Prefer injecting <see cref="IJobPublisher"/>:
+    /// the static API can only talk to one host per process.
+    /// </summary>
     public class MassiveJobsMediator : IJobPublisher, IWorkerCoordinator
     {
         protected static readonly object InitializationLock = new object();
 
         protected static MassiveJobsMediator DefaultMediator;
 
-        public static MassiveJobsMediator DefaultInstance => DefaultMediator 
+        public static MassiveJobsMediator DefaultInstance => DefaultMediator
                                                              ?? throw new InvalidOperationException("MassiveJobsMediator is not initialized");
 
         public static bool IsInitialized
@@ -24,26 +32,51 @@ namespace MassiveJobs.Core
             }
         }
 
-        public static void Initialize(IServiceProvider serviceProvider)
+        /// <summary>
+        /// Makes <paramref name="serviceProvider"/> the target of the static API. A later call replaces the instance
+        /// (H4: it used to keep the first provider, which could already be disposed). Returns the new instance.
+        /// </summary>
+        public static MassiveJobsMediator Initialize(IServiceProvider serviceProvider)
         {
             lock (InitializationLock)
             {
-                if (DefaultMediator != null) return;
                 DefaultMediator = new MassiveJobsMediator(serviceProvider);
+                return DefaultMediator;
             }
         }
 
+        /// <summary>
+        /// Stops the workers of the current instance and clears it.
+        /// </summary>
         public static void Deinitialize()
         {
+            MassiveJobsMediator mediator;
+
             lock (InitializationLock)
             {
-                if (DefaultMediator == null) return;
-                
-                DefaultMediator.SafeDispose();
+                mediator = DefaultMediator;
                 DefaultMediator = null;
             }
+
+            mediator?.SafeDispose();
         }
-        
+
+        /// <summary>
+        /// Clears the ambient instance only if it is <paramref name="mediator"/>, so a host shutting down doesn't
+        /// clear an instance another host set. Stops <paramref name="mediator"/>'s workers either way.
+        /// </summary>
+        public static void Deinitialize(MassiveJobsMediator mediator)
+        {
+            if (mediator == null) return;
+
+            lock (InitializationLock)
+            {
+                if (ReferenceEquals(DefaultMediator, mediator)) DefaultMediator = null;
+            }
+
+            mediator.SafeDispose();
+        }
+
         protected IServiceProvider ServiceProvider;
         protected IWorkerCoordinator Workers;
 
@@ -57,9 +90,19 @@ namespace MassiveJobs.Core
             Workers = ServiceProvider.GetRequiredService<IWorkerCoordinator>();
         }
 
+        /// <summary>
+        /// Stops the workers. The coordinator itself belongs to the container and is disposed with it.
+        /// </summary>
         public virtual void Dispose()
         {
-            Workers.SafeDispose();
+            try
+            {
+                Workers?.StopJobWorkers();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The container was disposed first; its workers are already stopped.
+            }
         }
 
         public void Publish(IEnumerable<JobInfo> jobs)
@@ -70,14 +113,20 @@ namespace MassiveJobs.Core
             }
         }
 
-        public void StartJobWorkers()
+        public async Task PublishAsync(IEnumerable<JobInfo> jobs, CancellationToken cancellationToken = default)
         {
-            Workers.StartJobWorkers();
+            using (var scope = ServiceProvider.CreateScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<IJobPublisher>().PublishAsync(jobs, cancellationToken).ConfigureAwait(false);
+            }
         }
 
-        public void StopJobWorkers()
-        {
-            Workers.StopJobWorkers();
-        }
+        public Task StartAsync(CancellationToken cancellationToken = default) => Workers.StartAsync(cancellationToken);
+
+        public Task StopAsync(CancellationToken cancellationToken = default) => Workers.StopAsync(cancellationToken);
+
+        public void StartJobWorkers() => Workers.StartJobWorkers();
+
+        public void StopJobWorkers() => Workers.StopJobWorkers();
     }
 }

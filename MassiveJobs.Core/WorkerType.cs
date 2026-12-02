@@ -1,8 +1,8 @@
-﻿namespace MassiveJobs.Core
+namespace MassiveJobs.Core
 {
-    public enum WorkerType
+    internal enum WorkerType
     {
-        Immedate,
+        Immediate,
         LongRunning,
         Scheduled,
         Periodic,

@@ -26,7 +26,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             var settings = new MassiveJobsSettings
             {
                 PublishBatchSize = 300,
-                ImmediateWorkersBatchSize = 1000,
                 MaxDegreeOfParallelismPerWorker = 2,
                 ImmediateWorkersCount = 2,
                 ScheduledWorkersCount = 2,

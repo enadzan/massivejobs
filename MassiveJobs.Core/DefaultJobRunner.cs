@@ -5,140 +5,156 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using MassiveJobs.Core.ReflectionUtilities;
+
 namespace MassiveJobs.Core
 {
     public class DefaultJobRunner : IJobRunner
     {
+        /// <summary>
+        /// Timeout for jobs published without one. It cancels the job's token (cooperative); the job isn't abandoned.
+        /// </summary>
+        public const int DefaultJobTimeoutMs = 5 * 1000;
+
+        private const int AbandonGraceMs = 1000;
+
         private readonly ILogger<DefaultJobRunner> _logger;
-        private const int DefaultJobTimeoutMs = 5 * 1000;
 
         public DefaultJobRunner(ILogger<DefaultJobRunner> logger)
         {
             _logger = logger;
         }
 
-        public void RunJob(IJobPublisher publisher, IMessageReceiver receiver, JobInfo jobInfo, ulong deliveryTag, IServiceScope serviceScope, CancellationToken cancellationToken)
+        public async Task RunJobAsync(JobInfo jobInfo, IServiceScope scope, CancellationToken cancellationToken)
         {
-            try
-            {
-                using (var timeoutTokenSource = new CancellationTokenSource(jobInfo.TimeoutMs ?? DefaultJobTimeoutMs))
-                {
-                    var timeoutToken = timeoutTokenSource.Token;
+            var reflectionInfo = ReflectionCache.GetJobReflectionInfo(jobInfo.JobType, jobInfo.ArgsType);
 
-                    using (var combinedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutToken))
+            // ActivatorUtilities picks the constructor deterministically and resolves its parameters from the job's
+            // scope, including a scoped IJobPublisher (M2).
+            var job = ActivatorUtilities.CreateInstance(scope.ServiceProvider, jobInfo.JobType);
+
+            var timeoutMs = jobInfo.TimeoutMs ?? DefaultJobTimeoutMs;
+            var abandoned = false;
+
+            using (var timeoutSource = new CancellationTokenSource(timeoutMs))
+            using (var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
+            {
+                var task = Invoke(reflectionInfo, job, jobInfo.Args, linkedSource.Token);
+
+                try
+                {
+                    if (jobInfo.TimeoutMs.HasValue && !task.IsCompleted)
                     {
-                        try
+                        // An explicit timeout is enforced (H2): a job that ignores its cancellation token is abandoned
+                        // and counts as failed, so it doesn't block a worker slot forever. The job's task keeps
+                        // running in the background; only cooperative cancellation actually stops it.
+                        using (var delaySource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                         {
-                            InvokePerform(publisher, receiver, jobInfo, deliveryTag, serviceScope, combinedTokenSource.Token);
+                            // Grace period, so a job that honours cancellation right at the timeout isn't abandoned.
+                            var delay = Task.Delay(timeoutMs + AbandonGraceMs, delaySource.Token);
+                            var completed = await Task.WhenAny(task, delay).ConfigureAwait(false);
+                            delaySource.Cancel();
+
+                            if (completed != task)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+
+                                abandoned = true;
+                                ObserveAbandoned(task, job, jobInfo);
+
+                                throw new TimeoutException(
+                                    $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.");
+                            }
                         }
-                        catch (OperationCanceledException)
-                        {
-                            if (timeoutToken.IsCancellationRequested) throw new OperationCanceledException("A job timed out.");
-                            throw;
-                        }
+                    }
+
+                    await task.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException ex) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"Job {jobInfo.JobType} timed out after {timeoutMs} ms.", ex);
+                }
+                finally
+                {
+                    if (!abandoned)
+                    {
+                        await DisposeJobAsync(job).ConfigureAwait(false);
                     }
                 }
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, $"Failed running job: {jobInfo.JobType} / {jobInfo.ArgsType} / {jobInfo.GroupKey}");
-
-                publisher.RescheduleJob(jobInfo, ex);
-
-                receiver.AckBatchMessageProcessed(serviceScope, deliveryTag);
-            }
         }
 
-        protected void InvokePerform(IJobPublisher publisher, IMessageReceiver receiver, JobInfo jobInfo, ulong deliveryTag, IServiceScope serviceScope, CancellationToken cancellationToken)
+        private static Task Invoke(JobReflectionInfo reflectionInfo, object job, object args, CancellationToken cancellationToken)
         {
-            IBrokerTransaction tx = null;
-
-            try
-            {
-                var reflectionInfo = ReflectionUtilities.ReflectionCache.GetJobReflectionInfo(jobInfo.JobType, jobInfo.ArgsType);
-
-                object job;
-
-                switch (reflectionInfo.CtorType)
-                {
-                    case ReflectionUtilities.ConstructorType.NoArgs:
-                        job = reflectionInfo.Ctor.Invoke(null);
-                        break;
-                    case ReflectionUtilities.ConstructorType.NeedsPublisher:
-                        job = reflectionInfo.Ctor.Invoke(new object[] { publisher });
-                        break;
-                    default:
-                        var parametersInfo = reflectionInfo.Ctor.GetParameters();
-                        var parameters = new object[parametersInfo.Length];
-
-                        for (var i = 0; i < parametersInfo.Length; i++)
-                        {
-                            if (parametersInfo[i].IsOut) throw new Exception("Out parameters are not supported.");
-                            parameters[i] = serviceScope.ServiceProvider.GetRequiredService(parametersInfo[i].ParameterType);
-                        }
-
-                        job = reflectionInfo.Ctor.Invoke(parameters);
-                        break;
-                }
-
-                if (job == null)
-                {
-                    throw new Exception($"Job type {jobInfo.JobType} is not registered in service scope and appropriate constructor does not exist!");
-                }
-
-                if ((bool)reflectionInfo.UseTransactionGetter(job))
-                {
-                    tx = receiver.BeginTransaction(serviceScope);
-                }
-
-                object result;
-
-                switch (reflectionInfo.PerfMethodType)
-                {
-                    case ReflectionUtilities.PerformMethodType.NoArgs:
-                        result = reflectionInfo.PerformDelegate1(job);
-                        break;
-                    case ReflectionUtilities.PerformMethodType.NeedsArgs:
-                        result = reflectionInfo.PerformDelegate2(job, jobInfo.Args);
-                        break;
-                    case ReflectionUtilities.PerformMethodType.NeedsCancellationToken:
-                        result = reflectionInfo.PerformDelegate3(job, cancellationToken);
-                        break;
-                    case ReflectionUtilities.PerformMethodType.NeedsArgsAndCancellationToken:
-                        result = reflectionInfo.PerformDelegate4(job, jobInfo.Args, cancellationToken);
-                        break;
-                    default:
-                        throw new ArgumentOutOfRangeException(nameof(reflectionInfo.PerfMethodType));
-                }
-
-                if (result is Task taskResult)
-                {
-                    // Currently we are executing async jobs synchronously.
-                    // I have to learn/think more to see if it makes sense to pull this up to the worker/batch processor.
-                    // Maybe use ThreadPool instead of simple Thread in workers (not sure).
-                    taskResult.GetAwaiter().GetResult();
-                }
-
-                receiver.AckBatchMessageProcessed(serviceScope, deliveryTag);
-
-                tx?.Commit();
-            }
-            catch
+            if (reflectionInfo.IsAsync)
             {
                 try
                 {
-                    tx?.Rollback();
+                    return (Task)InvokePerform(reflectionInfo, job, args, cancellationToken) ?? Task.CompletedTask;
                 }
-                catch (Exception rollbackEx)
+                catch (Exception ex)
                 {
-                    _logger.LogError(rollbackEx, "Rollback failed");
+                    // A Perform that throws before returning its task
+                    return Task.FromException(ex);
+                }
+            }
+
+            // Synchronous Perform: run it on the thread pool so it doesn't block the worker's consumer loop.
+            return Task.Run(() => { InvokePerform(reflectionInfo, job, args, cancellationToken); }, CancellationToken.None);
+        }
+
+        private static object InvokePerform(JobReflectionInfo reflectionInfo, object job, object args, CancellationToken cancellationToken)
+        {
+            switch (reflectionInfo.PerfMethodType)
+            {
+                case PerformMethodType.NoArgs:
+                    return reflectionInfo.PerformDelegate1(job);
+                case PerformMethodType.NeedsArgs:
+                    return reflectionInfo.PerformDelegate2(job, args);
+                case PerformMethodType.NeedsCancellationToken:
+                    return reflectionInfo.PerformDelegate3(job, cancellationToken);
+                case PerformMethodType.NeedsArgsAndCancellationToken:
+                    return reflectionInfo.PerformDelegate4(job, args, cancellationToken);
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(reflectionInfo.PerfMethodType));
+            }
+        }
+
+        private void ObserveAbandoned(Task task, object job, JobInfo jobInfo)
+        {
+            task.ContinueWith(async t =>
+            {
+                if (t.IsFaulted)
+                {
+                    _logger.LogWarning(t.Exception, "Abandoned job {JobType} failed after its timeout", jobInfo.JobType);
+                }
+                else
+                {
+                    _logger.LogWarning("Abandoned job {JobType} finished after its timeout", jobInfo.JobType);
                 }
 
-                throw;
-            }
-            finally
+                try
+                {
+                    await DisposeJobAsync(job).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed disposing abandoned job {JobType}", jobInfo.JobType);
+                }
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+
+        // M1: jobs are created by the runner, not by the container, so the runner disposes them.
+        private static async Task DisposeJobAsync(object job)
+        {
+            switch (job)
             {
-                tx.SafeDispose(_logger);
+                case IAsyncDisposable asyncDisposable:
+                    await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                    break;
+                case IDisposable disposable:
+                    disposable.Dispose();
+                    break;
             }
         }
     }

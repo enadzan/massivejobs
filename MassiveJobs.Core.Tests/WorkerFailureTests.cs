@@ -42,7 +42,7 @@ namespace MassiveJobs.Core.Tests
             _messages.Dispose();
         }
 
-        private void Build(bool batchAck = false, string failingRoutingKey = null, bool startWorkers = true)
+        private void Build(string failingRoutingKey = null, bool startWorkers = true)
         {
             var services = new ServiceCollection();
             services.AddSingleton(_counter);
@@ -51,12 +51,6 @@ namespace MassiveJobs.Core.Tests
             var builder = JobsBuilder.Configure(services)
                 .WithDefaultImplementations(_settings)
                 .WithInMemoryBroker(_messages);
-
-            if (batchAck)
-            {
-                services.AddSingleton<InMemoryMessageConsumer>();
-                services.AddSingleton<IMessageConsumer>(sp => new BatchAckInMemoryConsumer(sp.GetRequiredService<InMemoryMessageConsumer>()));
-            }
 
             if (failingRoutingKey != null)
             {
@@ -74,10 +68,10 @@ namespace MassiveJobs.Core.Tests
         private void PublishRaw(string routingKey, string typeTag, string body)
         {
             var publisher = new InMemoryMessagePublisher(_settings, _messages);
-            publisher.Publish(routingKey, new[]
+            publisher.PublishAsync(routingKey, new[]
             {
                 new RawMessage { TypeTag = typeTag, Body = Encoding.UTF8.GetBytes(body), IsPersistent = true }
-            }, TimeSpan.FromSeconds(1));
+            }).GetAwaiter().GetResult();
         }
 
         [TestMethod]
@@ -129,9 +123,8 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void RescheduleFailure_DoesNotReplaySuccessfulJobsInTheSameBatch()
         {
-            // Batch-level acks (RabbitMQ semantics) and an error queue that can't be published to,
-            // so rescheduling the failing job throws.
-            Build(batchAck: true, failingRoutingKey: _settings.ErrorQueueName, startWorkers: false);
+            // An error queue that can't be published to, so rescheduling the failing job throws.
+            Build(failingRoutingKey: _settings.ErrorQueueName, startWorkers: false);
 
             const int successfulJobs = 20;
 

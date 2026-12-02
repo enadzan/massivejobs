@@ -1,9 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace MassiveJobs.Core.Memory
 {
@@ -20,14 +21,23 @@ namespace MassiveJobs.Core.Memory
             _settings = settings;
         }
 
-        public void Publish(string routingKey, IEnumerable<RawMessage> messages, TimeSpan timeout)
+        public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
-            if (routingKey == _settings.StatsQueueName) return;
+            if (routingKey == _settings.StatsQueueName) return Task.CompletedTask;
 
             foreach (var msg in messages)
             {
                 _messages.EnqueueMessage(routingKey, msg, _settings.MaxQueueLength);
             }
+
+            return Task.CompletedTask;
+        }
+
+        public Task PublishDelayedAsync(string routingKey, IReadOnlyList<RawMessage> messages, TimeSpan delay, CancellationToken cancellationToken = default)
+        {
+            _messages.EnsureQueueExists(routingKey);
+            _messages.EnqueueDelayed(routingKey, messages, delay, _settings.MaxQueueLength);
+            return Task.CompletedTask;
         }
 
         public int GetJobCount(string queueName)
@@ -45,10 +55,6 @@ namespace MassiveJobs.Core.Memory
         private readonly InMemoryMessages _messages;
         private readonly ILoggerFactory _loggerFactory;
 
-#pragma warning disable CS0067
-        public event MessageConsumerDisconnected Disconnected;
-#pragma warning restore CS0067
-
         public InMemoryMessageConsumer(MassiveJobsSettings settings, InMemoryMessages messages, ILoggerFactory loggerFactory)
         {
             _messages = messages;
@@ -61,98 +67,155 @@ namespace MassiveJobs.Core.Memory
         {
         }
 
-        public void Connect()
+        public Task ConnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<IMessageReceiver> CreateReceiverAsync(string queueName, ReceiverOptions options, CancellationToken cancellationToken = default)
         {
+            _messages.EnsureQueueExists(queueName);
+
+            IMessageReceiver receiver = new InMemoryMessageReceiver(_messages, queueName, options?.PrefetchCount ?? DefaultPrefetchCount,
+                _loggerFactory.CreateLogger<InMemoryMessageReceiver>());
+
+            return Task.FromResult(receiver);
         }
 
-        public IMessageReceiver CreateReceiver(string queueName)
-        {
-            return new InMemoryMessageReceiver(_messages, queueName, _loggerFactory.CreateLogger<InMemoryMessageReceiver>());
-        }
+        // Everything is in memory anyway, so by default a receiver takes all ready messages (as in 0.4x).
+        // The queue length limit applies to ready messages only, like RabbitMQ's x-max-length.
+        private const ushort DefaultPrefetchCount = 0;
     }
 
-    class InMemoryMessageReceiver : IMessageReceiver
+    internal sealed class InMemoryMessageReceiver : IMessageReceiver
     {
         private readonly InMemoryMessages _messages;
         private readonly string _queueName;
+        private readonly int _prefetchCount;
         private readonly ILogger<InMemoryMessageReceiver> _logger;
-        private readonly Thread _consumerThread;
 
-        private volatile int _disposed;
-        private volatile int _started;
+        private readonly Channel<RawMessage> _channel = Channel.CreateUnbounded<RawMessage>(new UnboundedChannelOptions { SingleWriter = true });
+        private readonly HashSet<ulong> _unacknowledged = new HashSet<ulong>();
+        private readonly SemaphoreSlim _ackSignal = new SemaphoreSlim(0);
+        private readonly CancellationTokenSource _stopSource = new CancellationTokenSource();
+        private readonly Task _pumpTask;
 
-        private readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
+        private int _disposed;
 
-        public event MessageReceivedHandler MessageReceived;
-
-        public InMemoryMessageReceiver(InMemoryMessages messages, string queueName, ILogger<InMemoryMessageReceiver> logger)
+        public InMemoryMessageReceiver(InMemoryMessages messages, string queueName, ushort prefetchCount, ILogger<InMemoryMessageReceiver> logger)
         {
             _messages = messages;
             _queueName = queueName;
+            _prefetchCount = prefetchCount == 0 ? int.MaxValue : prefetchCount;
             _logger = logger;
-            _consumerThread = new Thread(ConsumerFunction) { IsBackground = true };
+
+            // A dedicated thread, like the 0.4x receiver: moving messages out of the queue must not depend on free
+            // thread-pool threads, or a burst of synchronous publishes fills the queue before anyone can drain it.
+            _pumpTask = Task.Factory.StartNew(() => Pump(_stopSource.Token), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
-        public void Start()
-        {
-            var previousValue = Interlocked.Exchange(ref _started, 1);
-            if (previousValue != 0) return;
+        public ChannelReader<RawMessage> Messages => _channel.Reader;
 
-            _consumerThread.Start();
-        }
-
-        public void AckBatchProcessed(ulong lastDeliveryTag)
-        {
-            // nothing to do
-        }
-
-        public void AckMessageProcessed(IServiceScope scope, ulong deliveryTag)
-        {
-            _messages.RemoveMessage(_queueName, deliveryTag);
-        }
-        
-        public void ConsumerFunction()
+        private void Pump(CancellationToken token)
         {
             try
             {
-                // consumer function will run at least once (useful for tests)
-                do
+                while (!token.IsCancellationRequested)
                 {
-                    if (_messages.GetMessages(_queueName, out var batch))
+                    int capacity;
+                    lock (_unacknowledged)
                     {
-                        foreach (var msg in batch)
-                        {
-                            MessageReceived?.Invoke(this, msg);
-                        }
+                        capacity = _prefetchCount == int.MaxValue ? int.MaxValue : _prefetchCount - _unacknowledged.Count;
+                    }
+
+                    if (capacity <= 0)
+                    {
+                        _ackSignal.Wait(token);
+                        continue;
+                    }
+
+                    var waitTask = _messages.WaitForMessagesAsync(_queueName);
+                    var batch = _messages.Take(_queueName, capacity);
+
+                    if (batch.Count == 0)
+                    {
+                        // The poll is a safety net only; enqueueing signals the queue.
+                        waitTask.Wait(100, token);
+                        continue;
+                    }
+
+                    lock (_unacknowledged)
+                    {
+                        foreach (var message in batch) _unacknowledged.Add(message.DeliveryTag);
+                    }
+
+                    foreach (var message in batch)
+                    {
+                        _channel.Writer.TryWrite(message);
                     }
                 }
-                while (_disposed == 0);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error in consumer function");
+                _logger.LogError(ex, "In-memory receiver for {QueueName} failed", _queueName);
+                _channel.Writer.TryComplete(new ReceiverLostException($"In-memory receiver for {_queueName} failed", ex));
+            }
+        }
+
+        public Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken = default)
+        {
+            _messages.Ack(_queueName, deliveryTag);
+            Settle(deliveryTag);
+            return Task.CompletedTask;
+        }
+
+        public Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default)
+        {
+            if (requeue)
+            {
+                _messages.Requeue(_queueName, new[] { deliveryTag });
+            }
+            else
+            {
+                _messages.Ack(_queueName, deliveryTag);
             }
 
-            _messages.MoveUnackToReady(_queueName);
-            _stopEvent.Set();
+            Settle(deliveryTag);
+            return Task.CompletedTask;
         }
 
-        public void Dispose()
+        private void Settle(ulong deliveryTag)
         {
-            var previousValue = Interlocked.Exchange(ref _disposed, 1);
-            if (previousValue != 0) return;
+            lock (_unacknowledged)
+            {
+                if (!_unacknowledged.Remove(deliveryTag)) return;
+            }
 
-            _stopEvent.WaitOne();
+            _ackSignal.Release();
         }
 
-        public void AckBatchMessageProcessed(IServiceScope scope, ulong deliveryTag)
+        public async ValueTask DisposeAsync()
         {
-            _messages.RemoveMessage(_queueName, deliveryTag);
-        }
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        public IBrokerTransaction BeginTransaction(IServiceScope scope)
-        {
-            return null;
+            _stopSource.Cancel();
+            await _pumpTask.ConfigureAwait(false);
+
+            _channel.Writer.TryComplete();
+
+            // Like a closed broker channel: everything delivered but not acknowledged goes back to the queue.
+            List<ulong> unacknowledged;
+            lock (_unacknowledged)
+            {
+                unacknowledged = new List<ulong>(_unacknowledged);
+                _unacknowledged.Clear();
+            }
+
+            _messages.Requeue(_queueName, unacknowledged);
+
+            _stopSource.Dispose();
+            _ackSignal.Dispose();
         }
     }
 }

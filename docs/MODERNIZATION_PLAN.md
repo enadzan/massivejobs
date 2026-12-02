@@ -145,7 +145,26 @@ Original list. Tests first, using the in-memory broker. The order follows risk.
 7. M4, L3 and L4 quick fixes.
 - **Exit criteria:** a regression test per defect. A RabbitMQ integration test proving a job scheduled 40 min ahead survives with `consumer_timeout` lowered to 1 min in the test container.
 
-### Phase 3: Async core and RabbitMQ.Client 7 (breaking, 1.0)
+### Phase 3: Async core and RabbitMQ.Client 7 (breaking, 1.0) ✅ done 2026-12-02
+
+**Result:** RabbitMQ.Client 7.3; async transport contracts (`IMessageReceiver` = `ChannelReader<RawMessage>` + `AckAsync`/`RejectAsync`);
+async workers (one per queue, each recovering its own receiver with backoff, no restart-all); delay tiers for scheduled and retry jobs;
+refreshed periodic definitions; enforced explicit timeouts (H2); `JobBatch` on `AsyncLocal` with nesting (H3); mediator replaced on
+`Initialize` (H4); `ActivatorUtilities` and job disposal (M1/M2); C4 (closed channels discarded, one retry); M4, L3, L4; broker
+transactions removed; `ConfigureAwait(false)` enforced by CA2007 in library code. Breaking changes are listed in `CHANGELOG.md`.
+Tests: 63 unit tests (new: `SchedulingTests`, `JobLifecycleTests`, `WireFormatTests`) and 7 RabbitMQ tests (new: delay-tier round
+trip, periodic refresh + cancel, closed-channel recovery), all green on net10.0 and net11.0 against RabbitMQ 4.4.
+
+Deviations from the original text below:
+- **No automatic recovery.** Both connections have the library's recovery off; workers re-create receivers themselves
+  (a lost receiver completes its message channel with `ReceiverLostException`). Simpler to reason about than recovered
+  channels with remapped delivery tags, and it also covers consumer cancellation, which recovery doesn't.
+- **Quorum queues not added.** Changing the queue type of existing queues needs a migration; left for later.
+- **Timeouts are enforced only for jobs with an explicit timeout.** Enforcing the 5 s default would abandon and retry
+  every sync job that takes longer than 5 s, which used to work.
+- **Static API kept as is** (D6): `Job<T,A>.Publish` stays on `MassiveJobsMediator.DefaultInstance`, no `MassiveJobs.Current` rename.
+
+Original plan:
 
 RabbitMQ.Client 7 removed the sync `IModel` API, so the transport abstraction has to go async. Do the core at the same time.
 

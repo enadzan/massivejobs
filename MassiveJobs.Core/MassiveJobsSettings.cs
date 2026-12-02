@@ -1,4 +1,6 @@
-﻿namespace MassiveJobs.Core
+﻿using System;
+
+namespace MassiveJobs.Core
 {
     public class MassiveJobsSettings
     {
@@ -23,9 +25,13 @@
 
         public ushort PublishBatchSize { get; set; } = 100;
 
+        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
         public ushort ImmediateWorkersBatchSize { get; set; } = 100;
+        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
         public ushort LongRunningWorkersBatchSize { get; set; } = 100;
+        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
         public ushort ScheduledWorkersBatchSize { get; set; } = 100;
+        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
         public ushort PeriodicWorkersBatchSize { get; set; } = 100;
 
         public string ImmediateQueueNameTemplate { get; }
@@ -38,6 +44,20 @@
         public string StatsQueueName { get; }
 
         public int MaxQueueLength { get; set; } = QueueLength.Default;
+
+        /// <summary>
+        /// How often the periodic worker re-publishes each periodic job definition it holds. Periodic definitions stay
+        /// unacknowledged in the periodic worker (that's how duplicates are detected), and RabbitMQ's consumer timeout
+        /// (<c>consumer_timeout</c>, 30 minutes by default) would otherwise act on them. Keep it well below the broker's
+        /// consumer timeout.
+        /// </summary>
+        public TimeSpan PeriodicRefreshInterval { get; set; } = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// Scheduled and retry jobs due further ahead than this are sent to the broker's delay queues instead of being
+        /// held in memory. Matches the shortest RabbitMQ delay tier. Settable only by tests.
+        /// </summary>
+        internal TimeSpan SchedulingHorizon { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>
         /// Prefix to be appended to all the queue names.

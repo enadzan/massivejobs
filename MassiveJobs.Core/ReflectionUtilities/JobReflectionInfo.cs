@@ -7,13 +7,9 @@ namespace MassiveJobs.Core.ReflectionUtilities
     public class JobReflectionInfo
     {
         /// <summary>
-        /// Calls "UseTransaction" property getter on the job type, if such property exists.
-        /// Otherwise, returns false.
+        /// True when Perform returns a <see cref="System.Threading.Tasks.Task"/>.
         /// </summary>
-        public Func<object, object> UseTransactionGetter { get; }
-
-        public ConstructorInfo Ctor { get; }
-        public ConstructorType CtorType { get; }
+        public bool IsAsync { get; }
 
         public PerformMethodType PerfMethodType { get; }
 
@@ -22,26 +18,10 @@ namespace MassiveJobs.Core.ReflectionUtilities
         public Func<object, CancellationToken, object> PerformDelegate3 { get; }
         public Func<object, object, CancellationToken, object> PerformDelegate4 { get; }
 
-        public JobReflectionInfo(ConstructorInfo ctor, ConstructorType ctorType, MethodInfo perfMethod,
-            PerformMethodType perfMethodType, PropertyInfo useTransactionProperty)
+        public JobReflectionInfo(MethodInfo perfMethod, PerformMethodType perfMethodType)
         {
-            Ctor = ctor;
-            CtorType = ctorType;
             PerfMethodType = perfMethodType;
-
-            if (useTransactionProperty != null)
-            {
-                UseTransactionGetter = (Func<object, object>) GetDelegateFactory(
-                    nameof(CreateDelegate1),
-                    useTransactionProperty.DeclaringType,
-                    useTransactionProperty.PropertyType
-                    )
-                    .Invoke(null, new object[] { useTransactionProperty.GetMethod });
-            }
-            else
-            {
-                UseTransactionGetter = _ => false;
-            }
+            IsAsync = typeof(System.Threading.Tasks.Task).IsAssignableFrom(perfMethod.ReturnType);
 
             switch (PerfMethodType)
             {
@@ -179,13 +159,6 @@ namespace MassiveJobs.Core.ReflectionUtilities
                 return null;
             };
         }
-    }
-
-    public enum ConstructorType
-    {
-        Other = 0,
-        NoArgs = 1,
-        NeedsPublisher = 2
     }
 
     public enum PerformMethodType
