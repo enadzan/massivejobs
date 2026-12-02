@@ -56,7 +56,7 @@ namespace MassiveJobs.Core
         private int _runningJobs;
 
         protected readonly WorkerType WorkerType;
-        protected readonly string QueueName;
+        protected internal readonly string QueueName;
         protected readonly IServiceProvider ServiceProvider;
         protected readonly MassiveJobsOptions Options;
         protected readonly IMessagePublisher MessagePublisher;
@@ -101,6 +101,7 @@ namespace MassiveJobs.Core
                 var stoppingToken = _stopSource.Token;
                 var jobsToken = _jobsSource.Token;
                 _runTask = Task.Run(() => RunAsync(stoppingToken, jobsToken), CancellationToken.None);
+                MassiveJobsDiagnostics.Register(this);
             }
         }
 
@@ -127,6 +128,7 @@ namespace MassiveJobs.Core
 
             if (runTask == null) return;
 
+            MassiveJobsDiagnostics.Unregister(this);
             stopSource.Cancel();
 
             var gaveUp = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -231,6 +233,8 @@ namespace MassiveJobs.Core
                 }
             }
         }
+
+        internal int RunningJobs => Volatile.Read(ref _runningJobs);
 
         /// <summary>Runs a job, counted as running meanwhile.</summary>
         protected async Task RunJobAsync(IJobRunner jobRunner, JobInfo job, IServiceScope scope, CancellationToken jobsToken)

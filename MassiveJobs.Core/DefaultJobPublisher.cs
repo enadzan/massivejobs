@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -128,6 +129,9 @@ namespace MassiveJobs.Core
             // A job that ran out of retries has its next retry time set; in the failed queue it must be visible at once.
             var isFailedQueue = routingKey == Options.FailedQueueName;
 
+            // The runs of the jobs link to the trace that publishes them.
+            var traceParent = MassiveJobsDiagnostics.GetCurrentTraceParent();
+
             var batch = new List<RawMessage>();
 
             foreach (var job in jobs)
@@ -137,19 +141,32 @@ namespace MassiveJobs.Core
                     TypeTag = JobRegistry.GetForPublishing(job).Tag,
                     Body = JobSerializer.Serialize(job),
                     IsPersistent = true,
-                    DeliverAtUtc = isFailedQueue ? null : job.RunAtUtc
+                    DeliverAtUtc = isFailedQueue ? null : job.RunAtUtc,
+                    Headers = traceParent != null ? new Dictionary<string, object> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent } : null
                 });
 
                 if (batch.Count >= _batchSize)
                 {
-                    await MessagePublisher.PublishAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+                    await PublishBatchAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
                     batch = new List<RawMessage>();
                 }
             }
 
             if (batch.Count > 0)
             {
-                await MessagePublisher.PublishAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+                await PublishBatchAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private async Task PublishBatchAsync(string routingKey, List<RawMessage> batch, CancellationToken cancellationToken)
+        {
+            await MessagePublisher.PublishAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+
+            if (!MassiveJobsDiagnostics.PublishedEnabled) return;
+
+            foreach (var group in batch.GroupBy(m => m.TypeTag))
+            {
+                MassiveJobsDiagnostics.RecordPublished(routingKey, group.Key, group.Count());
             }
         }
     }

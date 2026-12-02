@@ -59,6 +59,7 @@ namespace MassiveJobs.Core
                 if (!TryDeserializeJob(message, scope, out run, out var error))
                 {
                     await MoveToFailedQueueAsync(receiver, message, error, jobsToken).ConfigureAwait(false);
+                    MassiveJobsDiagnostics.RecordUnreadable(QueueName);
                     return;
                 }
             }
@@ -76,6 +77,7 @@ namespace MassiveJobs.Core
             if (!_registry.TryGet(id, out var entry))
             {
                 Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: it isn't defined in this app", id);
+                MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Undefined);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
@@ -84,6 +86,7 @@ namespace MassiveJobs.Core
             {
                 Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: version {RunVersion}, this app has {Version}",
                     id, runInfo.Version, entry.Version);
+                MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.OtherVersion);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
@@ -93,6 +96,7 @@ namespace MassiveJobs.Core
             if (_lastRunTimes.TryGetValue(id, out var lastRunTime) && runTime <= lastRunTime)
             {
                 Logger.LogDebug("Dropping a copy of the {RunTime} run of periodic job {PeriodicJobId}", runTime, id);
+                MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Copy);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
@@ -110,6 +114,7 @@ namespace MassiveJobs.Core
             }
 
             _lastRunTimes[id] = runTime;
+            MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Started);
 
             await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
         }

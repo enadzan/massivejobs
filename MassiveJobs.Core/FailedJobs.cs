@@ -241,15 +241,15 @@ namespace MassiveJobs.Core
                 }
             }
 
-            var error = job?.Err ?? GetHeader(message, Worker.ErrorHeader);
-            if (error == null && GetHeader(message, FirstDeathReasonHeader) is string reason)
+            var error = job?.Err ?? message.GetHeaderString(Worker.ErrorHeader);
+            if (error == null && message.GetHeaderString(FirstDeathReasonHeader) is string reason)
             {
                 error = reason == "delivery_limit"
                     ? "Delivered too many times without being acknowledged (does the job crash the process?)"
                     : $"Dead-lettered by the broker ({reason})";
             }
 
-            var originalQueue = GetHeader(message, Worker.OriginalQueueHeader) ?? GetHeader(message, FirstDeathQueueHeader);
+            var originalQueue = message.GetHeaderString(Worker.OriginalQueueHeader) ?? message.GetHeaderString(FirstDeathQueueHeader);
 
             return new FailedJob(message, job, readError, error, originalQueue);
         }
@@ -276,21 +276,6 @@ namespace MassiveJobs.Core
             copy.Headers.Remove(Worker.OriginalQueueHeader);
             copy.Headers.Remove(Worker.UnknownSinceHeader);
             return copy;
-        }
-
-        private static string GetHeader(RawMessage message, string name)
-        {
-            if (message.Headers == null || !message.Headers.TryGetValue(name, out var value)) return null;
-
-            switch (value)
-            {
-                case string s:
-                    return s;
-                case byte[] bytes:
-                    return System.Text.Encoding.UTF8.GetString(bytes);
-                default:
-                    return value?.ToString();
-            }
         }
     }
 }

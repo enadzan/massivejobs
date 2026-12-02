@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
 
   <!-- Central Package Management: every package version lives here. -->
 
@@ -32,7 +32,8 @@
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
     <PackageVersion Include="System.Threading.Channels" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Bcl.TimeProvider" Version="10.0.15" />
-    <!-- Last 6.x. Moving to 7.x (async-only API) is Phase 3. -->
+    <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="10.0.15" />
+    <!-- 7.x: the async IChannel API -->
     <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>
 

@@ -1,4 +1,4 @@
-# Changelog
+﻿# Changelog
 
 ## Unreleased: 1.0.0
 
@@ -159,6 +159,10 @@ In 1.0:
   queue. A requeued job starts over (runs now, fresh retry count; a periodic run runs once as an ordinary job); a message the
   app can't read goes back unchanged to the queue it came from. `FailedJob` has the job, the error and the original queue.
 - `MassiveJobsOptions.MaxRetries` and `LongRunningThreshold`.
+- Traces and metrics, on the activity source and meter `MassiveJobs` (`MassiveJobsTelemetry.ActivitySourceName`,
+  `MeterName`), for OpenTelemetry: an activity per run of a job, linked to the trace that published it (a `traceparent`
+  message header); counters and histograms of runs by outcome, their duration, running and published jobs, unknown tags,
+  unreadable messages and periodic runs. Nothing is recorded while nothing listens.
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.

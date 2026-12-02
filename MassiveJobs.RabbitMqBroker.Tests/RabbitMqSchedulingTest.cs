@@ -131,6 +131,41 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         }
 
         [TestMethod]
+        public async Task A_job_run_links_to_the_trace_that_published_it()
+        {
+            var runs = new System.Collections.Concurrent.ConcurrentQueue<Activity>();
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == MassiveJobsTelemetry.ActivitySourceName || source.Name == "MassiveJobs.RabbitMqTests",
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = activity =>
+                {
+                    if (activity.Source.Name == MassiveJobsTelemetry.ActivitySourceName) runs.Enqueue(activity);
+                }
+            };
+            ActivitySource.AddActivityListener(listener);
+
+            await using var app = new App(_prefix);
+            await app.StartAsync();
+
+            using var source = new ActivitySource("MassiveJobs.RabbitMqTests");
+            ActivityContext publishedBy;
+            using (var request = source.StartActivity("request"))
+            {
+                publishedBy = request.Context;
+                await app.Publisher.PublishAsync<CountingJob>();
+            }
+
+            var stopwatch = Stopwatch.StartNew();
+            while (runs.IsEmpty && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(100);
+
+            // The traceparent header comes back from RabbitMQ as bytes.
+            var link = runs.Single().Links.Single().Context;
+            Assert.AreEqual(publishedBy.TraceId, link.TraceId);
+            Assert.AreEqual(publishedBy.SpanId, link.SpanId);
+        }
+
+        [TestMethod]
         public async Task Failed_jobs_can_be_peeked_many_times_and_requeued()
         {
             FlakyJob.Succeed = false;

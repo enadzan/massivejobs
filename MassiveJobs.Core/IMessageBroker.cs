@@ -32,6 +32,25 @@ namespace MassiveJobs.Core
         public IDictionary<string, object> Headers;
     }
 
+    internal static class RawMessageExtensions
+    {
+        /// <summary>A header's text: RabbitMQ delivers text headers as UTF-8 bytes.</summary>
+        public static string GetHeaderString(this RawMessage message, string name)
+        {
+            if (message.Headers == null || !message.Headers.TryGetValue(name, out var value)) return null;
+
+            switch (value)
+            {
+                case string s:
+                    return s;
+                case byte[] bytes:
+                    return System.Text.Encoding.UTF8.GetString(bytes);
+                default:
+                    return value?.ToString();
+            }
+        }
+    }
+
     /// <summary>
     /// Publishes messages to the broker. Implementations are singletons and must be thread-safe.
     /// </summary>

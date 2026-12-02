@@ -114,40 +114,65 @@ namespace MassiveJobs.Core
                 {
                     await MoveToFailedQueueAsync(receiver, message, error, jobsToken).ConfigureAwait(false);
                     batcher.Settled(message.DeliveryTag);
+                    MassiveJobsDiagnostics.RecordUnreadable(QueueName);
                     return;
                 }
 
-                try
-                {
-                    var jobRunner = scope.ServiceProvider.GetRequiredService<IJobRunner>();
-                    await RunJobAsync(jobRunner, job, scope, jobsToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (jobsToken.IsCancellationRequested)
-                {
-                    // Cancelled by the shutdown. Whatever it threw (a cancelled database command, say, throws the
-                    // provider's own exception), it's not a failure: no retry is counted. The message isn't acknowledged,
-                    // so the job runs again.
-                    Logger.LogInformation("Job {JobType} was cancelled by the shutdown ({Error}); it will run again", job.JobType, ex.GetSummary());
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError(ex, "Job {JobType} failed (previous retries: {Retries})", job.JobType, job.Retries ?? 0);
+                var startedAt = TimeProvider.GetTimestamp();
+                var outcome = MassiveJobsDiagnostics.Completed;
+                Exception failure = null;
 
+                // The job's own activities (HttpClient's, EF's) are inside this one, and so is the publish of its retry, which
+                // links the retry to this run.
+                using (var activity = MassiveJobsDiagnostics.StartRun(message, job, QueueName))
+                {
                     try
                     {
-                        var jobPublisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
-                        await jobPublisher.RescheduleJobAsync(job, ex, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch (Exception rescheduleEx)
-                    {
-                        // H1: only this message goes back to the queue. The broker is evidently failing, so the
-                        // worker restarts with backoff instead of retrying the message in a tight loop.
-                        await receiver.RejectAsync(message.DeliveryTag, true, CancellationToken.None).ConfigureAwait(false);
-                        batcher.Settled(message.DeliveryTag);
+                        try
+                        {
+                            var jobRunner = scope.ServiceProvider.GetRequiredService<IJobRunner>();
+                            await RunJobAsync(jobRunner, job, scope, jobsToken).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (jobsToken.IsCancellationRequested)
+                        {
+                            // Cancelled by the shutdown. Whatever it threw (a cancelled database command, say, throws the
+                            // provider's own exception), it's not a failure: no retry is counted. The message isn't acknowledged,
+                            // so the job runs again.
+                            Logger.LogInformation("Job {JobType} was cancelled by the shutdown ({Error}); it will run again", job.JobType, ex.GetSummary());
+                            outcome = MassiveJobsDiagnostics.Interrupted;
+                            return;
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.LogError(ex, "Job {JobType} failed (previous retries: {Retries})", job.JobType, job.Retries ?? 0);
+                            failure = ex;
 
-                        throw new InvalidOperationException(
-                            $"Failed rescheduling job {job.JobType} after it failed. The message was requeued.", rescheduleEx);
+                            try
+                            {
+                                var jobPublisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
+                                await jobPublisher.RescheduleJobAsync(job, ex, CancellationToken.None).ConfigureAwait(false);
+                            }
+                            catch (Exception rescheduleEx)
+                            {
+                                // H1: only this message goes back to the queue. The broker is evidently failing, so the
+                                // worker restarts with backoff instead of retrying the message in a tight loop.
+                                outcome = MassiveJobsDiagnostics.Interrupted;
+
+                                await receiver.RejectAsync(message.DeliveryTag, true, CancellationToken.None).ConfigureAwait(false);
+                                batcher.Settled(message.DeliveryTag);
+
+                                throw new InvalidOperationException(
+                                    $"Failed rescheduling job {job.JobType} after it failed. The message was requeued.", rescheduleEx);
+                            }
+
+                            // Retries counts the failures, this one included.
+                            outcome = job.Retries > Options.MaxRetries ? MassiveJobsDiagnostics.Failed : MassiveJobsDiagnostics.Retried;
+                        }
+                    }
+                    finally
+                    {
+                        MassiveJobsDiagnostics.SetOutcome(activity, outcome, failure);
+                        MassiveJobsDiagnostics.RecordRun(QueueName, message.TypeTag, outcome, TimeProvider.GetElapsedTime(startedAt));
                     }
                 }
 
@@ -173,6 +198,7 @@ namespace MassiveJobs.Core
                 await MoveToFailedQueueAsync(receiver, message,
                     $"Job tag '{message.TypeTag}' isn't registered (unknown for {unknownFor})", jobsToken).ConfigureAwait(false);
                 batcher.Settled(message.DeliveryTag);
+                MassiveJobsDiagnostics.RecordUnknownTag(QueueName, message.TypeTag, MassiveJobsDiagnostics.Failed);
                 return;
             }
 
@@ -200,6 +226,7 @@ namespace MassiveJobs.Core
             }
 
             await batcher.FinishedAsync(message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
+            MassiveJobsDiagnostics.RecordUnknownTag(QueueName, message.TypeTag, MassiveJobsDiagnostics.Delayed);
         }
 
         private void LogUnknownTag(string tag, DateTime now)

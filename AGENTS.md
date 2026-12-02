@@ -1,4 +1,4 @@
-# AGENTS.md
+﻿# AGENTS.md
 
 Guidance for coding agents (and humans) working in this repository.
 
@@ -88,8 +88,8 @@ dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll dra
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 104/104 on net10.0 and net11.0, about 9 s per TFM.
-`MassiveJobs.RabbitMqBroker.Tests` 16/16 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 111/111 on net10.0 and net11.0, about 9 s per TFM.
+`MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
@@ -178,6 +178,15 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
 Time: every clock read and wait goes through the `TimeProvider` in DI (`TimeProvider.System` unless the app registers one):
 `runIn` and retry times (`IJobPublisher.TimeProvider`), job timeouts, ack batching, restart backoff, unknown-tag delays, the
 periodic worker and seeder, and the in-memory broker's delayed delivery. RabbitMQ delays by the broker's clock.
+
+Telemetry (`MassiveJobsTelemetry` names, internal `MassiveJobsDiagnostics`; like XactJobs' static source and meter): activity
+source and meter "MassiveJobs". The publisher puts the current W3C `traceparent` in a message header (headers aren't part of
+the wire-format contract; `CopyForRepublish` keeps it through unknown-tag delays and the failed queue). `ImmediateWorker`
+starts one Consumer activity per run, named by the job tag, a root linked to that traceparent (the job's own activities nest
+in it, and a retry published inside it links to it). Metrics: `massivejobs.job.attempts` and `.duration` (outcome
+completed/retried/failed/interrupted, queue, job tag), `.job.running` (observable, per queue), `.job.published`,
+`massivejobs.message.unknown_tag`, `.message.unreadable`, `massivejobs.periodic.runs`. Nothing is created while nothing
+listens (`HasListeners`, `Enabled`). Only registered tags are metric tags, except `unknown_tag`'s (rare).
 
 Periodic jobs (`[PeriodicJob(id, cron or seconds)]` on the job class, like XactJobs' `[XactPeriodicJob]`; internal
 `PeriodicJobDefinition`, `PeriodicSchedule`, `PeriodicJobRegistry`): defined wherever the job class is registered. A periodic

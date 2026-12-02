@@ -1,4 +1,4 @@
-# MassiveJobs modernization plan
+﻿# MassiveJobs modernization plan
 
 *Written 2026-12-01 against `master` @ `e77c2fc` (version 0.45.1, last change April 2023).*
 
@@ -251,6 +251,9 @@ hosting, failed jobs, observability, trimming.
 - **Observability:** `ActivitySource("MassiveJobs")` with W3C trace context in message headers; `Meter("MassiveJobs")`
   (published, succeeded, failed, retried, unknown-tag delays, duration); source-generated `LoggerMessage` logging (L1);
   health checks for the broker connection and the workers.
+  Traces and metrics ✅, following XactJobs (`XactJobsTracing`, `XactJobsMetrics`): one root Consumer activity per run,
+  linked to the publisher's `traceparent` header; metric names in `MassiveJobsTelemetry`'s docs. Drain benchmark unchanged
+  without listeners (42,000 jobs/s median).
 - **Cleanup:** seal classes not designed for inheritance; nullable annotations.
 - **Trimming/AOT:** `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` on the reflection paths. A source generator for job
   invokers is a post-1.0 option.
