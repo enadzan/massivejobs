@@ -1,6 +1,6 @@
 # MassiveJobs modernization plan
 
-*Written 2026-12-01 against `master` @ `637439a` (version 0.45.1, last change April 2023).*
+*Written 2026-12-01 against `master` @ `e77c2fc` (version 0.45.1, last change April 2023).*
 
 ## 1. Goals
 
@@ -188,7 +188,7 @@ RabbitMQ.Client 7 removed the sync `IModel` API, so the transport abstraction ha
 | D2 | Scheduling design for 1.0: tiered TTL/DLX delay queues, delayed-message plugin, or keep the hold-unacked design with `x-consumer-timeout`? | TTL/DLX tiers (no plugin, broker is the source of truth) |
 | D3 | ~~Test framework~~ | **Done in Phase 1:** stayed on MSTest, upgraded to 4.x |
 | D4 | NuGet package IDs `MassiveJobs.*` and the GitHub origin belong to `enadzan`. Publish under the same IDs (need owner rights) or new IDs? | Same IDs if ownership can be shared, otherwise a new prefix |
-| D5 | Revive the SQL Server broker (deleted in `637439a`)? | Not for 1.0. Reconsider once the async transport contract is stable |
+| D5 | Revive the SQL Server broker (deleted in `e77c2fc`)? | Not for 1.0. Reconsider once the async transport contract is stable |
 | D6 | Keep the static `Job<T,A>.Publish` API in 1.0? | Keep as a facade over an ambient instance, steer docs to `IJobPublisher` |
 
 ## 6. Suggested order of work

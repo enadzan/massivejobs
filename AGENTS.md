@@ -3,7 +3,7 @@
 Guidance for coding agents (and humans) working in this repository.
 
 > **Status:** legacy codebase being revived. The last functional change was April 2023
-> (`637439a`, "Major refactor - using Microsoft.Extensions.DependencyInjection and Logging").
+> (`e77c2fc`, "Major refactor - using Microsoft.Extensions.DependencyInjection and Logging").
 > Phases 0 (tooling) and 1 (target frameworks, dependencies) are done. The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
 > When a plan phase changes something described here (TFMs, commands, architecture), update this file in the same change.
 
@@ -15,7 +15,7 @@ and executed by in-process workers. Supported brokers:
 - **In-memory** (`MassiveJobs.Core.Memory`): single process only, used by tests.
 - **RabbitMQ** (`MassiveJobs.RabbitMqBroker`): distributed, many publishers and workers on many machines.
 
-A SQL Server broker existed but was **deleted** in `637439a`. Its last version is in git history
+A SQL Server broker existed but was **deleted** in `e77c2fc`. Its last version is in git history
 (`git show ff212e9 --stat`) if it is ever revived.
 
 Job kinds: immediate, long-running (timeout >= 10 s), scheduled (run at/in), periodic (repeat seconds or cron + time zone),
