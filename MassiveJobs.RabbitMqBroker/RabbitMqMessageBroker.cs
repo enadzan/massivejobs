@@ -20,10 +20,10 @@ namespace MassiveJobs.RabbitMqBroker
     /// </summary>
     public abstract class RabbitMqMessageBroker : IDisposable, IAsyncDisposable
     {
-        protected readonly ILogger Logger;
-        protected readonly string ExchangeName;
-        protected readonly MassiveJobsOptions MassiveJobsOptions;
-        protected readonly RabbitMqOptions RabbitMqOptions;
+        private protected readonly ILogger Logger;
+        private protected readonly string ExchangeName;
+        private protected readonly MassiveJobsOptions MassiveJobsOptions;
+        private protected readonly RabbitMqOptions RabbitMqOptions;
 
         private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
         private readonly ConnectionFactory _connectionFactory;
@@ -34,7 +34,7 @@ namespace MassiveJobs.RabbitMqBroker
         private volatile IConnection _connection;
         private int _disposed;
 
-        protected RabbitMqMessageBroker(RabbitMqOptions rabbitMqOptions, MassiveJobsOptions massiveJobsOptions, ILogger logger)
+        private protected RabbitMqMessageBroker(RabbitMqOptions rabbitMqOptions, MassiveJobsOptions massiveJobsOptions, ILogger logger)
         {
             Logger = logger;
             ExchangeName = $"{massiveJobsOptions.NamePrefix}massivejobs.direct";
@@ -84,7 +84,7 @@ namespace MassiveJobs.RabbitMqBroker
         /// <summary>
         /// Returns the open connection, connecting (and declaring the topology) if there is none.
         /// </summary>
-        protected async Task<IConnection> GetConnectionAsync(CancellationToken cancellationToken)
+        private protected async Task<IConnection> GetConnectionAsync(CancellationToken cancellationToken)
         {
             var connection = _connection;
             if (connection != null && connection.IsOpen) return connection;
@@ -250,7 +250,7 @@ namespace MassiveJobs.RabbitMqBroker
         /// <summary>
         /// Called once before the connection is closed.
         /// </summary>
-        protected virtual Task OnDisposingAsync() => Task.CompletedTask;
+        private protected virtual Task OnDisposingAsync() => Task.CompletedTask;
 
         private static string GetEntryFileName()
         {
@@ -269,7 +269,7 @@ namespace MassiveJobs.RabbitMqBroker
         /// Declares the exchange and the queues. All queues are quorum queues: replicated, and they deliver messages at
         /// their delivery time (scheduled jobs, retries, periodic runs).
         /// </summary>
-        protected virtual async Task DeclareTopologyAsync(IChannel channel, CancellationToken cancellationToken)
+        private protected virtual async Task DeclareTopologyAsync(IChannel channel, CancellationToken cancellationToken)
         {
             var options = MassiveJobsOptions;
 
@@ -325,7 +325,7 @@ namespace MassiveJobs.RabbitMqBroker
             return arguments;
         }
 
-        protected async Task DeclareAndBindQueueAsync(IChannel channel, string queueName, IDictionary<string, object> arguments,
+        private protected async Task DeclareAndBindQueueAsync(IChannel channel, string queueName, IDictionary<string, object> arguments,
             CancellationToken cancellationToken)
         {
             await channel.QueueDeclareAsync(queueName, durable: true, exclusive: false, autoDelete: false, arguments: arguments,

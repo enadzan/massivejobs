@@ -12,7 +12,7 @@ using MassiveJobs.Core;
 
 namespace MassiveJobs.RabbitMqBroker
 {
-    public class RabbitMqMessagePublisher : RabbitMqMessageBroker, IMessagePublisher
+    public sealed class RabbitMqMessagePublisher : RabbitMqMessageBroker, IMessagePublisher
     {
         private const int MaxPooledChannels = 4;
 
@@ -128,7 +128,7 @@ namespace MassiveJobs.RabbitMqBroker
             }
         }
 
-        protected override async Task OnDisposingAsync()
+        private protected override async Task OnDisposingAsync()
         {
             while (_channels.TryTake(out var channel))
             {

@@ -15,7 +15,7 @@ namespace MassiveJobs.RabbitMqBroker
     /// Reads queues directly (<c>basic.get</c>), for <see cref="IFailedJobs"/>. Has its own connection, opened on first use,
     /// so tools don't share the workers' connection.
     /// </summary>
-    public class RabbitMqQueueBrowser : RabbitMqMessageBroker, IQueueBrowser
+    public sealed class RabbitMqQueueBrowser : RabbitMqMessageBroker, IQueueBrowser
     {
         public RabbitMqQueueBrowser(RabbitMqOptions rabbitMqOptions, MassiveJobsOptions massiveJobsOptions, ILogger<RabbitMqQueueBrowser> logger)
             : base(rabbitMqOptions, massiveJobsOptions, logger)

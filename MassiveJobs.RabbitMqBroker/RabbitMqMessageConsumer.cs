@@ -13,7 +13,7 @@ using MassiveJobs.Core;
 
 namespace MassiveJobs.RabbitMqBroker
 {
-    public class RabbitMqMessageConsumer : RabbitMqMessageBroker, IMessageConsumer
+    public sealed class RabbitMqMessageConsumer : RabbitMqMessageBroker, IMessageConsumer
     {
         private readonly ILoggerFactory _loggerFactory;
 

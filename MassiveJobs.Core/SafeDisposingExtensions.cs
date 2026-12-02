@@ -3,7 +3,7 @@ using System;
 
 namespace MassiveJobs.Core
 {
-    public static class SafeDisposingExtensions
+    internal static class SafeDisposingExtensions
     {
         public static void SafeDispose(this IDisposable disposable, ILogger logger = null)
         {

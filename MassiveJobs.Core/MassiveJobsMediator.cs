@@ -12,13 +12,13 @@ namespace MassiveJobs.Core
     /// The workers and the injected <see cref="IJobPublisher"/> don't use it. Prefer injecting <see cref="IJobPublisher"/>:
     /// the static API can only talk to one host per process.
     /// </summary>
-    public class MassiveJobsMediator : IJobPublisher, IWorkerCoordinator
+    public sealed class MassiveJobsMediator : IJobPublisher, IWorkerCoordinator
     {
-        protected static readonly object InitializationLock = new object();
+        private static readonly object InitializationLock = new object();
 
-        protected static MassiveJobsMediator DefaultMediator;
+        private static MassiveJobsMediator _defaultMediator;
 
-        public static MassiveJobsMediator DefaultInstance => DefaultMediator
+        public static MassiveJobsMediator DefaultInstance => _defaultMediator
                                                              ?? throw new InvalidOperationException("MassiveJobsMediator is not initialized");
 
         public static bool IsInitialized
@@ -27,7 +27,7 @@ namespace MassiveJobs.Core
             {
                 lock (InitializationLock)
                 {
-                    return DefaultMediator != null;
+                    return _defaultMediator != null;
                 }
             }
         }
@@ -54,8 +54,8 @@ namespace MassiveJobs.Core
 
             lock (InitializationLock)
             {
-                DefaultMediator = new MassiveJobsMediator(serviceProvider);
-                return DefaultMediator;
+                _defaultMediator = new MassiveJobsMediator(serviceProvider);
+                return _defaultMediator;
             }
         }
 
@@ -68,8 +68,8 @@ namespace MassiveJobs.Core
 
             lock (InitializationLock)
             {
-                mediator = DefaultMediator;
-                DefaultMediator = null;
+                mediator = _defaultMediator;
+                _defaultMediator = null;
             }
 
             mediator?.SafeDispose();
@@ -85,23 +85,19 @@ namespace MassiveJobs.Core
 
             lock (InitializationLock)
             {
-                if (ReferenceEquals(DefaultMediator, mediator)) DefaultMediator = null;
+                if (ReferenceEquals(_defaultMediator, mediator)) _defaultMediator = null;
             }
 
             mediator.SafeDispose();
         }
 
-        protected IServiceProvider ServiceProvider;
-        protected IWorkerCoordinator Workers;
+        private readonly IServiceProvider _serviceProvider;
+        private readonly IWorkerCoordinator _workers;
 
-        protected MassiveJobsMediator()
+        private MassiveJobsMediator(IServiceProvider serviceProvider)
         {
-        }
-
-        public MassiveJobsMediator(IServiceProvider serviceProvider)
-        {
-            ServiceProvider = serviceProvider;
-            Workers = ServiceProvider.GetRequiredService<IWorkerCoordinator>();
+            _serviceProvider = serviceProvider;
+            _workers = _serviceProvider.GetRequiredService<IWorkerCoordinator>();
         }
 
         /// <summary>
@@ -109,12 +105,12 @@ namespace MassiveJobs.Core
         /// (<see cref="StopAsync"/> lets them finish first). The coordinator itself belongs to the container and is
         /// disposed with it.
         /// </summary>
-        public virtual void Dispose()
+        public void Dispose()
         {
             try
             {
                 // Sync-over-async, like StopJobWorkers: Dispose must return with the workers stopped.
-                Workers?.StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
+                _workers?.StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
             }
             catch (ObjectDisposedException)
             {
@@ -124,7 +120,7 @@ namespace MassiveJobs.Core
 
         public void Publish(IEnumerable<JobInfo> jobs)
         {
-            using (var scope = ServiceProvider.CreateScope())
+            using (var scope = _serviceProvider.CreateScope())
             {
                 scope.ServiceProvider.GetRequiredService<IJobPublisher>().Publish(jobs);
             }
@@ -132,20 +128,20 @@ namespace MassiveJobs.Core
 
         public async Task PublishAsync(IEnumerable<JobInfo> jobs, CancellationToken cancellationToken = default)
         {
-            using (var scope = ServiceProvider.CreateScope())
+            using (var scope = _serviceProvider.CreateScope())
             {
                 await scope.ServiceProvider.GetRequiredService<IJobPublisher>().PublishAsync(jobs, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        public TimeProvider TimeProvider => ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+        public TimeProvider TimeProvider => _serviceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
 
-        public Task StartAsync(CancellationToken cancellationToken = default) => Workers.StartAsync(cancellationToken);
+        public Task StartAsync(CancellationToken cancellationToken = default) => _workers.StartAsync(cancellationToken);
 
-        public Task StopAsync(CancellationToken cancellationToken = default) => Workers.StopAsync(cancellationToken);
+        public Task StopAsync(CancellationToken cancellationToken = default) => _workers.StopAsync(cancellationToken);
 
-        public void StartJobWorkers() => Workers.StartJobWorkers();
+        public void StartJobWorkers() => _workers.StartJobWorkers();
 
-        public void StopJobWorkers() => Workers.StopJobWorkers();
+        public void StopJobWorkers() => _workers.StopJobWorkers();
     }
 }

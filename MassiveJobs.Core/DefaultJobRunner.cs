@@ -9,7 +9,7 @@ using MassiveJobs.Core.ReflectionUtilities;
 
 namespace MassiveJobs.Core
 {
-    public class DefaultJobRunner : IJobRunner
+    public sealed class DefaultJobRunner : IJobRunner
     {
         /// <summary>
         /// Timeout for jobs published without one. It cancels the job's token (cooperative); the job isn't abandoned.

@@ -102,6 +102,13 @@ In 1.0:
   `MaxRetries` now counts retries: a job runs at most `MaxRetries + 1` times (with 25 it used to run 25 times, 24 retries).
 - **Brokers implement `IQueueBrowser`** (count, browse, purge a queue), for `IFailedJobs`; a custom broker must register one.
   The RabbitMQ failed queue is declared with `x-delivery-limit = -1`: delete an existing failed queue of a 1.0 pre-release.
+- **Sealed and internal types.** Classes not designed for inheritance are sealed: `MassiveJobsMediator` (its protected
+  members and public constructor are gone: use `Initialize`), `DefaultJobRunner`, `DefaultSerializer`, `JobInfo`,
+  `PeriodicRunInfo`, `RawMessage`, `ReceiverOptions`, `ReceiverLostException`, `VoidArgs`, `MassiveJobsOptions`,
+  `RabbitMqOptions`, the in-memory broker classes and the RabbitMQ consumer, publisher and browser. Only the RabbitMQ
+  package's own classes can derive from `RabbitMqMessageBroker`. Internal now: `ReflectionUtilities`
+  (`ReflectionCache`, `JobReflectionInfo`, `PerformMethodType`), `ExceptionExtensions`, `SafeDisposingExtensions`.
+  Still open for inheritance: `DefaultJobPublisher` (routing), `BaseSerializer` (custom serializers), the job base classes.
 - **`IJobRunner`** is now `Task RunJobAsync(JobInfo, IServiceScope, CancellationToken)`. It runs the job and throws on failure;
   rescheduling and acknowledging moved to the workers.
 - **`IWorkerCoordinator`** gained `StartAsync`/`StopAsync`. The workers (`Worker`, `WorkerImmediate`, `WorkerScheduled`,
@@ -117,7 +124,6 @@ In 1.0:
   (`MassiveJobsMediator.Deinitialize`) still cancels running jobs at once.
 - **Job construction** uses `ActivatorUtilities`: the constructor is chosen deterministically and every parameter is
   resolved from the job's scope (an `IJobPublisher` parameter gets the scoped publisher, as before).
-- **`ReflectionUtilities.JobReflectionInfo`** no longer exposes constructor or transaction information.
 
 ### Fixed
 

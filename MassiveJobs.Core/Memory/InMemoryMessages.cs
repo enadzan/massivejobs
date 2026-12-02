@@ -9,7 +9,7 @@ namespace MassiveJobs.Core.Memory
     /// <summary>
     /// The queues of the in-memory broker. Single process only; used by tests and simple apps.
     /// </summary>
-    public class InMemoryMessages : IDisposable
+    public sealed class InMemoryMessages : IDisposable
     {
         private readonly Dictionary<string, InMemoryQueue> _queues = new Dictionary<string, InMemoryQueue>();
         private readonly CancellationTokenSource _disposedSource = new CancellationTokenSource();

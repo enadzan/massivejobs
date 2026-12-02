@@ -9,7 +9,7 @@ namespace MassiveJobs.Core
     /// <summary>
     /// A message as the broker carries it: the serialized job plus the args type tag.
     /// </summary>
-    public class RawMessage
+    public sealed class RawMessage
     {
         public string TypeTag;
         public byte[] Body;
@@ -108,7 +108,7 @@ namespace MassiveJobs.Core
         Task<long> PurgeAsync(string queueName, CancellationToken cancellationToken = default);
     }
 
-    public class ReceiverOptions
+    public sealed class ReceiverOptions
     {
         /// <summary>
         /// Maximum number of unacknowledged messages the broker delivers to this receiver. 0 means unlimited.
@@ -141,7 +141,7 @@ namespace MassiveJobs.Core
     /// <summary>
     /// Thrown through <see cref="IMessageReceiver.Messages"/> when a receiver stops delivering.
     /// </summary>
-    public class ReceiverLostException : Exception
+    public sealed class ReceiverLostException : Exception
     {
         public ReceiverLostException(string message, Exception innerException = null)
             : base(message, innerException)

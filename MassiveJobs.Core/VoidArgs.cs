@@ -1,6 +1,6 @@
 ﻿namespace MassiveJobs.Core
 {
-    public class VoidArgs
+    public sealed class VoidArgs
     {
     }
 }

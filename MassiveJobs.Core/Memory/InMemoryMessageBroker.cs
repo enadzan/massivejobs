@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 
 namespace MassiveJobs.Core.Memory
 {
-    public class InMemoryMessagePublisher : IMessagePublisher
+    public sealed class InMemoryMessagePublisher : IMessagePublisher
     {
         private readonly MassiveJobsOptions _options;
         private readonly InMemoryMessages _messages;
@@ -41,7 +41,7 @@ namespace MassiveJobs.Core.Memory
         }
     }
 
-    public class InMemoryMessageConsumer : IMessageConsumer
+    public sealed class InMemoryMessageConsumer : IMessageConsumer
     {
         private readonly InMemoryMessages _messages;
         private readonly ILoggerFactory _loggerFactory;
@@ -71,7 +71,7 @@ namespace MassiveJobs.Core.Memory
         }
     }
 
-    public class InMemoryQueueBrowser : IQueueBrowser
+    public sealed class InMemoryQueueBrowser : IQueueBrowser
     {
         private readonly InMemoryMessages _messages;
 

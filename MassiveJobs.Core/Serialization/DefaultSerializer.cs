@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace MassiveJobs.Core.Serialization
 {
-    public class DefaultSerializer : BaseSerializer
+    public sealed class DefaultSerializer : BaseSerializer
     {
         private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
         {

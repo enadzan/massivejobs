@@ -8,7 +8,7 @@ namespace MassiveJobs.Core
     /// <c>services.AddOptions&lt;MassiveJobsOptions&gt;().BindConfiguration("MassiveJobs")</c>. They're validated when
     /// MassiveJobs starts.
     /// </summary>
-    public class MassiveJobsOptions
+    public sealed class MassiveJobsOptions
     {
         /// <summary>
         /// Prepended to the names of the queues and the exchange, so that several sets of queues can share a broker (or a

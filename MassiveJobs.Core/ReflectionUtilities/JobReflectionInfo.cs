@@ -4,7 +4,7 @@ using System.Threading;
 
 namespace MassiveJobs.Core.ReflectionUtilities
 {
-    public class JobReflectionInfo
+    internal class JobReflectionInfo
     {
         /// <summary>
         /// True when Perform returns a <see cref="System.Threading.Tasks.Task"/>.
@@ -161,7 +161,7 @@ namespace MassiveJobs.Core.ReflectionUtilities
         }
     }
 
-    public enum PerformMethodType
+    internal enum PerformMethodType
     {
         NoArgs = 0,
         NeedsArgs = 1,

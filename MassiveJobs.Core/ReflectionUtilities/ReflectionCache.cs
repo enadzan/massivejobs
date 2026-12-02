@@ -7,7 +7,7 @@ namespace MassiveJobs.Core.ReflectionUtilities
 {
     using InfoPerArgType = Dictionary<Type, JobReflectionInfo>;
 
-    public static class ReflectionCache
+    internal static class ReflectionCache
     {
         private static readonly Dictionary<string, Dictionary<Type, InfoPerArgType>> CachePerMethod = new Dictionary<string, Dictionary<Type, InfoPerArgType>>();
 

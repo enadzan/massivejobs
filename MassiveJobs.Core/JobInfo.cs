@@ -2,7 +2,7 @@
 
 namespace MassiveJobs.Core
 {
-    public class JobInfo
+    public sealed class JobInfo
     {
         public Type JobType { get; set; }
         public Type ArgsType { get; set; }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace MassiveJobs.Core
 {
@@ -7,7 +7,7 @@ namespace MassiveJobs.Core
     /// id). The periodic worker turns it into the job to run and publishes the next run as a delayed message.
     /// The property names and order are the wire format.
     /// </summary>
-    public class PeriodicRunInfo
+    public sealed class PeriodicRunInfo
     {
         /// <summary>The time of this run.</summary>
         public DateTime RunTimeUtc { get; set; }

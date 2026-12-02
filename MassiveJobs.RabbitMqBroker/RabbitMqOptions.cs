@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace MassiveJobs.RabbitMqBroker
 {
@@ -9,7 +9,7 @@ namespace MassiveJobs.RabbitMqBroker
     /// validated when MassiveJobs starts. MassiveJobs needs RabbitMQ 4.4 or later (delayed delivery in quorum queues).
     /// The prefetch count is <see cref="MassiveJobs.Core.MassiveJobsOptions.BatchSize"/>.
     /// </summary>
-    public class RabbitMqOptions
+    public sealed class RabbitMqOptions
     {
         /// <summary>
         /// An AMQP URI: <c>amqp://user:password@host:port/vhost</c>, or <c>amqps://…</c> for TLS. Characters of the user
