@@ -35,9 +35,9 @@ await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id, TimeSpan.FromHo
 
 ## Status
 
-**1.0 is in development and not on NuGet yet.** The last release is 0.45.1 (2021), with an older API; the 0.4x README is
-in the git history. 1.0 is a breaking release: it needs **RabbitMQ 4.4+**, declares new (quorum) queues, and registers jobs
-in code. See [CHANGELOG.md](CHANGELOG.md) and [Upgrading from 0.45](https://massivejobs.net/docs/upgrading/).
+**1.0.0 is on NuGet.** It's a breaking release from 0.45.1 (2021): it needs **RabbitMQ 4.4+**, declares new (quorum)
+queues, and registers jobs in code; the 0.4x README is in the git history. Within 1.x, semantic versioning: the message
+format is a contract, so apps of different 1.x versions share queues during a rolling deployment. See [CHANGELOG.md](CHANGELOG.md) and [Upgrading from 0.45](https://massivejobs.net/docs/upgrading/).
 
 | | |
 |---|---|

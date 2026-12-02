@@ -16,12 +16,6 @@ that runs workers takes jobs from the same queues. This page gets one app doing 
 - **A C# compiler from the .NET 8 SDK or Visual Studio 2022 17.8 on**, in the projects that register jobs: MassiveJobs'
   source generator runs there.
 
-:::note[1.0 isn't on NuGet yet]
-The last release on NuGet is 0.45.1, with an older API. Until 1.0 is published, build the packages from
-[the repository](https://github.com/enadzan/massivejobs) (`dotnet pack MassiveJobs.slnx -c Release -o ~/nuget-local`) and
-add that folder as a package source (`dotnet nuget add source ~/nuget-local`).
-:::
-
 ## Your first job
 
 <Steps>

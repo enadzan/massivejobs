@@ -70,8 +70,6 @@ export default defineConfig({
       components: {
         // adds the fonts
         Head: './src/components/StarlightHead.astro',
-        // the 1.0 notice above every page
-        Banner: './src/components/StarlightBanner.astro',
       },
       expressiveCode: {
         themes: ['vitesse-dark', 'vitesse-light'],

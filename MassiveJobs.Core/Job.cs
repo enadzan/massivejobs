@@ -86,6 +86,8 @@ namespace MassiveJobs.Core
             return PublishOrAddAsync(JobInfo.For<TJob, TArgs>(args, null, (int?)null), null, cancellationToken);
         }
 
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0027:API with optional parameter(s) should have the most parameters amongst its public overloads",
+            Justification = "All of 1.0's overloads shipped together: no existing call can become ambiguous.")]
         public static Task PublishAsync(TArgs args, int? timeoutMs = null, CancellationToken cancellationToken = default)
         {
             return PublishOrAddAsync(JobInfo.For<TJob, TArgs>(args, null, timeoutMs), null, cancellationToken);

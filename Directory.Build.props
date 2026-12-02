@@ -45,7 +45,7 @@
 
   <!-- Package metadata (the SDK ignores it for IsPackable=false projects) -->
   <PropertyGroup>
-    <VersionPrefix>0.46.0</VersionPrefix>
+    <VersionPrefix>1.0.0</VersionPrefix>
     <Authors>MassiveJobs.NET</Authors>
     <Copyright>Copyright © MassiveJobs.NET contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -60,8 +60,8 @@
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
 
-    <!-- Checks TFM consistency inside each package. Validation against a baseline version (PackageValidationBaselineVersion)
-         comes with the first 1.x release: 1.0 breaks 0.45.1 on purpose. -->
+    <!-- Checks TFM consistency inside each package. Once 1.0.0 is on nuget.org, PackageValidationBaselineVersion 1.0.0
+         compares each build with it (1.0 breaks 0.45.1 on purpose, so there's no baseline before). -->
     <EnablePackageValidation>true</EnablePackageValidation>
   </PropertyGroup>
 

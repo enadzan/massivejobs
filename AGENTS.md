@@ -2,10 +2,9 @@
 
 Guidance for coding agents (and humans) working in this repository.
 
-> **Status:** legacy codebase being revived. The last functional change was April 2023
-> (`e77c2fc`, "Major refactor - using Microsoft.Extensions.DependencyInjection and Logging").
-> Phases 0 (tooling) and 1 (target frameworks, dependencies) are done. Phase 2 was cut short after C3/H1; its other items
-> moved into Phase 3 (async core, RabbitMQ.Client 7, scheduling redesign), which is done. 1.0 is a breaking release:
+> **Status:** 1.0.0 released (2026-12-02), MIT. The revival of the legacy codebase (last functional change April 2023,
+> `e77c2fc`) went through Phases 0 (tooling), 1 (target frameworks, dependencies), 2 (cut short after C3/H1) and 3 (async
+> core, RabbitMQ.Client 7, scheduling redesign). 1.0 is a breaking release:
 > it needs **RabbitMQ 4.4+**, uses quorum queues only, and doesn't keep compatibility with 0.4x queues (maintainer decision
 > 2026-12-02). Breaking changes are listed in [`CHANGELOG.md`](CHANGELOG.md). The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
 > When a plan phase changes something described here (TFMs, commands, architecture), update this file in the same change.
@@ -65,7 +64,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `Examples/` | Separate solution. **Stale**: uses the pre-2023 API and NuGet 0.44.2 packages, does not compile against current source. Opted out of the root `Directory.*.props` |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols). The libraries and the generator treat warnings as errors in every build; the libraries also get the threading analyzers and PublicApiAnalyzers |
-| `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers). Everything is Unshipped until 1.0 ships |
+| `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers): 1.0.0's in Shipped, later additions in Unshipped |
 | `Directory.Packages.props` | Central Package Management: **every package version lives here**, csproj files use `<PackageReference Include="…" />` with no version |
 | `global.json` | SDK 11.0.100, `rollForward: latestFeature` (SDK 11 is required for `net11.0`) |
 | `publish.sh` | Builds the two packages in Release (`GeneratePackageOnBuild`, into each project's `bin/Release`) at `VersionPrefix` and pushes them to nuget.org; prompts for the API key. Run by the maintainer, never by an agent |
@@ -113,8 +112,7 @@ cd website && npm ci && npm run build    # the static site in website/dist; npm 
 
 The docs pages (`website/src/content/docs/docs/`) follow the code: a change to the API, an option or a default updates
 them too, and their code samples must compile against the current API (put them in a scratch project that references
-Core, RabbitMqBroker and the generator, and build it). The "1.0 preview" banner (`StarlightBanner.astro`) goes once 1.0
-is on NuGet.
+Core, RabbitMqBroker and the generator, and build it).
 
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
@@ -287,8 +285,8 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 2. **Public API is shipped on NuGet.** Treat every `public`/`protected` member as API. Breaking changes are allowed only
    where the plan says so, and they must be listed in the changelog. The API is listed in each library's
    `PublicAPI.Unshipped.txt` (released API in `PublicAPI.Shipped.txt`): a public change fails the build (RS0016/RS0017)
-   until the list is updated, so it shows in the diff. RS0026/RS0027 (overloads with optional parameters) are off until 1.0
-   ships, since every overload is new; at the release, move Unshipped into Shipped and turn them back on (`.editorconfig`).
+   until the list is updated, so it shows in the diff. At each release, move the Unshipped lines into Shipped. A new
+   overload with optional parameters is refused (RS0026/RS0027): it could make existing calls ambiguous.
 3. **Tests first for bug fixes.** Reproduce with a failing test (use the in-memory broker where possible), then fix.
 4. **No new `Thread.Sleep`-based timing in tests or library code.** Library code reads the clock and waits only through the
    `TimeProvider` from DI (never `DateTime.UtcNow`, `Task.Delay(ms)`, `Stopwatch` or `new CancellationTokenSource(ms)`);
@@ -306,7 +304,8 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` and `Microsoft.Extensions.Options`
    (+ polyfills for .NET Framework). Configuration binding is the app's: options are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
-   The last published version is 0.45.1 (July 2021). `master` contains unreleased breaking changes since then.
+   The last published version is 1.0.0 (2026-12-02). Once it's on nuget.org, add `PackageValidationBaselineVersion` 1.0.0
+   (`Directory.Build.props`), so a build fails on a breaking change against it.
 9. License is **MIT** (LGPL-3.0-only until 1.0). The cron parser is modeled on the Spring Framework's (Apache 2.0, noted in
    its header and `LICENSE-APACHE-2.0.txt`). Don't paste in code under licenses incompatible with MIT (GPL, LGPL).
 10. **No reflection over job types, no trim or AOT warnings.** Jobs are found and invoked by generated code; don't add
