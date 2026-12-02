@@ -133,6 +133,10 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         [TestMethod]
         public async Task A_job_run_links_to_the_trace_that_published_it()
         {
+            // .NET Framework's default is hierarchical ids, which don't propagate; OpenTelemetry's SDK sets W3C like this.
+            Activity.DefaultIdFormat = ActivityIdFormat.W3C;
+            Activity.ForceDefaultIdFormat = true;
+
             var runs = new System.Collections.Concurrent.ConcurrentQueue<Activity>();
             using var listener = new ActivityListener
             {

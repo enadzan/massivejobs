@@ -14,6 +14,9 @@ namespace MassiveJobs.Core
     /// <para>
     /// Traces: an activity (span) for each run of a job, named by the job's tag, linked to the trace that published it (the
     /// W3C <c>traceparent</c> travels in a message header). The job's own activities (HttpClient's, EF's) are inside it.
+    /// The link needs W3C activity ids: the default on .NET, and what OpenTelemetry's SDK sets. On .NET Framework without
+    /// OpenTelemetry, set <c>Activity.DefaultIdFormat = ActivityIdFormat.W3C</c> and <c>Activity.ForceDefaultIdFormat = true</c>
+    /// at startup; with hierarchical ids, runs aren't linked to their publishers.
     /// </para>
     /// <para>
     /// Metrics: <c>massivejobs.job.attempts</c> (by outcome: completed, retried, failed, interrupted),

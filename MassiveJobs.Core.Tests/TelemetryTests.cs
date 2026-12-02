@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -33,6 +33,10 @@ namespace MassiveJobs.Core.Tests
         [TestInitialize]
         public void Init()
         {
+            // .NET Framework's default is hierarchical ids, which don't propagate; OpenTelemetry's SDK sets W3C like this.
+            Activity.DefaultIdFormat = ActivityIdFormat.W3C;
+            Activity.ForceDefaultIdFormat = true;
+
             TracedJob.Reset();
             UseFakeTime();
 

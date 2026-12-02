@@ -175,6 +175,8 @@ In 1.0:
   `MeterName`), for OpenTelemetry: an activity per run of a job, linked to the trace that published it (a `traceparent`
   message header); counters and histograms of runs by outcome, their duration, running and published jobs, unknown tags,
   unreadable messages and periodic runs. Nothing is recorded while nothing listens.
+  Linking a run to its publisher needs W3C activity ids: the .NET default, and what OpenTelemetry sets. On .NET
+  Framework without OpenTelemetry, set `Activity.DefaultIdFormat = ActivityIdFormat.W3C` (and `ForceDefaultIdFormat`).
 - `MassiveJobsHealthCheck`: `services.AddHealthChecks().AddCheck<MassiveJobsHealthCheck>("massivejobs")`. Degraded while a
   worker reconnects to the broker, unhealthy after a minute without consuming. Core depends on
   `Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions`.
