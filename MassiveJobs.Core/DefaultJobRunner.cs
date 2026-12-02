@@ -41,35 +41,36 @@ namespace MassiveJobs.Core
 
             using (var timeoutSource = _timeProvider.CreateTimeoutSource(TimeSpan.FromMilliseconds(timeoutMs)))
             using (var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
+            // An explicit timeout is enforced (H2): a job that ignores its cancellation token is abandoned and counts as
+            // failed, so it doesn't block a worker slot forever. The job's task keeps running in the background; only
+            // cooperative cancellation actually stops it. The grace period (so a job that honours cancellation right at
+            // the timeout isn't abandoned) starts before the job, like the timeout: started after it, a clock read in
+            // between would push it later than the timeout's.
+            // Not linked to cancellationToken: a job cancelled by the shutdown is awaited like any other (the worker
+            // decides how long to wait), not left running while it's disposed.
+            using (var abandonSource = jobInfo.TimeoutMs.HasValue ? new CancellationTokenSource() : null)
             {
+                var abandonAfter = abandonSource != null
+                    ? _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), abandonSource.Token)
+                    : null;
+
                 var task = Invoke(registration.Invoker, job, jobInfo.Args, linkedSource.Token);
 
                 try
                 {
-                    if (jobInfo.TimeoutMs.HasValue && !task.IsCompleted)
+                    if (abandonAfter != null && !task.IsCompleted)
                     {
-                        // An explicit timeout is enforced (H2): a job that ignores its cancellation token is abandoned
-                        // and counts as failed, so it doesn't block a worker slot forever. The job's task keeps
-                        // running in the background; only cooperative cancellation actually stops it.
-                        // Not linked to cancellationToken: a job cancelled by the shutdown is awaited like any other
-                        // (the worker decides how long to wait), not left running while it's disposed.
-                        using (var delaySource = new CancellationTokenSource())
+                        var completed = await Task.WhenAny(task, abandonAfter).ConfigureAwait(false);
+
+                        if (completed != task)
                         {
-                            // Grace period, so a job that honours cancellation right at the timeout isn't abandoned.
-                            var delay = _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs + AbandonGraceMs), delaySource.Token);
-                            var completed = await Task.WhenAny(task, delay).ConfigureAwait(false);
-                            delaySource.Cancel();
+                            abandoned = true;
+                            ObserveAbandoned(task, job, jobInfo);
 
-                            if (completed != task)
-                            {
-                                abandoned = true;
-                                ObserveAbandoned(task, job, jobInfo);
+                            cancellationToken.ThrowIfCancellationRequested();
 
-                                cancellationToken.ThrowIfCancellationRequested();
-
-                                throw new TimeoutException(
-                                    $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.");
-                            }
+                            throw new TimeoutException(
+                                $"Job {jobInfo.JobType} did not finish within {timeoutMs} ms and was abandoned. Its task keeps running until it observes cancellation.");
                         }
                     }
 
@@ -81,6 +82,8 @@ namespace MassiveJobs.Core
                 }
                 finally
                 {
+                    abandonSource?.Cancel();
+
                     if (!abandoned)
                     {
                         await DisposeJobAsync(job).ConfigureAwait(false);

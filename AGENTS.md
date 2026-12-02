@@ -102,7 +102,7 @@ dotnet publish MassiveJobs.AotSmoke -c Release -f net10.0 -p:SmokeTrimmedOnly=tr
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 120/120 on net10.0 and net11.0, about 10 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 121/121 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
