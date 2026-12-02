@@ -229,7 +229,7 @@ namespace MassiveJobs.Core.Tests
 
             MassiveJobsMediator.DefaultInstance.StartJobWorkers();
 
-            WaitFor(() => _counter.Value >= successfulJobs, 10000);
+            WaitFor(() => _counter.Value >= successfulJobs, 60000);
             Thread.Sleep(500);
 
             Assert.AreEqual(-1, _failingPublisher.FailuresLeft, "the first reschedule must fail and the second succeed");

@@ -149,7 +149,9 @@ namespace MassiveJobs.Core.Tests
         {
             Parallel.For(0, 100000, _ => MockJob.Publish());
 
-            WaitFor(() => _counter.Value == 100000, 10000);
+            // A deadline for "every job ran", not a throughput limit: on a loaded CI runner (Windows runs the TFMs in
+            // parallel) 100,000 jobs took over 10 s. WaitFor returns as soon as they're done.
+            WaitFor(() => _counter.Value == 100000, 60000);
 
             Assert.AreEqual(100000, _counter.Value);
         }
@@ -165,7 +167,9 @@ namespace MassiveJobs.Core.Tests
                 }
             });
 
-            WaitFor(() => _counter.Value == 100000, 10000);
+            // A deadline for "every job ran", not a throughput limit: on a loaded CI runner (Windows runs the TFMs in
+            // parallel) 100,000 jobs took over 10 s. WaitFor returns as soon as they're done.
+            WaitFor(() => _counter.Value == 100000, 60000);
 
             Assert.AreEqual(100000, _counter.Value);
         }
