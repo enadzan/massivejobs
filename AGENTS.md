@@ -68,6 +68,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers). Everything is Unshipped until 1.0 ships |
 | `Directory.Packages.props` | Central Package Management: **every package version lives here**, csproj files use `<PackageReference Include="…" />` with no version |
 | `global.json` | SDK 11.0.100, `rollForward: latestFeature` (SDK 11 is required for `net11.0`) |
+| `publish.sh` | Builds the two packages in Release (`GeneratePackageOnBuild`, into each project's `bin/Release`) at `VersionPrefix` and pushes them to nuget.org; prompts for the API key. Run by the maintainer, never by an agent |
 | `icon.png` | Single package icon, packed into every library by `Directory.Build.props` |
 | `.github/workflows/ci.yml` | CI: build + unit tests on ubuntu and windows (windows adds net481), pack (blocking); RabbitMQ integration tests against a service container (non-blocking, timing-based). Skipped for changes of `website/` only |
 | `.github/workflows/codeql.yml` | CodeQL (C# and the workflows, without a build) on pull requests, pushes to master and weekly; results in the Security tab |
@@ -82,7 +83,7 @@ dotnet build MassiveJobs.slnx                     # no warnings expected (the li
 dotnet test MassiveJobs.Core.Tests                # net11.0 and net10.0 (plus net481 on Windows)
 dotnet test MassiveJobs.Core.Tests -f net10.0     # one TFM
 dotnet test MassiveJobs.Core.Generators.Tests     # the generator's diagnostics and output
-dotnet pack MassiveJobs.slnx -c Release -o artifacts
+dotnet pack MassiveJobs.slnx -c Release -o artifacts   # the build also creates them, in bin/<Configuration> (GeneratePackageOnBuild)
 
 # Same as CI: warnings become errors and ContinuousIntegrationBuild is on
 CI=true dotnet build MassiveJobs.slnx -c Release

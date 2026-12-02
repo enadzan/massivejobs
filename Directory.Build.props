@@ -71,6 +71,13 @@
     <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
   </ItemGroup>
 
+  <!-- The packages: the build creates them (in bin/<Configuration>), and a Release build is deterministic, with the paths
+       normalized, so the same commit builds the same assemblies on any machine. publish.sh builds and pushes them. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker'">
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
     <None Include="$(MSBuildThisFileDirectory)icon.png" Pack="true" PackagePath="" Visible="false" />
   </ItemGroup>
