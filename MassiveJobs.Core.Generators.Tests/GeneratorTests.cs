@@ -138,6 +138,41 @@ namespace App
         }
 
         [TestMethod]
+        public void A_marked_type_parameter_that_calls_can_infer_is_a_warning()
+        {
+            var result = Run(@"
+namespace App
+{
+    public static class Extensions
+    {
+        public static MassiveJobsBuilder WithSample<[JobTypeArgument] T>(this MassiveJobsBuilder builder, T sample) where T : class => builder.WithJob<T>();
+    }
+}");
+
+            // A call that leaves T to inference isn't seen by the generator, so its job would get no invoker.
+            var diagnostic = result.GeneratorDiagnostics.Single();
+            Assert.AreEqual("MJ0007", diagnostic.Id, diagnostic.ToString());
+            Assert.AreEqual(DiagnosticSeverity.Warning, diagnostic.Severity);
+        }
+
+        [TestMethod]
+        public void A_marked_type_parameter_that_calls_must_name_is_not_a_warning()
+        {
+            // TArgs could be inferred from args, but TJob can't, so every call names both.
+            var result = Run(@"
+namespace App
+{
+    public static class Extensions
+    {
+        public static MassiveJobsBuilder WithArgs<[JobTypeArgument] TJob, [JobArgsTypeArgument] TArgs>(this MassiveJobsBuilder builder, TArgs args)
+            where TJob : class => builder.WithJob<TJob, TArgs>();
+    }
+}");
+
+            Assert.AreEqual(0, result.GeneratorDiagnostics.Length, string.Join(", ", result.GeneratorDiagnostics));
+        }
+
+        [TestMethod]
         public void A_class_without_perform_is_an_error()
         {
             AssertDiagnostic("MJ0001",

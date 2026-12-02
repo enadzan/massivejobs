@@ -39,5 +39,11 @@ namespace MassiveJobs.Core.Generators
             "MJ0006", "Job type not accessible to generated code",
             "{0} isn't accessible to generated code (it's private or protected), so its invoker can't be generated: make it internal or public",
             Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor InferableJobType = new DiagnosticDescriptor(
+            "MJ0007", "Job type argument can be inferred",
+            "Calls of {1} can leave {0} to type inference, and MassiveJobs' generator only sees calls that name it ({1}<MyJob>(…)): " +
+            "a job passed through an inferred call gets no invoker, and registering it fails at startup. Name the type argument in every call.",
+            Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
     }
 }

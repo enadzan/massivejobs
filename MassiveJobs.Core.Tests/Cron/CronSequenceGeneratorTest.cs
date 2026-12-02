@@ -20,6 +20,42 @@ namespace MassiveJobs.Core.Tests.Cron
         }
 
         [TestMethod]
+        public void Next_times_are_whole_seconds()
+        {
+            var cronGen = new CronSequenceGenerator("0 * * * * *", TimeZoneInfo.Utc);
+
+            // A clock reading has ticks below the millisecond: they must not carry into the run times, or apps that read
+            // their clocks at different moments compute different times for the same run.
+            var now = new DateTime(2026, 12, 2, 12, 0, 30, 500, DateTimeKind.Utc).AddTicks(1234);
+
+            var next = cronGen.NextUtc(now);
+
+            Assert.AreEqual(new DateTime(2026, 12, 2, 12, 1, 0, DateTimeKind.Utc), next);
+            Assert.AreEqual(0, next.Ticks % TimeSpan.TicksPerSecond);
+        }
+
+        [TestMethod]
+        public void Day_names_parse_in_any_culture()
+        {
+            var culture = CultureInfo.CurrentCulture;
+            try
+            {
+                // In Turkish, "fri".ToUpper() is "FRİ" (dotted capital I), not "FRI".
+                CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+
+                var cronGen = new CronSequenceGenerator("0 0 8 * * mon-fri", TimeZoneInfo.Utc);
+
+                // Thursday 9:00 -> Friday 8:00
+                var next = cronGen.NextUtc(new DateTime(2026, 12, 3, 9, 0, 0, DateTimeKind.Utc));
+                Assert.AreEqual(new DateTime(2026, 12, 4, 8, 0, 0, DateTimeKind.Utc), next);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
+        }
+
+        [TestMethod]
         public void Expression_should_run_every_second()
         {
             var cronGen = new CronSequenceGenerator("* * * ? * *", SarajevoTimeZone);

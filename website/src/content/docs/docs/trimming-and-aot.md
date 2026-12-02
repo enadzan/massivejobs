@@ -50,6 +50,7 @@ public static class JobRegistrations
 | MJ0004 | error | The job type is a type parameter the generator can't follow: pass a concrete type, or mark the parameter `[JobTypeArgument]`. |
 | MJ0005 | warning | A private or protected nested job class: `WithJobsFromAssembly` can't register it. Make it internal or public. |
 | MJ0006 | error | A private or protected class passed to `WithJob`: make it internal or public. |
+| MJ0007 | warning | A method's `[JobTypeArgument]` type parameter can be inferred from its arguments. The generator sees only calls that name it (`AddJob<MyJob>(…)`): name it in every call. |
 
 ## Arguments under Native AOT
 

@@ -132,6 +132,10 @@ namespace MassiveJobs.Core.Memory
 
         private int _disposed;
 
+        // Set (under the _unacknowledged lock) while the pump waits for room in the prefetch window: an ack releases the
+        // signal only then, so releases don't pile up.
+        private bool _pumpWaitsForAck;
+
         public InMemoryMessageReceiver(InMemoryMessages messages, string queueName, ushort prefetchCount, ILogger<InMemoryMessageReceiver> logger)
         {
             _messages = messages;
@@ -147,6 +151,9 @@ namespace MassiveJobs.Core.Memory
 
         public ChannelReader<RawMessage> Messages => _channel.Reader;
 
+        /// <summary>For tests: releases of the ack signal the pump hasn't consumed.</summary>
+        internal int PendingAckSignals => _ackSignal.CurrentCount;
+
         private void Pump(CancellationToken token)
         {
             try
@@ -157,6 +164,7 @@ namespace MassiveJobs.Core.Memory
                     lock (_unacknowledged)
                     {
                         capacity = _prefetchCount == int.MaxValue ? int.MaxValue : _prefetchCount - _unacknowledged.Count;
+                        _pumpWaitsForAck = capacity <= 0;
                     }
 
                     if (capacity <= 0)
@@ -170,8 +178,9 @@ namespace MassiveJobs.Core.Memory
 
                     if (batch.Count == 0)
                     {
-                        // The poll is a safety net only; enqueueing signals the queue.
-                        waitTask.Wait(100, token);
+                        // Taken before Take, so a message that arrives in between still completes it: everything that makes
+                        // a message ready (enqueue, delayed delivery, requeue) signals the queue.
+                        waitTask.Wait(token);
                         continue;
                     }
 
@@ -239,12 +248,16 @@ namespace MassiveJobs.Core.Memory
 
         private void Settle(ulong deliveryTag)
         {
+            bool release;
             lock (_unacknowledged)
             {
                 if (!_unacknowledged.Remove(deliveryTag)) return;
+
+                release = _pumpWaitsForAck;
+                _pumpWaitsForAck = false;
             }
 
-            _ackSignal.Release();
+            if (release) _ackSignal.Release();
         }
 
         public async ValueTask DisposeAsync()

@@ -204,6 +204,31 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public async Task A_job_published_after_its_batch_ended_is_published_directly()
+        {
+            Build(startWorkers: false);
+
+            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task late = null;
+
+            await JobBatch.DoAsync(() =>
+            {
+                // Inherits the batch through its execution context, and publishes after the batch has ended.
+                late = Task.Run(async () =>
+                {
+                    await gate.Task;
+                    IncrementJob.Publish(true);
+                });
+                return Task.CompletedTask;
+            });
+
+            gate.SetResult(true);
+            await late;
+
+            Assert.AreEqual(1, Messages.GetCount(), "published directly, not into the finished batch");
+        }
+
+        [TestMethod]
         public void Nested_batches_join_the_outer_batch()
         {
             Build();

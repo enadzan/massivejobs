@@ -54,7 +54,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementation `DefaultSerializer` (System.Text.Json, the only wire format since 1.0; the arguments through `MassiveJobsOptions.JsonTypeInfoResolver`) |
 | `MassiveJobs.Core/Memory/` | In-memory broker (`InMemoryMessages`, publisher/consumer/receiver) |
 | `MassiveJobs.Core/Generated/` | What the generated code calls (`GeneratedJobsAttribute`, `IGeneratedJobs`, `GeneratedJobsCollector`, `[JobTypeArgument]`) and `GeneratedJobRegistry`, which reads it |
-| `MassiveJobs.Core.Generators/` | The source generator (`JobsGenerator`, diagnostics MJ0001–MJ0006), packed into the Core package as its analyzer |
+| `MassiveJobs.Core.Generators/` | The source generator (`JobsGenerator`, diagnostics MJ0001–MJ0007), packed into the Core package as its analyzer |
 | `MassiveJobs.Core.Generators.Tests/` | MSTest 4: runs the generator on test code with `CSharpGeneratorDriver` and compiles the result |
 | `MassiveJobs.AotSmoke/` | Runs both kinds of jobs with a `JsonSerializerContext`; CI publishes it with Native AOT (warnings are errors) and runs it |
 | `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport and `UseRabbitMq` (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4) |
@@ -116,8 +116,8 @@ is on NuGet.
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 138/138 on net10.0 and net11.0, about 10 s per TFM.
-`MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 144/144 on net10.0 and net11.0, about 10 s per TFM.
+`MassiveJobs.Core.Generators.Tests` 14/14 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
 job; in-memory about 780,000-900,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.

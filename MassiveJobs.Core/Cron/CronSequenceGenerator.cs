@@ -40,7 +40,7 @@ namespace MassiveJobs.Core.Cron
 		{
 			if (dateTimeUtc.Kind != DateTimeKind.Utc) throw new ArgumentException("Only UTC times can be used", nameof(dateTimeUtc));
 
-			var truncatedUtc = dateTimeUtc.TruncateMs();
+			var truncatedUtc = dateTimeUtc.TruncateToSeconds();
 
 			var dateTime = TimeZoneInfo.ConvertTimeFromUtc(truncatedUtc, _timeZoneInfo);
 
@@ -388,8 +388,9 @@ namespace MassiveJobs.Core.Cron
 			var list = commaSeparatedList.Split(',');
 			for (int i = 0; i < list.Length; i++)
 			{
-				var item = list[i].ToUpper();
-				value = value.ToUpper().Replace(item, "" + i);
+				// Invariant: in Turkish, "fri".ToUpper() is "FRİ", which doesn't match "FRI".
+				var item = list[i].ToUpperInvariant();
+				value = value.ToUpperInvariant().Replace(item, "" + i);
 			}
 			return value;
 		}

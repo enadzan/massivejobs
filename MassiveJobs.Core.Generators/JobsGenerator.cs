@@ -51,6 +51,16 @@ namespace MassiveJobs.Core.Generators
 
             context.RegisterSourceOutput(jobClasses.Collect().Combine(jobCalls.Collect()).Combine(target),
                 (spc, input) => Emit(spc, input.Left.Left, input.Left.Right, input.Right));
+
+            // Calls are found by their generic name (cheap), so a call that leaves a marked type parameter to inference
+            // isn't seen: warn where such a method is declared instead.
+            var inferable = context.SyntaxProvider.CreateSyntaxProvider(
+                    (node, _) => node is MethodDeclarationSyntax m && m.TypeParameterList != null && m.ParameterList.Parameters.Count > 0
+                                 && m.TypeParameterList.Parameters.Any(p => p.AttributeLists.Count > 0),
+                    (ctx, ct) => GetInferableJobTypeParameters(ctx, ct))
+                .SelectMany((diagnostics, _) => diagnostics);
+
+            context.RegisterSourceOutput(inferable, (spc, diagnostic) => spc.ReportDiagnostic(diagnostic));
         }
 
         private static SimpleNameSyntax? GetName(ExpressionSyntax expression)
@@ -168,6 +178,38 @@ namespace MassiveJobs.Core.Generators
 
         private static bool HasAttribute(ISymbol symbol, string attributeName)
             => symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attributeName);
+
+        // ---- Marked type parameters that calls can infer ----
+
+        // C# infers type arguments only when it can infer all of them: a method with a type parameter that no parameter
+        // mentions (WithJob<TJob, TArgs>(TArgs args)) is always called with the type arguments named.
+        private static ImmutableArray<Diagnostic> GetInferableJobTypeParameters(GeneratorSyntaxContext ctx, CancellationToken ct)
+        {
+            if (!(ctx.SemanticModel.GetDeclaredSymbol(ctx.Node, ct) is IMethodSymbol method)) return ImmutableArray<Diagnostic>.Empty;
+
+            var inferable = method.TypeParameters.All(tp => method.Parameters.Any(p => Mentions(p.Type, tp)));
+            if (!inferable) return ImmutableArray<Diagnostic>.Empty;
+
+            return method.TypeParameters
+                .Where(tp => HasAttribute(tp, JobTypeArgumentAttribute) || HasAttribute(tp, JobArgsTypeArgumentAttribute))
+                .Select(tp => Diagnostic.Create(Diagnostics.InferableJobType, tp.Locations.FirstOrDefault(), tp.Name, method.Name))
+                .ToImmutableArray();
+        }
+
+        private static bool Mentions(ITypeSymbol type, ITypeParameterSymbol typeParameter)
+        {
+            switch (type)
+            {
+                case ITypeParameterSymbol t:
+                    return SymbolEqualityComparer.Default.Equals(t, typeParameter);
+                case IArrayTypeSymbol array:
+                    return Mentions(array.ElementType, typeParameter);
+                case INamedTypeSymbol named:
+                    return named.TypeArguments.Any(a => Mentions(a, typeParameter));
+                default:
+                    return false;
+            }
+        }
 
         private static JobCall? Analyze(ITypeSymbol jobType, ITypeSymbol? argsType, Location location, Compilation compilation)
         {

@@ -19,6 +19,12 @@ namespace MassiveJobs.Core
             else if (options.NamePrefix.Any(char.IsWhiteSpace)) errors.Add($"NamePrefix '{options.NamePrefix}' contains white space");
 
             if (options.MaxDegreeOfParallelismPerWorker < 1) errors.Add($"MaxDegreeOfParallelismPerWorker is {options.MaxDegreeOfParallelismPerWorker}: it must be 1 or more");
+
+            // A worker holds at least as many messages as it runs at once, and the prefetch count is a ushort.
+            if (options.MaxDegreeOfParallelismPerWorker > ushort.MaxValue)
+            {
+                errors.Add($"MaxDegreeOfParallelismPerWorker is {options.MaxDegreeOfParallelismPerWorker}: it must be at most {ushort.MaxValue}");
+            }
             if (options.ImmediateWorkersCount < 0) errors.Add($"ImmediateWorkersCount is {options.ImmediateWorkersCount}: it must not be negative");
             if (options.LongRunningWorkersCount < 0) errors.Add($"LongRunningWorkersCount is {options.LongRunningWorkersCount}: it must not be negative");
             if (options.PublishBatchSize < 1) errors.Add("PublishBatchSize is 0: it must be 1 or more");

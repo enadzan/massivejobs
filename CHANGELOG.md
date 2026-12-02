@@ -158,7 +158,8 @@ In 1.0:
   - A plain class (not derived from `Job`/`JobAsync`) runs only if the generator saw it passed to `WithJob<T>()` (or to a
     type parameter marked `[JobTypeArgument]`). What can't be a job is a compile error: no public `Perform` (MJ0001),
     `Perform` methods for several argument types without `WithJob<TJob, TArgs>` (MJ0002), no `Perform` for the given
-    arguments (MJ0003), a job type that is an unmarked type parameter (MJ0004), a private job class (MJ0006).
+    arguments (MJ0003), a job type that is an unmarked type parameter (MJ0004), a private job class (MJ0006). A marked
+    type parameter that calls could leave to inference is a warning (MJ0007): the generator only sees calls that name it.
   - `BaseSerializer` was removed: implement `IJobSerializer`. `DefaultSerializer` writes the envelope itself (the bytes
     are unchanged) and takes an optional `IJsonTypeInfoResolver` for the arguments.
   - `DefaultJobRunner`'s constructor takes the `JobRegistry`.
@@ -200,6 +201,13 @@ In 1.0:
 - **Periodic jobs with `PeriodicWorkersCount = 0` threw `DivideByZeroException`, and some group keys threw `OverflowException` (M4).**
   Fixed by removal: there is one periodic queue.
 - **`SimpleBinarySerializer` silently dropped `bool` (and other unsupported) properties and the error text (M9).** Fixed by removal.
+- **A job published after its `JobBatch` ended was lost**: a task started inside the batch, which inherits it, added the
+  job to a batch already published. It's published directly now.
+- **Cron run times kept the sub-millisecond ticks of the clock reading they were computed from**, so apps could compute
+  slightly different times for the same periodic run. They're whole seconds now (the fix XactJobs made to the same code).
+- **Cron day and month names failed to parse in some cultures** (in Turkish, `fri` didn't match `FRI`).
+- **A `MaxDegreeOfParallelismPerWorker` above 65,535 wrapped the prefetch count** (70,000 held 4,464 messages). The
+  options validator refuses it now.
 - **The in-memory receiver hung on dispose if never started (L3).** `UseInMemoryBroker` was duplicated in Core and Core.Hosting
   (L4); there's one now, on `MassiveJobsBuilder`.
 
