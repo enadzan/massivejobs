@@ -115,12 +115,15 @@ any code can publish without injecting anything:
 ```csharp
 await ResizeImage.PublishAsync(new ResizeArgs(path, 320));
 await ResizeImage.PublishAsync(new ResizeArgs(path, 320), TimeSpan.FromMinutes(5));
+await ResizeImage.PublishAsync(new ResizeArgs(path, 320), cancellationToken);
 
 ResizeImage.Publish(new ResizeArgs(path, 320)); // blocks until the broker has confirmed
 ```
 
-They publish through `MassiveJobsMediator.DefaultInstance`, the same publisher you'd inject, which the host sets up before
-any hosted service starts and clears after all have stopped. What to keep in mind:
+They publish through `MassiveJobsMediator.DefaultInstance`, the same publisher you'd inject. The host sets it up before
+any hosted service starts and clears it after all have stopped, so your hosted services can publish when they start and
+stop. (On a host older than 8.0, which doesn't have those lifecycle events, it's set up when MassiveJobs itself starts,
+so a hosted service registered before `AddMassiveJobs` can't publish in its `StartAsync` yet.) What to keep in mind:
 
 - It's one instance per process: two hosts in one process (parallel integration tests, for example) share it, and the
   last one started wins. Inject `IJobPublisher` there.
@@ -131,9 +134,9 @@ Every static method also takes an `IJobPublisher` explicitly: `ResizeImage.Publi
 
 ### Several jobs together
 
-`JobBatch` collects the jobs published with the static methods and sends them in one go when the batch ends (inside a
-batch, `PublishAsync` returns at once). It flows
-across `await`, and a nested batch joins the outer one:
+`JobBatch` collects the jobs published with the static methods and sends them in one go when the batch ends. Inside a
+batch, `PublishAsync` returns at once, and every job goes out through the batch's publisher, even one published with an
+explicit publisher. The batch flows across `await`, and a nested batch joins the outer one:
 
 ```csharp
 await JobBatch.DoAsync(async () =>

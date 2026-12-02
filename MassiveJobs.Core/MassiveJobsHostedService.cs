@@ -15,8 +15,9 @@ namespace MassiveJobs.Core
     /// The static API is set up in <see cref="StartingAsync"/>, before any hosted service starts, and cleared in
     /// <see cref="StoppedAsync"/>, after all have stopped: other hosted services can publish in their StartAsync and
     /// StopAsync whatever their order. A host older than 8.0 doesn't call those two; then StartAsync and StopAsync do it.
+    /// If the host never stops (its start failed after StartingAsync), disposing the container clears it.
     /// </summary>
-    internal sealed class MassiveJobsHostedService : IHostedLifecycleService
+    internal sealed class MassiveJobsHostedService : IHostedLifecycleService, IDisposable
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<MassiveJobsHostedService> _logger;
@@ -72,6 +73,13 @@ namespace MassiveJobs.Core
         {
             Deinitialize();
             return Task.CompletedTask;
+        }
+
+        public void Dispose()
+        {
+            // Nothing to do after a normal stop. After a failed start the static API would otherwise keep pointing at a
+            // disposed container (H4).
+            Deinitialize();
         }
 
         private MassiveJobsMediator Initialize()

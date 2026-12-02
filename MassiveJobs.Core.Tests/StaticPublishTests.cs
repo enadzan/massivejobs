@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -82,6 +84,99 @@ namespace MassiveJobs.Core.Tests
             }
 
             Assert.AreEqual(1, Messages.GetCount(), "published without the static instance");
+        }
+
+        [TestMethod]
+        public async Task A_cancellation_token_can_be_passed_positionally_and_reaches_the_publisher()
+        {
+            var recorder = new RecordingPublisher();
+            Build(services => services.AddSingleton<IJobPublisher>(recorder), startWorkers: false);
+
+            using (var cts = new CancellationTokenSource())
+            {
+                var ct = cts.Token;
+                var at = DateTime.UtcNow.AddHours(1);
+
+                // The static API, through the static instance
+                await AddJob.PublishAsync(1, ct);
+                await AddJob.PublishAsync(1, TimeSpan.FromMinutes(1), ct);
+                await AddJob.PublishAsync(1, at, ct);
+                await NoArgsJob.PublishAsync(ct);
+                await NoArgsJob.PublishAsync(TimeSpan.FromMinutes(1), ct);
+                await NoArgsJob.PublishAsync(at, ct);
+
+                // The static API with an explicit publisher
+                await AddJob.PublishAsync(1, recorder, ct);
+                await AddJob.PublishAsync(1, TimeSpan.FromMinutes(1), recorder, ct);
+                await AddJob.PublishAsync(1, at, recorder, ct);
+
+                // IJobPublisher's extension methods
+                await recorder.PublishAsync<AddJob, int>(1, ct);
+                await recorder.PublishAsync<AddJob, int>(1, TimeSpan.FromMinutes(1), ct);
+                await recorder.PublishAsync<AddJob, int>(1, at, ct);
+                await recorder.PublishAsync<AddJob, int>(new[] { 1, 2 }, ct);
+                await recorder.PublishAsync<AddJob, int>(new[] { 1, 2 }, TimeSpan.FromMinutes(1), ct);
+                await recorder.PublishAsync<NoArgsJob>(ct);
+                await recorder.PublishAsync<NoArgsJob>(TimeSpan.FromMinutes(1), ct);
+                await recorder.PublishAsync<NoArgsJob>(at, ct);
+
+                Assert.AreEqual(17, recorder.Tokens.Count);
+                Assert.IsTrue(recorder.Tokens.All(t => t == ct), "every call passed the token on");
+            }
+        }
+
+        [TestMethod]
+        public async Task A_batch_with_its_own_publisher_needs_no_static_instance()
+        {
+            Build(startWorkers: false);
+
+            using (var scope = Services.CreateScope())
+            {
+                var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
+                MassiveJobsMediator.Deinitialize();
+
+                await JobBatch.DoAsync(async () =>
+                {
+                    await AddJob.PublishAsync(1);
+                    await AddJob.PublishAsync(2, TimeSpan.FromMinutes(1));
+                    AddJob.Publish(3);
+                    NoArgsJob.Publish(TimeSpan.FromMinutes(1));
+                }, publisher);
+            }
+
+            Assert.AreEqual(4, Messages.GetCount(), "published through the batch's publisher");
+        }
+
+        [TestMethod]
+        public void A_null_publisher_is_an_argument_error()
+        {
+            Build(startWorkers: false);
+
+            Assert.ThrowsExactly<ArgumentNullException>(() => AddJob.PublishAsync(1, (IJobPublisher)null));
+            Assert.ThrowsExactly<ArgumentNullException>(() => AddJob.PublishAsync(1, TimeSpan.FromMinutes(1), (IJobPublisher)null));
+            Assert.ThrowsExactly<ArgumentNullException>(() => AddJob.Publish(1, (IJobPublisher)null));
+        }
+
+        private sealed class RecordingPublisher : IJobPublisher
+        {
+            public readonly List<CancellationToken> Tokens = new List<CancellationToken>();
+
+            public TimeProvider TimeProvider => TimeProvider.System;
+
+            public Task PublishAsync(IEnumerable<JobInfo> jobs, CancellationToken cancellationToken = default)
+            {
+                lock (Tokens) Tokens.Add(cancellationToken);
+                return Task.CompletedTask;
+            }
+
+            public void Publish(IEnumerable<JobInfo> jobs)
+            {
+                lock (Tokens) Tokens.Add(CancellationToken.None);
+            }
+
+            public void Dispose()
+            {
+            }
         }
 
         internal class AddJob : JobAsync<AddJob, int>

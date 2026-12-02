@@ -12,17 +12,20 @@ namespace MassiveJobs.Core
     /// </summary>
     public static class JobBatch
     {
-        private static readonly AsyncLocal<List<JobInfo>?> ActiveBatch = new AsyncLocal<List<JobInfo>?>();
+        private static readonly AsyncLocal<Batch?> ActiveBatch = new AsyncLocal<Batch?>();
 
         internal static bool IsActive => ActiveBatch.Value != null;
+
+        /// <summary>The publisher the active batch publishes through; null outside a batch.</summary>
+        internal static IJobPublisher? CurrentPublisher => ActiveBatch.Value?.Publisher;
 
         internal static void Add(JobInfo jobInfo)
         {
             var batch = ActiveBatch.Value ?? throw new InvalidOperationException("Batch is not active");
 
-            lock (batch)
+            lock (batch.Jobs)
             {
-                batch.Add(jobInfo);
+                batch.Jobs.Add(jobInfo);
             }
         }
 
@@ -33,13 +36,15 @@ namespace MassiveJobs.Core
 
         public static void Do(Action action, IJobPublisher publisher)
         {
+            if (publisher == null) throw new ArgumentNullException(nameof(publisher));
+
             if (ActiveBatch.Value != null)
             {
                 action();
                 return;
             }
 
-            var batch = new List<JobInfo>();
+            var batch = new Batch(publisher);
             ActiveBatch.Value = batch;
             try
             {
@@ -50,9 +55,9 @@ namespace MassiveJobs.Core
                 ActiveBatch.Value = null;
             }
 
-            if (batch.Count > 0)
+            if (batch.Jobs.Count > 0)
             {
-                publisher.Publish(batch);
+                publisher.Publish(batch.Jobs);
             }
         }
 
@@ -63,6 +68,8 @@ namespace MassiveJobs.Core
 
         public static async Task DoAsync(Func<Task> action, IJobPublisher publisher, CancellationToken cancellationToken = default)
         {
+            if (publisher == null) throw new ArgumentNullException(nameof(publisher));
+
             if (ActiveBatch.Value != null)
             {
                 await action().ConfigureAwait(false);
@@ -71,7 +78,7 @@ namespace MassiveJobs.Core
 
             // Changes to an AsyncLocal inside an async method don't flow back to the caller,
             // so the batch ends with this method even if ActiveBatch isn't reset.
-            var batch = new List<JobInfo>();
+            var batch = new Batch(publisher);
             ActiveBatch.Value = batch;
             try
             {
@@ -82,10 +89,22 @@ namespace MassiveJobs.Core
                 ActiveBatch.Value = null;
             }
 
-            if (batch.Count > 0)
+            if (batch.Jobs.Count > 0)
             {
-                await publisher.PublishAsync(batch, cancellationToken).ConfigureAwait(false);
+                await publisher.PublishAsync(batch.Jobs, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        private sealed class Batch
+        {
+            public Batch(IJobPublisher publisher)
+            {
+                Publisher = publisher;
+            }
+
+            public IJobPublisher Publisher { get; }
+
+            public List<JobInfo> Jobs { get; } = new List<JobInfo>();
         }
     }
 }
