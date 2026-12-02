@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,235 +9,208 @@ using Microsoft.Extensions.Logging;
 namespace MassiveJobs.Core
 {
     /// <summary>
-    /// Handles a periodic queue. The periodic queue is the registry of periodic jobs: it holds one live definition per
-    /// group key, and this worker (the queue's single active consumer) holds every definition unacknowledged. When a
-    /// definition is due, the worker publishes the run as an immediate job and the next definition back to the
-    /// periodic queue, then acknowledges the old one.
+    /// Consumes a periodic queue (single active consumer: one app at a time). Each message is one run of a periodic job,
+    /// delivered by the broker at its time. The worker publishes the job, and the next run as a delayed message, then
+    /// acknowledges the run. It holds nothing between runs.
     /// <para>
-    /// De-duplication, unchanged from 0.4x: a definition published by the app (no <c>LastRunTimeUtc</c>) is discarded
-    /// if one is already held for its group key, so app restarts don't add duplicates; a definition with
-    /// <c>LastRunTimeUtc</c> (the worker's own continuations, and <c>CancelPeriodic</c>) replaces the held one.
-    /// </para>
-    /// <para>
-    /// Holding definitions indefinitely would trip the broker's consumer timeout, so each one is <b>refreshed</b> every
-    /// <see cref="MassiveJobsSettings.PeriodicRefreshInterval"/>: the worker publishes an unchanged copy with the
-    /// <see cref="RefreshHeader"/> to its own queue and acknowledges the old delivery. A refreshed copy replaces the
-    /// held definition like a continuation does.
+    /// Every app with workers also publishes the next run of each of its periodic jobs (see <see cref="PeriodicSeeder"/>),
+    /// so several copies of a run can arrive. Run times depend only on the schedule, so the copies have the same time: the
+    /// worker remembers the last run time it handled per job and drops runs at or before it. A run of a definition this
+    /// app doesn't have, or of another version, is dropped too.
     /// </para>
     /// </summary>
     internal sealed class PeriodicWorker : Worker
     {
-        public const string RefreshHeader = "massivejobs-refresh";
+        private readonly PeriodicJobRegistry _registry;
+
+        // The last run handled per periodic job id. Lost when the worker restarts or another app takes over the queue,
+        // so a run can then happen twice (at-least-once, like every job).
+        private readonly Dictionary<string, DateTime> _lastRunTimes = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
         public PeriodicWorker(int index, IServiceProvider serviceProvider)
             : base(WorkerType.Periodic, index, serviceProvider, serviceProvider.GetRequiredService<ILogger<PeriodicWorker>>())
         {
+            _registry = serviceProvider.GetRequiredService<PeriodicJobRegistry>();
         }
 
-        // The worker must see every definition to de-duplicate, so it takes them all.
-        protected override ReceiverOptions ReceiverOptions { get; } = new ReceiverOptions { PrefetchCount = 0 };
+        // Runs are handled one at a time (the de-duplication relies on it); a small prefetch keeps the next ones close.
+        protected override ReceiverOptions ReceiverOptions { get; } = new ReceiverOptions { PrefetchCount = 20 };
 
-        protected override async Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken)
+        protected override Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken)
         {
-            var held = new Dictionary<string, HeldDefinition>();
+            return ReadAllAsync(receiver, msg => HandleAsync(receiver, msg, stoppingToken), stoppingToken);
+        }
 
-            using (var processingSource = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
+        private async Task HandleAsync(IMessageReceiver receiver, RawMessage message, CancellationToken stoppingToken)
+        {
+            JobInfo run;
+            using (var scope = ServiceProvider.CreateScope())
             {
-                var token = processingSource.Token;
-
-                var readTask = Task.Run(async () =>
+                if (!TryDeserializeJob(message, scope, out run, out var error))
                 {
-                    try
-                    {
-                        await ReadAllAsync(receiver, msg => OnMessageAsync(receiver, msg, held, token), token).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        processingSource.Cancel();
-                    }
-                }, CancellationToken.None);
-
-                var dispatchTask = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await DispatchLoopAsync(receiver, held, token).ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        processingSource.Cancel();
-                        throw;
-                    }
-                }, CancellationToken.None);
-
-                await Task.WhenAll(readTask, dispatchTask).ConfigureAwait(false);
+                    await MoveToFailedQueueAsync(receiver, message, error, stoppingToken).ConfigureAwait(false);
+                    return;
+                }
             }
-        }
 
-        private async Task OnMessageAsync(IMessageReceiver receiver, RawMessage message, Dictionary<string, HeldDefinition> held, CancellationToken token)
-        {
-            JobInfo job;
-            string error;
+            var id = run.GroupKey;
+            var runInfo = run.PeriodicRunInfo;
+
+            if (runInfo == null || string.IsNullOrEmpty(id))
+            {
+                Logger.LogWarning("Dropping a message in {QueueName} that isn't a periodic run ({JobType})", QueueName, run.JobType);
+                await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
+            if (!_registry.TryGet(id, out var entry))
+            {
+                Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: it isn't defined in this app", id);
+                await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
+            if (runInfo.Version != entry.Version)
+            {
+                Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: version {RunVersion}, this app has {Version}",
+                    id, runInfo.Version, entry.Version);
+                await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
+            var runTime = runInfo.NextRunTime;
+
+            if (_lastRunTimes.TryGetValue(id, out var lastRunTime) && runTime <= lastRunTime)
+            {
+                Logger.LogDebug("Dropping a copy of the {RunTime} run of periodic job {PeriodicJobId}", runTime, id);
+                await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
+            // A run that comes late (no worker was running at its time) runs once; the runs missed since are skipped.
+            var now = DateTime.UtcNow;
+            var nextRunTime = entry.Definition.Schedule.NextAfter(runTime > now ? runTime : now);
 
             using (var scope = ServiceProvider.CreateScope())
             {
-                if (!TryDeserializeJob(message, scope, out job, out error))
-                {
-                    await MoveToFailedQueueAsync(receiver, message, error, token).ConfigureAwait(false);
-                    return;
-                }
+                var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
+
+                // One call: if it fails, nothing is acknowledged and the run is redelivered.
+                await publisher.PublishAsync(new[] { entry.CreateJob(), entry.CreateRunMessage(nextRunTime) }, stoppingToken).ConfigureAwait(false);
             }
 
-            var toAck = new List<ulong>();
-            var now = DateTime.UtcNow;
-            var isRefresh = message.Headers != null && message.Headers.ContainsKey(RefreshHeader);
-            var key = job.GroupKey ?? string.Empty;
+            _lastRunTimes[id] = runTime;
 
-            lock (held)
+            await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Makes sure the next run of each periodic job defined in this app is in the broker: at start, and then every
+    /// <see cref="MassiveJobsSettings.PeriodicSeedInterval"/> for jobs whose next run time changed since the last time.
+    /// Normally the runs chain on their own and these copies are dropped as duplicates; they restore a chain that was
+    /// lost, e.g. when an app with another version of the definition dropped a run.
+    /// </summary>
+    internal sealed class PeriodicSeeder
+    {
+        private readonly IServiceProvider _serviceProvider;
+        private readonly PeriodicJobRegistry _registry;
+        private readonly MassiveJobsSettings _settings;
+        private readonly ILogger<PeriodicSeeder> _logger;
+        private readonly Dictionary<string, DateTime> _seeded = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        private CancellationTokenSource _stopSource;
+        private Task _runTask;
+
+        public PeriodicSeeder(IServiceProvider serviceProvider)
+        {
+            _serviceProvider = serviceProvider;
+            _registry = serviceProvider.GetRequiredService<PeriodicJobRegistry>();
+            _settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
+            _logger = serviceProvider.GetRequiredService<ILogger<PeriodicSeeder>>();
+        }
+
+        public void Start()
+        {
+            if (_registry.Entries.Count == 0 || _runTask != null) return;
+
+            _stopSource = new CancellationTokenSource();
+            var token = _stopSource.Token;
+            _runTask = Task.Run(() => RunAsync(token), CancellationToken.None);
+        }
+
+        public async Task StopAsync()
+        {
+            if (_runTask == null) return;
+
+            _stopSource.Cancel();
+            try
             {
-                var accept = true;
-
-                if (job.PeriodicRunInfo == null)
-                {
-                    // Not a periodic job (shouldn't be in this queue): run it when due, like 0.4x did.
-                    held[NonPeriodicKey(message.DeliveryTag)] = new HeldDefinition(message, job, job.RunAtUtc ?? DateTime.MinValue, now);
-                    return;
-                }
-
-                if (held.TryGetValue(key, out var existing))
-                {
-                    if (!job.PeriodicRunInfo.LastRunTimeUtc.HasValue && !isRefresh)
-                    {
-                        // Published again by the app (e.g. on restart) while a definition is live: keep the live one.
-                        toAck.Add(message.DeliveryTag);
-                        accept = false;
-                    }
-                    else
-                    {
-                        held.Remove(key);
-                        toAck.Add(existing.Message.DeliveryTag);
-                    }
-                }
-
-                if (accept)
-                {
-                    bool hasNextRun;
-                    try
-                    {
-                        hasNextRun = job.PeriodicRunInfo.SetNextRunTime(job.RunAtUtc, now);
-                    }
-                    catch (Exception ex)
-                    {
-                        // Cron evaluation can throw. Drop the definition rather than fail the worker.
-                        Logger.LogError(ex, "Failed computing the next run of periodic job {GroupKey} (last run {LastRunUtc})",
-                            key, job.PeriodicRunInfo.LastRunTimeUtc);
-                        hasNextRun = false;
-                    }
-
-                    if (hasNextRun)
-                    {
-                        held[key] = new HeldDefinition(message, job, job.PeriodicRunInfo.NextRunTime, now);
-                    }
-                    else
-                    {
-                        // Ended (EndAtUtc passed) or cancelled (CancelPeriodic)
-                        toAck.Add(message.DeliveryTag);
-                    }
-                }
+                await _runTask.ConfigureAwait(false);
             }
-
-            foreach (var tag in toAck)
+            finally
             {
-                await receiver.AckAsync(tag, CancellationToken.None).ConfigureAwait(false);
+                _stopSource.Dispose();
+                _stopSource = null;
+                _runTask = null;
             }
         }
 
-        private async Task DispatchLoopAsync(IMessageReceiver receiver, Dictionary<string, HeldDefinition> held, CancellationToken token)
+        private async Task RunAsync(CancellationToken stoppingToken)
         {
-            while (!token.IsCancellationRequested)
+            while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
-                    await Task.Delay(ScheduledWorker.CheckInterval, token).ConfigureAwait(false);
+                    await SeedAsync(stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed publishing the next runs of the periodic jobs");
+                }
+
+                try
+                {
+                    await Task.Delay(_settings.PeriodicSeedInterval, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
-                    return;
-                }
-
-                var now = DateTime.UtcNow;
-                List<HeldDefinition> due;
-                List<HeldDefinition> toRefresh;
-
-                lock (held)
-                {
-                    due = held.Values.Where(d => d.DueUtc <= now).ToList();
-                    foreach (var d in due) held.Remove(KeyOf(d));
-
-                    toRefresh = held.Values.Where(d => now - d.HeldSinceUtc >= Settings.PeriodicRefreshInterval).ToList();
-                    foreach (var d in toRefresh) held.Remove(KeyOf(d));
-                }
-
-                if (due.Count > 0)
-                {
-                    using (var scope = ServiceProvider.CreateScope())
-                    {
-                        var jobPublisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
-
-                        await jobPublisher.PublishAsync(due.Select(d => d.Job.ToImmediateJob()), token).ConfigureAwait(false);
-
-                        var continuations = due.Where(d => d.Job.PeriodicRunInfo != null).Select(d => d.Job).ToList();
-                        foreach (var job in continuations) job.PeriodicRunInfo.LastRunTimeUtc = now;
-
-                        await jobPublisher.PublishAsync(continuations, token).ConfigureAwait(false);
-                    }
-
-                    foreach (var d in due)
-                    {
-                        await receiver.AckAsync(d.Message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
-                    }
-                }
-
-                if (toRefresh.Count > 0)
-                {
-                    var copies = toRefresh.Select(d =>
-                    {
-                        var copy = CopyForRepublish(d.Message);
-                        copy.Headers[RefreshHeader] = now.ToString("O");
-                        return copy;
-                    }).ToList();
-
-                    await MessagePublisher.PublishAsync(QueueName, copies, token).ConfigureAwait(false);
-
-                    foreach (var d in toRefresh)
-                    {
-                        await receiver.AckAsync(d.Message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
-                    }
+                    break;
                 }
             }
         }
 
-        private static string NonPeriodicKey(ulong deliveryTag) => "\0non-periodic:" + deliveryTag;
-
-        private static string KeyOf(HeldDefinition definition)
-            => definition.Job.PeriodicRunInfo == null
-                ? NonPeriodicKey(definition.Message.DeliveryTag)
-                : definition.Job.GroupKey ?? string.Empty;
-
-        private sealed class HeldDefinition
+        private async Task SeedAsync(CancellationToken cancellationToken)
         {
-            public HeldDefinition(RawMessage message, JobInfo job, DateTime dueUtc, DateTime heldSinceUtc)
+            var now = DateTime.UtcNow;
+            var runs = new List<(string Id, DateTime RunTime, JobInfo Message)>();
+
+            foreach (var entry in _registry.Entries)
             {
-                Message = message;
-                Job = job;
-                DueUtc = dueUtc;
-                HeldSinceUtc = heldSinceUtc;
+                var runTime = entry.Definition.Schedule.NextAfter(now);
+                if (_seeded.TryGetValue(entry.Definition.Id, out var seeded) && seeded == runTime) continue;
+
+                runs.Add((entry.Definition.Id, runTime, entry.CreateRunMessage(runTime)));
             }
 
-            public RawMessage Message { get; }
-            public JobInfo Job { get; }
-            public DateTime DueUtc { get; }
-            public DateTime HeldSinceUtc { get; }
+            if (runs.Count == 0) return;
+
+            using (var scope = _serviceProvider.CreateScope())
+            {
+                var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
+                var messages = new List<JobInfo>(runs.Count);
+                foreach (var run in runs) messages.Add(run.Message);
+
+                await publisher.PublishAsync(messages, cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var run in runs) _seeded[run.Id] = run.RunTime;
+
+            _logger.LogDebug("Published the next run of {Count} periodic jobs", runs.Count);
         }
     }
 }

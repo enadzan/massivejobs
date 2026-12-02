@@ -1,76 +1,36 @@
-﻿using System;
-
-using MassiveJobs.Core.Cron;
+using System;
 
 namespace MassiveJobs.Core
 {
+    /// <summary>
+    /// Marks a message as one run of a periodic job (the message's <see cref="JobInfo.GroupKey"/> is the periodic job's
+    /// id). The periodic worker turns it into the job to run and publishes the next run as a delayed message.
+    /// The property order is the serialized order: keep it.
+    /// </summary>
     public class PeriodicRunInfo
     {
-        /// <summary>
-        /// Repeat the job every specified number of seconds. 
-        /// </summary>
+        /// <summary>The schedule's interval in seconds (0 for cron). For information only.</summary>
         public int RepeatSeconds { get; set; }
 
+        /// <summary>Not used since 1.0.</summary>
         public DateTime? EndAtUtc { get; set; }
+
+        /// <summary>Not used since 1.0.</summary>
         public DateTime? LastRunTimeUtc { get; set; }
+
+        /// <summary>The time of this run.</summary>
         public DateTime NextRunTime { get; set; }
 
-        /// <summary>
-        /// Cron expression
-        /// </summary>
+        /// <summary>The schedule's cron expression. For information only.</summary>
         public string CronExp { get; set; }
 
-        /// <summary>
-        /// TimeZoneInfo id
-        /// </summary>
+        /// <summary>The schedule's time zone id. For information only.</summary>
         public string TzId { get; set; }
 
-        internal bool SetNextRunTime(DateTime? startTimeUtc, DateTime utcNow)
-        {
-            if (!startTimeUtc.HasValue)
-            {
-                startTimeUtc = utcNow;
-            }
-
-            CronSequenceGenerator cron = null;
-            if (!string.IsNullOrWhiteSpace(CronExp))
-            {
-                cron = new CronSequenceGenerator(CronExp, TzId);
-            }
-
-            if (startTimeUtc > utcNow)
-            {
-                if (cron != null)
-                {
-                    NextRunTime = cron.NextUtc(startTimeUtc.Value.AddSeconds(-1));
-                    return true;
-                }
-
-                NextRunTime = startTimeUtc.Value;
-                return true;
-            }
-
-            if (cron != null)
-            {
-                NextRunTime = cron.NextUtc(utcNow);
-                if (EndAtUtc == null || NextRunTime <= EndAtUtc.Value)
-                {
-                    return true;
-                }
-            }
-            else if (RepeatSeconds > 0)
-            {
-                var skipWindows = ((int)utcNow.Subtract(startTimeUtc.Value).TotalSeconds) / RepeatSeconds + 1;
-
-                NextRunTime = startTimeUtc.Value.AddSeconds(skipWindows * RepeatSeconds);
-                if (EndAtUtc == null || NextRunTime <= EndAtUtc.Value)
-                {
-                    return true;
-                }
-            }
-
-            NextRunTime = DateTime.MinValue;
-            return false;
-        }
+        /// <summary>
+        /// The version of the definition that scheduled this run. A run whose version isn't the definition an app has
+        /// for the id (or whose id it doesn't have at all) is dropped: the definition changed or was removed.
+        /// </summary>
+        public string Version { get; set; }
     }
 }

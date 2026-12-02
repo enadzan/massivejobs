@@ -23,20 +23,11 @@ namespace MassiveJobs.Core.Memory
 
         public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
-            if (routingKey == _settings.StatsQueueName) return Task.CompletedTask;
-
             foreach (var msg in messages)
             {
                 _messages.EnqueueMessage(routingKey, msg, _settings.MaxQueueLength);
             }
 
-            return Task.CompletedTask;
-        }
-
-        public Task PublishDelayedAsync(string routingKey, IReadOnlyList<RawMessage> messages, TimeSpan delay, CancellationToken cancellationToken = default)
-        {
-            _messages.EnsureQueueExists(routingKey);
-            _messages.EnqueueDelayed(routingKey, messages, delay, _settings.MaxQueueLength);
             return Task.CompletedTask;
         }
 
@@ -73,15 +64,11 @@ namespace MassiveJobs.Core.Memory
         {
             _messages.EnsureQueueExists(queueName);
 
-            IMessageReceiver receiver = new InMemoryMessageReceiver(_messages, queueName, options?.PrefetchCount ?? DefaultPrefetchCount,
+            IMessageReceiver receiver = new InMemoryMessageReceiver(_messages, queueName, options?.PrefetchCount ?? 0,
                 _loggerFactory.CreateLogger<InMemoryMessageReceiver>());
 
             return Task.FromResult(receiver);
         }
-
-        // Everything is in memory anyway, so by default a receiver takes all ready messages (as in 0.4x).
-        // The queue length limit applies to ready messages only, like RabbitMQ's x-max-length.
-        private const ushort DefaultPrefetchCount = 0;
     }
 
     internal sealed class InMemoryMessageReceiver : IMessageReceiver
@@ -163,10 +150,29 @@ namespace MassiveJobs.Core.Memory
             }
         }
 
-        public Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken = default)
+        public Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default)
         {
-            _messages.Ack(_queueName, deliveryTag);
-            Settle(deliveryTag);
+            List<ulong> tags;
+            lock (_unacknowledged)
+            {
+                if (multiple)
+                {
+                    tags = new List<ulong>();
+                    foreach (var tag in _unacknowledged)
+                    {
+                        if (tag <= deliveryTag) tags.Add(tag);
+                    }
+                }
+                else
+                {
+                    // Like RabbitMQ: acknowledging a tag that isn't outstanding is a protocol error.
+                    if (!_unacknowledged.Contains(deliveryTag)) throw new InvalidOperationException($"Unknown delivery tag {deliveryTag}");
+                    tags = new List<ulong> { deliveryTag };
+                }
+            }
+
+            _messages.Ack(_queueName, tags);
+            foreach (var tag in tags) Settle(tag);
             return Task.CompletedTask;
         }
 
@@ -178,7 +184,7 @@ namespace MassiveJobs.Core.Memory
             }
             else
             {
-                _messages.Ack(_queueName, deliveryTag);
+                _messages.Ack(_queueName, new[] { deliveryTag });
             }
 
             Settle(deliveryTag);

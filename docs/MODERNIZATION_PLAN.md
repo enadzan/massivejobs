@@ -147,19 +147,34 @@ Original list. Tests first, using the in-memory broker. The order follows risk.
 
 ### Phase 3: Async core and RabbitMQ.Client 7 (breaking, 1.0) ✅ done 2026-12-02
 
-**Result:** RabbitMQ.Client 7.3; async transport contracts (`IMessageReceiver` = `ChannelReader<RawMessage>` + `AckAsync`/`RejectAsync`);
-async workers (one per queue, each recovering its own receiver with backoff, no restart-all); delay tiers for scheduled and retry jobs;
-refreshed periodic definitions; enforced explicit timeouts (H2); `JobBatch` on `AsyncLocal` with nesting (H3); mediator replaced on
+**Result:** RabbitMQ.Client 7.3 on **RabbitMQ 4.4+, quorum queues only**; async transport contracts (`IMessageReceiver` =
+`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`); async workers (one per queue, each recovering its own
+receiver with backoff, no restart-all); scheduled jobs and retries delayed by the broker (`x-opt-delivery-time`) in the queue
+they run from, with no scheduled or error queues; periodic jobs defined in code and chained as delayed messages (like XactJobs);
+batched acks (`BatchSize`, measured with the new drain benchmark); enforced explicit timeouts (H2); `JobBatch` on `AsyncLocal` with nesting (H3); mediator replaced on
 `Initialize` (H4); `ActivatorUtilities` and job disposal (M1/M2); C4 (closed channels discarded, one retry); M4, L3, L4; broker
 transactions removed; `ConfigureAwait(false)` enforced by CA2007 in library code. Breaking changes are listed in `CHANGELOG.md`.
-Tests: 63 unit tests (new: `SchedulingTests`, `JobLifecycleTests`, `WireFormatTests`) and 7 RabbitMQ tests (new: delay-tier round
-trip, periodic refresh + cancel, closed-channel recovery), all green on net10.0 and net11.0 against RabbitMQ 4.4.
+Tests: 66 unit tests (new: `SchedulingTests`, `JobLifecycleTests`, `WireFormatTests`) and 7 RabbitMQ tests (new: delivery time,
+periodic runs with three apps, removed and changed periodic definitions, closed-channel recovery), all green on net10.0 and
+net11.0 against RabbitMQ 4.4.
+
+How it got there: the first version used TTL/dead-letter delay tiers (1m…1d) for scheduled jobs and held, periodically
+refreshed periodic definitions (decision D2). The maintainer called both a hack. The delayed-message-exchange plugin turned
+out to be archived (September 2026), and RabbitMQ 4.4 (October 2026) added delayed delivery to quorum queues. Measured on 4.4
+with RabbitMQ.Client 7.3: messages arrive in delivery-time order (no head-of-line blocking), about 3 ms late; past times are
+delivered at once; 100,000 delayed messages took about 19 MB of broker memory and none arrived early. Classic queues ignore the
+header. So 1.0 requires 4.4 and quorum queues, and doesn't keep 0.4x queues (maintainer decision 2026-12-02).
+
+Batching: the drain benchmark (20,000 no-op jobs, one worker x 4, RabbitMQ 4.4 in Docker on the same 4-vCPU machine):
+batch 1 ran 505 jobs/s, 8 ran 2,950, 50 ran 16,300, 200 ran 38,100, 1000 ran 64,700. At the same prefetch, acking each job on
+its own instead of together cost about a quarter of the throughput (200: 31,600 vs 41,400; 1000: 48,400 vs 66,800) and
+doubled the client CPU per job. Default 200 for immediate workers; long-running workers hold twice their parallelism.
 
 Deviations from the original text below:
 - **No automatic recovery.** Both connections have the library's recovery off; workers re-create receivers themselves
   (a lost receiver completes its message channel with `ReceiverLostException`). Simpler to reason about than recovered
   channels with remapped delivery tags, and it also covers consumer cancellation, which recovery doesn't.
-- **Quorum queues not added.** Changing the queue type of existing queues needs a migration; left for later.
+- **Quorum queues only, no migration from 0.4x queues** (see above).
 - **Timeouts are enforced only for jobs with an explicit timeout.** Enforcing the 5 s default would abandon and retry
   every sync job that takes longer than 5 s, which used to work.
 - **Static API kept as is** (D6): `Job<T,A>.Publish` stays on `MassiveJobsMediator.DefaultInstance`, no `MassiveJobs.Current` rename.
@@ -175,7 +190,7 @@ RabbitMQ.Client 7 removed the sync `IModel` API, so the transport abstraction ha
 - **Real timeouts (H2):** a linked CTS plus `Task.WaitAsync(timeout)`. A job that doesn't stop counts as failed and is retried, while its task is abandoned and logged. Document that cooperative cancellation is required for true termination.
 - **Golden wire-format fixtures** ✅ (`MassiveJobs.Core.Tests/WireFormat/v0.45.1.json`, generated with the real 0.45.1 NuGet package). Every published message shape deserializes and re-serializes to identical bytes.
 - **Binary serializer removed** ✅ (M9, maintainer decision 2026-12-02). JSON is the only wire format.
-- **Scheduling redesign (C1/C2, structural)**, decision D2 **decided 2026-12-02: TTL/DLX delay tiers**. Refinement while designing: scheduled and error (retry) queues use the tiers as described below. **Periodic** queues don't, because their de-duplication (one live definition per group key; app restarts mustn't add a second; `CancelPeriodic` must win) needs every definition to stay in the periodic queue where the single active consumer sees it. If definitions travelled through delay queues, a worker restart would lose that state, and a cancelled job could come back. Instead the periodic worker keeps holding its (few) definitions, and **refreshes** each one before `consumer_timeout` can hit: it re-publishes the unchanged message to its own queue with a refresh header and acks the old delivery (`PeriodicRefreshInterval`, default 10 min). Receivers also watch channel shutdown and consumer cancellation and restart only their own worker. Original text: **don't hold deliveries**. A scheduled worker consumes a message, and if it isn't due within a short horizon (for example 60 s) it re-publishes the message to a tiered delay queue (TTL + dead-letter back to the scheduled queue, buckets such as 1 m / 10 m / 1 h / 6 h) and acks immediately. Only near-due jobs stay in memory. Periodic jobs keep single-active-consumer, with each next run published as its own delayed message. This makes RabbitMQ the source of truth, removes the prefetch and timeout limits, and makes restarts cheap. Alternative: the RabbitMQ delayed-message-exchange plugin. It's simpler but needs a plugin, which managed brokers may not offer.
+- **Scheduling redesign (C1/C2, structural)**, decision D2: **superseded**, see the Phase 3 result (native delayed delivery). Text as first decided: TTL/DLX delay tiers. Refinement while designing: scheduled and error (retry) queues use the tiers as described below. **Periodic** queues don't, because their de-duplication (one live definition per group key; app restarts mustn't add a second; `CancelPeriodic` must win) needs every definition to stay in the periodic queue where the single active consumer sees it. If definitions travelled through delay queues, a worker restart would lose that state, and a cancelled job could come back. Instead the periodic worker keeps holding its (few) definitions, and **refreshes** each one before `consumer_timeout` can hit: it re-publishes the unchanged message to its own queue with a refresh header and acks the old delivery (`PeriodicRefreshInterval`, default 10 min). Receivers also watch channel shutdown and consumer cancellation and restart only their own worker. Original text: **don't hold deliveries**. A scheduled worker consumes a message, and if it isn't due within a short horizon (for example 60 s) it re-publishes the message to a tiered delay queue (TTL + dead-letter back to the scheduled queue, buckets such as 1 m / 10 m / 1 h / 6 h) and acks immediately. Only near-due jobs stay in memory. Periodic jobs keep single-active-consumer, with each next run published as its own delayed message. This makes RabbitMQ the source of truth, removes the prefetch and timeout limits, and makes restarts cheap. Alternative: the RabbitMQ delayed-message-exchange plugin. It's simpler but needs a plugin, which managed brokers may not offer.
 - Remove the static mediator from the core path (H4). `IJobPublisher` is the DI-first API. Keep `Job<T,A>.Publish(...)` statics as a thin facade over an ambient `MassiveJobs.Current` that the host sets, marked `[Obsolete]`-candidate in docs.
 - Add `PublishAsync` APIs. Keep sync `Publish` for .NET Framework and simple apps as a documented wrapper.
 
@@ -210,7 +225,7 @@ RabbitMQ.Client 7 removed the sync `IModel` API, so the transport abstraction ha
 | # | Question | Recommendation |
 |---|---|---|
 | D1 | ~~Keep a `netstandard2.0` asset?~~ | **Decided 2026-12-01:** keep `netstandard2.0`; drop net8/net9 |
-| D2 | ~~Scheduling design for 1.0~~ | **Decided 2026-12-02:** TTL/DLX delay tiers (periodic definitions are refreshed instead, see Phase 3) |
+| D2 | ~~Scheduling design for 1.0~~ | **Decided 2026-12-02, revised the same day:** RabbitMQ 4.4 delayed delivery in quorum queues; periodic jobs defined in code and chained (first decision, TTL/DLX delay tiers, replaced; see Phase 3) |
 | D3 | ~~Test framework~~ | **Done in Phase 1:** stayed on MSTest, upgraded to 4.x |
 | D4 | NuGet package IDs `MassiveJobs.*` and the GitHub origin belong to `enadzan`. Publish under the same IDs (need owner rights) or new IDs? | Same IDs if ownership can be shared, otherwise a new prefix |
 | D5 | Revive the SQL Server broker (deleted in `e77c2fc`)? | Not for 1.0. Reconsider once the async transport contract is stable |

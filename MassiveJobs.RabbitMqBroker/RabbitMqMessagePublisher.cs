@@ -26,22 +26,16 @@ namespace MassiveJobs.RabbitMqBroker
         {
         }
 
-        public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
-        {
-            return PublishAsync(ExchangeName, routingKey, messages, cancellationToken);
-        }
+        /// <summary>
+        /// Header with the time (Unix milliseconds) at which a quorum queue makes a message available (RabbitMQ 4.4+).
+        /// </summary>
+        public const string DeliveryTimeHeader = "x-opt-delivery-time";
 
-        public Task PublishDelayedAsync(string routingKey, IReadOnlyList<RawMessage> messages, TimeSpan delay, CancellationToken cancellationToken = default)
-        {
-            // Published to the tier's exchange with the destination queue as routing key; dead-lettered back to the
-            // main exchange with that key when the tier's TTL expires.
-            var tier = DelayTiers.Choose(delay);
-            return PublishAsync(tier.GetName(MassiveJobsSettings.NamePrefix), routingKey, messages, cancellationToken);
-        }
-
-        private async Task PublishAsync(string exchange, string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken)
+        public async Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
             if (messages.Count == 0) return;
+
+            var exchange = ExchangeName;
 
             for (var attempt = 1; ; attempt++)
             {
@@ -56,7 +50,7 @@ namespace MassiveJobs.RabbitMqBroker
                         {
                             Type = msg.TypeTag,
                             Persistent = msg.IsPersistent,
-                            Headers = msg.Headers
+                            Headers = GetHeaders(msg)
                         };
 
                         // With confirmation tracking each task completes when the broker confirms the message, and fails
@@ -83,6 +77,20 @@ namespace MassiveJobs.RabbitMqBroker
                     throw;
                 }
             }
+        }
+
+        private static IDictionary<string, object> GetHeaders(RawMessage message)
+        {
+            if (!message.DeliverAtUtc.HasValue) return message.Headers;
+
+            // A copy: the caller's dictionary isn't changed.
+            var headers = message.Headers != null ? new Dictionary<string, object>(message.Headers) : new Dictionary<string, object>();
+
+            var deliverAt = message.DeliverAtUtc.Value;
+            if (deliverAt.Kind != DateTimeKind.Utc) deliverAt = DateTime.SpecifyKind(deliverAt, DateTimeKind.Utc);
+
+            headers[DeliveryTimeHeader] = new DateTimeOffset(deliverAt).ToUnixTimeMilliseconds();
+            return headers;
         }
 
         private async Task<IChannel> RentChannelAsync(CancellationToken cancellationToken)

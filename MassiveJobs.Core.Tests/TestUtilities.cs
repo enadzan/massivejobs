@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
@@ -29,33 +29,43 @@ namespace MassiveJobs.Core.Tests
     }
 
     /// <summary>
-    /// Message publisher that fails every publish to one routing key (e.g. to simulate a broker error while
-    /// rescheduling) and counts delayed publishes. Pass a null routing key to only count.
+    /// Message publisher that fails publishes to one routing key, all of them or only delayed ones (retries are
+    /// delayed: that simulates a broker error while rescheduling), and counts delayed messages. Pass a null routing key
+    /// to only count.
     /// </summary>
     internal class FailingRoutePublisher : IMessagePublisher
     {
         private readonly IMessagePublisher _inner;
         private readonly string _failingRoutingKey;
+        private readonly bool _failDelayedOnly;
 
-        public FailingRoutePublisher(IMessagePublisher inner, string failingRoutingKey)
+        public FailingRoutePublisher(IMessagePublisher inner, string failingRoutingKey, bool failDelayedOnly = false)
         {
             _inner = inner;
             _failingRoutingKey = failingRoutingKey;
+            _failDelayedOnly = failDelayedOnly;
         }
 
         public int DelayedPublishCount;
 
+        /// <summary>How many more publishes fail; then they succeed.</summary>
+        public int FailuresLeft = int.MaxValue;
+
         public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
-            if (routingKey == _failingRoutingKey) throw new InvalidOperationException($"Simulated publish failure to {routingKey}");
-            return _inner.PublishAsync(routingKey, messages, cancellationToken);
-        }
+            var delayed = 0;
+            foreach (var message in messages)
+            {
+                if (message.DeliverAtUtc > DateTime.UtcNow) delayed++;
+            }
 
-        public Task PublishDelayedAsync(string routingKey, IReadOnlyList<RawMessage> messages, TimeSpan delay, CancellationToken cancellationToken = default)
-        {
-            if (routingKey == _failingRoutingKey) throw new InvalidOperationException($"Simulated publish failure to {routingKey}");
-            Interlocked.Add(ref DelayedPublishCount, messages.Count);
-            return _inner.PublishDelayedAsync(routingKey, messages, delay, cancellationToken);
+            if (routingKey == _failingRoutingKey && (!_failDelayedOnly || delayed > 0) && Interlocked.Decrement(ref FailuresLeft) >= 0)
+            {
+                throw new InvalidOperationException($"Simulated publish failure to {routingKey}");
+            }
+
+            Interlocked.Add(ref DelayedPublishCount, delayed);
+            return _inner.PublishAsync(routingKey, messages, cancellationToken);
         }
 
         public void Dispose() => _inner.Dispose();

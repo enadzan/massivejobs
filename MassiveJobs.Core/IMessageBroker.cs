@@ -16,6 +16,12 @@ namespace MassiveJobs.Core
         public bool IsPersistent;
 
         /// <summary>
+        /// When the broker should make the message available to consumers. Null (or a past time) delivers it at once.
+        /// Used when publishing; on RabbitMQ it's the quorum queues' <c>x-opt-delivery-time</c>.
+        /// </summary>
+        public DateTime? DeliverAtUtc;
+
+        /// <summary>
         /// Broker-assigned tag of a received message, used to acknowledge it. Unused when publishing.
         /// </summary>
         public ulong DeliveryTag;
@@ -33,16 +39,10 @@ namespace MassiveJobs.Core
     {
         /// <summary>
         /// Publishes messages to the queue identified by <paramref name="routingKey"/>. Completes when the broker
-        /// has accepted (confirmed) all of them, and throws if it didn't.
+        /// has accepted (confirmed) all of them, and throws if it didn't. A message with
+        /// <see cref="RawMessage.DeliverAtUtc"/> in the future is stored at once and delivered at that time.
         /// </summary>
         Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Publishes messages that the broker holds and then delivers to <paramref name="routingKey"/> after about
-        /// <paramref name="delay"/>. Delivery can be <b>earlier</b> than the delay (RabbitMQ uses fixed delay tiers),
-        /// never much later, so consumers must check whether a delivered message is due.
-        /// </summary>
-        Task PublishDelayedAsync(string routingKey, IReadOnlyList<RawMessage> messages, TimeSpan delay, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
@@ -64,10 +64,9 @@ namespace MassiveJobs.Core
     public class ReceiverOptions
     {
         /// <summary>
-        /// Maximum number of unacknowledged messages the broker delivers to this receiver.
-        /// Null uses the broker's default setting; 0 means unlimited.
+        /// Maximum number of unacknowledged messages the broker delivers to this receiver. 0 means unlimited.
         /// </summary>
-        public ushort? PrefetchCount { get; set; }
+        public ushort PrefetchCount { get; set; }
     }
 
     /// <summary>
@@ -77,13 +76,17 @@ namespace MassiveJobs.Core
     public interface IMessageReceiver : IAsyncDisposable
     {
         /// <summary>
-        /// Received messages. The channel completes normally when the receiver is disposed, and completes with an
-        /// exception when the receiver is lost (connection or channel closed, consumer cancelled by the broker).
-        /// The worker then disposes the receiver and creates a new one.
+        /// Received messages, in delivery tag order. The channel completes normally when the receiver is disposed, and
+        /// completes with an exception when the receiver is lost (connection or channel closed, consumer cancelled by
+        /// the broker). The worker then disposes the receiver and creates a new one.
         /// </summary>
         ChannelReader<RawMessage> Messages { get; }
 
-        Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Acknowledges one message, or with <paramref name="multiple"/> every unsettled message of this receiver up to
+        /// and including <paramref name="deliveryTag"/>.
+        /// </summary>
+        Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default);
 
         Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default);
     }

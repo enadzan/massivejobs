@@ -223,12 +223,12 @@ namespace MassiveJobs.Core
             failedMessage.Headers[OriginalQueueHeader] = QueueName;
 
             await MessagePublisher.PublishAsync(Settings.FailedQueueName, new[] { failedMessage }, cancellationToken).ConfigureAwait(false);
-            await receiver.AckAsync(rawMessage.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
+            await receiver.AckAsync(rawMessage.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// A copy of a received message for publishing again: same type tag and body, persistent, with the
-        /// application headers but without the ones the broker adds (dead-lettering history).
+        /// A copy of a received message for publishing again: same type tag and body, persistent, delivered at once,
+        /// with the application headers but without the broker's (<c>x-</c>: delivery time, dead-lettering history).
         /// </summary>
         protected static RawMessage CopyForRepublish(RawMessage rawMessage)
         {
@@ -283,12 +283,8 @@ namespace MassiveJobs.Core
                     return string.Format(settings.ImmediateQueueNameTemplate, index);
                 case WorkerType.LongRunning:
                     return string.Format(settings.LongRunningQueueNameTemplate, index);
-                case WorkerType.Scheduled:
-                    return string.Format(settings.ScheduledQueueNameTemplate, index);
                 case WorkerType.Periodic:
                     return string.Format(settings.PeriodicQueueNameTemplate, index);
-                case WorkerType.Error:
-                    return settings.ErrorQueueName;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(workerType));
             }

@@ -20,6 +20,7 @@ namespace MassiveJobs.Core
         private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
 
         private List<Worker> _workers;
+        private PeriodicSeeder _seeder;
         private int _disposed;
 
         public WorkerCoordinator(MassiveJobsSettings settings, IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
@@ -42,6 +43,12 @@ namespace MassiveJobs.Core
                     worker.Start();
                 }
 
+                if (_settings.PeriodicWorkersCount > 0)
+                {
+                    _seeder = new PeriodicSeeder(_serviceProvider);
+                    _seeder.Start();
+                }
+
                 _logger.LogInformation("Started {WorkerCount} workers", _workers.Count);
             }
             finally
@@ -56,6 +63,12 @@ namespace MassiveJobs.Core
             try
             {
                 if (_workers == null) return;
+
+                if (_seeder != null)
+                {
+                    await _seeder.StopAsync().ConfigureAwait(false);
+                    _seeder = null;
+                }
 
                 await Task.WhenAll(_workers.Select(w => w.StopAsync())).ConfigureAwait(false);
                 _workers = null;
@@ -84,15 +97,7 @@ namespace MassiveJobs.Core
 
         private List<Worker> CreateWorkers()
         {
-            var workers = new List<Worker>
-            {
-                new ScheduledWorker(WorkerType.Error, 0, _serviceProvider)
-            };
-
-            for (var i = 0; i < _settings.ScheduledWorkersCount; i++)
-            {
-                workers.Add(new ScheduledWorker(WorkerType.Scheduled, i, _serviceProvider));
-            }
+            var workers = new List<Worker>();
 
             for (var i = 0; i < _settings.PeriodicWorkersCount; i++)
             {

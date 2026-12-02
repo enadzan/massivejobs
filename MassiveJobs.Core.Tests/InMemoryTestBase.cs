@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -26,7 +26,6 @@ namespace MassiveJobs.Core.Tests
             Settings = new MassiveJobsSettings
             {
                 ImmediateWorkersCount = 1,
-                ScheduledWorkersCount = 1,
                 PeriodicWorkersCount = 1,
                 LongRunningWorkersCount = 1
             };
@@ -57,7 +56,6 @@ namespace MassiveJobs.Core.Tests
         }
 
         protected string ImmediateQueue => string.Format(Settings.ImmediateQueueNameTemplate, 0);
-        protected string ScheduledQueue => string.Format(Settings.ScheduledQueueNameTemplate, 0);
         protected string PeriodicQueue => string.Format(Settings.PeriodicQueueNameTemplate, 0);
     }
 }

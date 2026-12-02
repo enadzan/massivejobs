@@ -9,60 +9,66 @@ namespace MassiveJobs.Core
             NamePrefix = namePrefix;
             ImmediateQueueNameTemplate = namePrefix + "massivejobs.immediate.{0:#00}";
             LongRunningQueueNameTemplate = namePrefix + "massivejobs.long-running.{0:#00}";
-            ScheduledQueueNameTemplate = namePrefix + "massivejobs.scheduled.{0:#00}";
             PeriodicQueueNameTemplate = namePrefix + "massivejobs.periodic.{0:#00}";
-            ErrorQueueName = namePrefix + "massivejobs.error";
             FailedQueueName = namePrefix + "massivejobs.failed";
-            StatsQueueName = namePrefix + "massivejobs.stats";
         }
 
+        /// <summary>
+        /// How many jobs one worker runs at the same time.
+        /// </summary>
         public int MaxDegreeOfParallelismPerWorker { get; set; } = 2;
+
+        /// <summary>
+        /// How many jobs one immediate worker holds at most: received, and not acknowledged yet (the broker's prefetch
+        /// count). Finished jobs are acknowledged together, half a batch at a time. Both matter when draining a backlog:
+        /// with RabbitMQ on one machine (drain benchmark, no-op jobs), batch 1 ran 500 jobs/s, 8 ran 3,000, 200 ran
+        /// 40,000 and 1000 ran 65,000; at the same prefetch, acknowledging together added a third. Jobs held but not
+        /// finished when an app dies run again elsewhere. 0 (the default) means 200 for immediate workers; long-running
+        /// workers always hold twice <see cref="MaxDegreeOfParallelismPerWorker"/>, so long jobs don't wait behind each other.
+        /// </summary>
+        public ushort BatchSize { get; set; }
 
         public int ImmediateWorkersCount { get; set; } = 2;
         public int LongRunningWorkersCount { get; set; } = 1;
-        public int ScheduledWorkersCount { get; set; } = 1;
         public int PeriodicWorkersCount { get; set; } = 1;
 
+        /// <summary>
+        /// The most messages sent to the broker in one call when publishing many jobs.
+        /// </summary>
         public ushort PublishBatchSize { get; set; } = 100;
-
-        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
-        public ushort ImmediateWorkersBatchSize { get; set; } = 100;
-        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
-        public ushort LongRunningWorkersBatchSize { get; set; } = 100;
-        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
-        public ushort ScheduledWorkersBatchSize { get; set; } = 100;
-        [Obsolete("Workers no longer process batches; this setting has no effect and will be removed. Use MaxDegreeOfParallelismPerWorker and the broker prefetch count.")]
-        public ushort PeriodicWorkersBatchSize { get; set; } = 100;
 
         public string ImmediateQueueNameTemplate { get; }
         public string LongRunningQueueNameTemplate { get; }
-        public string ScheduledQueueNameTemplate { get; }
         public string PeriodicQueueNameTemplate { get; }
 
-        public string ErrorQueueName { get; }
+        /// <summary>
+        /// Jobs that ran out of retries, and messages that couldn't be read as a job.
+        /// </summary>
         public string FailedQueueName { get; }
-        public string StatsQueueName { get; }
 
         public int MaxQueueLength { get; set; } = QueueLength.Default;
 
         /// <summary>
-        /// How often the periodic worker re-publishes each periodic job definition it holds. Periodic definitions stay
-        /// unacknowledged in the periodic worker (that's how duplicates are detected), and RabbitMQ's consumer timeout
-        /// (<c>consumer_timeout</c>, 30 minutes by default) would otherwise act on them. Keep it well below the broker's
-        /// consumer timeout.
+        /// How often each running app makes sure that the next run of each of its periodic jobs is in the broker.
+        /// Normally each run schedules the next one; this restores a chain that was lost (e.g. dropped by an app with an
+        /// older definition during a deployment).
         /// </summary>
-        public TimeSpan PeriodicRefreshInterval { get; set; } = TimeSpan.FromMinutes(10);
-
-        /// <summary>
-        /// Scheduled and retry jobs due further ahead than this are sent to the broker's delay queues instead of being
-        /// held in memory. Matches the shortest RabbitMQ delay tier. Settable only by tests.
-        /// </summary>
-        internal TimeSpan SchedulingHorizon { get; set; } = TimeSpan.FromMinutes(1);
+        public TimeSpan PeriodicSeedInterval { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>
         /// Prefix to be appended to all the queue names.
         /// </summary>
         public string NamePrefix { get; }
+
+        internal const int DefaultBatchSize = 200;
+
+        internal int GetBatchSize(bool longRunning)
+        {
+            var twiceTheParallelism = Math.Min(ushort.MaxValue, 2 * Math.Max(1, MaxDegreeOfParallelismPerWorker));
+            if (longRunning) return twiceTheParallelism;
+
+            return Math.Max(BatchSize > 0 ? BatchSize : DefaultBatchSize, Math.Max(1, MaxDegreeOfParallelismPerWorker));
+        }
     }
 
     public static class QueueLength

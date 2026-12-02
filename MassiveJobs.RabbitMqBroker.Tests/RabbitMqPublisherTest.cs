@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
@@ -28,8 +28,8 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                 PublishBatchSize = 300,
                 MaxDegreeOfParallelismPerWorker = 2,
                 ImmediateWorkersCount = 2,
-                ScheduledWorkersCount = 2,
                 PeriodicWorkersCount = 2,
+                BatchSize = 1000
             };
 
             var serviceCollection = new ServiceCollection();
@@ -39,11 +39,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
 
             JobsBuilder.Configure(serviceCollection)
                 .WithDefaultImplementations(settings)
-                .WithRabbitMqBroker(s =>
-                {
-                    s.VirtualHost = "massivejobs.tests";
-                    s.PrefetchCount = 1000;
-                })
+                .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests")
                 .Build(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
         }
 
@@ -106,41 +102,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             }
 
             Assert.AreEqual(1, _performCount);
-        }
-
-        [TestMethod]
-        public void PublishPeriodic_should_run_jobs_periodically_until_end()
-        {
-            var endAtUtc = DateTime.UtcNow.AddSeconds(4.5);
-
-            DummyJob.PublishPeriodic("test_periodic", 1, null, endAtUtc);
-            DummyJob.PublishPeriodic("test_periodic", 1, null, endAtUtc);
-            DummyJob.PublishPeriodic("test_periodic", 1, null, endAtUtc);
-
-            Thread.Sleep(6000);
-
-            Assert.AreEqual(4, _performCount);
-        }
-
-        [TestMethod]
-        public void CronJob_should_run_jobs_periodically_until_end()
-        {
-            while (DateTime.UtcNow.Second % 2 != 0)
-            {
-                Thread.Sleep(100);
-            }
-
-            var endAtUtc = DateTime.UtcNow.AddSeconds(4.1);
-
-            DummyJob.PublishPeriodic("test_periodic", "0/2 * * ? * *", null, null, endAtUtc);
-
-            // these should be ignored
-            DummyJob.PublishPeriodic("test_periodic", 1, null, endAtUtc);
-            DummyJob.PublishPeriodic("test_periodic", 1, null, endAtUtc);
-
-            Thread.Sleep(6000);
-
-            Assert.AreEqual(2, _performCount);
         }
 
         private class DummyJob: Job<DummyJob>

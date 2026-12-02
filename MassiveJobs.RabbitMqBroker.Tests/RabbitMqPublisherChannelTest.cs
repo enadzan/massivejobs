@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -29,11 +29,10 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                 var queue = string.Format(settings.ImmediateQueueNameTemplate, 0);
                 var message = new[] { new RawMessage { TypeTag = "t", Body = new byte[] { 1 }, IsPersistent = false } };
 
-                // Connects and declares the topology (including the delay tier exchanges).
+                // Connects and declares the topology.
                 await publisher.PublishAsync(queue, message);
 
-                // Delete a delay exchange behind the publisher's back. Publishing to it makes the broker close the
-                // channel (404 NOT_FOUND).
+                var exchange = settings.NamePrefix + "massivejobs.direct";
                 var factory = new ConnectionFactory { VirtualHost = rabbitMqSettings.VirtualHost };
                 var connection = await factory.CreateConnectionAsync();
                 await using (connection)
@@ -41,16 +40,20 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                     var channel = await connection.CreateChannelAsync();
                     await using (channel)
                     {
-                        await channel.ExchangeDeleteAsync(DelayTiers.All[0].GetName(settings.NamePrefix));
+                        // Delete the exchange behind the publisher's back. Publishing to it makes the broker close the
+                        // channel (404 NOT_FOUND); the retry on a new channel fails the same way.
+                        await channel.ExchangeDeleteAsync(exchange);
+
+                        await Assert.ThrowsAsync<Exception>(() => publisher.PublishAsync(queue, message),
+                            "publishing to a missing exchange fails");
+
+                        // Put it back. The publisher's closed channels must not be reused.
+                        await channel.ExchangeDeclareAsync(exchange, ExchangeType.Direct, durable: true);
+                        await channel.QueueBindAsync(queue, exchange, queue);
                         await channel.QueuePurgeAsync(queue);
                     }
                 }
 
-                await Assert.ThrowsExactlyAsync<RabbitMQ.Client.Exceptions.AlreadyClosedException>(
-                    () => publisher.PublishDelayedAsync(queue, message, TimeSpan.FromMinutes(1)),
-                    "publishing to a missing exchange fails");
-
-                // The closed channel must not be reused.
                 await publisher.PublishAsync(queue, message);
                 await publisher.PublishAsync(queue, message);
             }

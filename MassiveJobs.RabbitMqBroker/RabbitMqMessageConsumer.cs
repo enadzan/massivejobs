@@ -38,7 +38,7 @@ namespace MassiveJobs.RabbitMqBroker
             var receiver = new MessageReceiver(queueName, _loggerFactory.CreateLogger<MessageReceiver>());
             try
             {
-                await receiver.StartAsync(connection, options?.PrefetchCount ?? RabbitMqSettings.PrefetchCount, cancellationToken).ConfigureAwait(false);
+                await receiver.StartAsync(connection, options?.PrefetchCount ?? 0, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -126,12 +126,12 @@ namespace MassiveJobs.RabbitMqBroker
                 return Task.CompletedTask;
             }
 
-            public async Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken = default)
+            public async Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default)
             {
                 await _channelLock.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    await _channel.BasicAckAsync(deliveryTag, false, cancellationToken).ConfigureAwait(false);
+                    await _channel.BasicAckAsync(deliveryTag, multiple, cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {

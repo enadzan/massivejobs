@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -29,7 +30,6 @@ namespace MassiveJobs.Core.Tests
             _settings = new MassiveJobsSettings
             {
                 ImmediateWorkersCount = 1,
-                ScheduledWorkersCount = 1,
                 PeriodicWorkersCount = 1,
                 LongRunningWorkersCount = 1
             };
@@ -42,7 +42,10 @@ namespace MassiveJobs.Core.Tests
             _messages.Dispose();
         }
 
-        private void Build(string failingRoutingKey = null, bool startWorkers = true)
+        private FailingRoutePublisher _failingPublisher;
+        private IServiceProvider _services;
+
+        private void Build(string failingRoutingKey = null, bool failDelayedOnly = false, bool startWorkers = true)
         {
             var services = new ServiceCollection();
             services.AddSingleton(_counter);
@@ -55,15 +58,16 @@ namespace MassiveJobs.Core.Tests
             if (failingRoutingKey != null)
             {
                 services.AddSingleton<InMemoryMessagePublisher>();
-                services.AddSingleton<IMessagePublisher>(sp =>
-                    new FailingRoutePublisher(sp.GetRequiredService<InMemoryMessagePublisher>(), failingRoutingKey));
+                services.AddSingleton<IMessagePublisher>(sp => _failingPublisher =
+                    new FailingRoutePublisher(sp.GetRequiredService<InMemoryMessagePublisher>(), failingRoutingKey, failDelayedOnly));
             }
 
-            builder.Build(services.BuildServiceProvider(), startWorkers);
+            _services = services.BuildServiceProvider();
+            builder.Build(_services, startWorkers);
         }
 
         private string ImmediateQueue => string.Format(_settings.ImmediateQueueNameTemplate, 0);
-        private string ScheduledQueue => string.Format(_settings.ScheduledQueueNameTemplate, 0);
+        private string PeriodicQueue => string.Format(_settings.PeriodicQueueNameTemplate, 0);
 
         private void PublishRaw(string routingKey, string typeTag, string body)
         {
@@ -106,44 +110,51 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
-        public void UnknownTypeTagInScheduledQueue_MovesToFailedQueue_AndScheduledJobsRun()
+        public void UnknownTypeTagInPeriodicQueue_MovesToFailedQueue_AndScheduledJobsRun()
         {
             Build();
 
-            PublishRaw(ScheduledQueue, "No.Such.Args, No.Such.Assembly", "{}");
+            PublishRaw(PeriodicQueue, "No.Such.Args, No.Such.Assembly", "{}");
             IncrementJob.Publish(true, TimeSpan.FromMilliseconds(500));
 
             WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _counter.Value == 1, 5000);
 
             Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName));
-            Assert.AreEqual(0, _messages.GetCount(ScheduledQueue));
+            Assert.AreEqual(0, _messages.GetCount(PeriodicQueue));
             Assert.AreEqual(1, _counter.Value);
         }
 
         [TestMethod]
         public void RescheduleFailure_DoesNotReplaySuccessfulJobsInTheSameBatch()
         {
-            // An error queue that can't be published to, so rescheduling the failing job throws.
-            Build(failingRoutingKey: _settings.ErrorQueueName, startWorkers: false);
+            // Retries are delayed publishes to the job's queue: the first one fails, so rescheduling the failing job throws
+            // once and the worker restarts. One loop, so no other loop's ack covers the finished jobs by chance.
+            _settings.MaxDegreeOfParallelismPerWorker = 1;
+            Build(failingRoutingKey: ImmediateQueue, failDelayedOnly: true, startWorkers: false);
+            _services.GetRequiredService<IMessagePublisher>();
+            _failingPublisher.FailuresLeft = 1;
 
-            const int successfulJobs = 20;
+            // Five before the failing job: about 50 ms of work, under the batcher's 100 ms MaxDelay.
+            const int before = 5, after = 15, successfulJobs = before + after;
 
+            // When the failing job fails, the jobs before it have finished and wait for their batched ack, and the jobs
+            // after it are still unread. The worker must acknowledge the finished ones before it
+            // restarts, or they run again; the unread ones are redelivered and run once.
             JobBatch.Do(() =>
             {
-                for (var i = 0; i < successfulJobs / 2; i++) IncrementJob.Publish(true);
+                for (var i = 0; i < before; i++) SlowIncrementJob.Publish(true);
                 AlwaysFailingJob.Publish(true);
-                for (var i = 0; i < successfulJobs / 2; i++) IncrementJob.Publish(true);
+                for (var i = 0; i < after; i++) SlowIncrementJob.Publish(true);
             });
 
             MassiveJobsMediator.DefaultInstance.StartJobWorkers();
 
-            WaitFor(() => _counter.Value >= successfulJobs, 5000);
+            WaitFor(() => _counter.Value >= successfulJobs, 10000);
+            Thread.Sleep(500);
 
-            // Give the worker time to fail, restart (1-2 s backoff) and see the redelivered batch.
-            Thread.Sleep(3500);
-
+            Assert.AreEqual(-1, _failingPublisher.FailuresLeft, "the first reschedule must fail and the second succeed");
             Assert.AreEqual(successfulJobs, _counter.Value, "successful jobs must run exactly once");
-            Assert.AreEqual(1, _messages.GetCount(ImmediateQueue), "only the failing job should be left for redelivery");
+            Assert.AreEqual(1, _messages.GetCount(ImmediateQueue), "only the failing job's retry (delayed) should be left");
         }
 
         // ReSharper disable ClassNeverInstantiated.Local
@@ -158,6 +169,22 @@ namespace MassiveJobs.Core.Tests
 
             public override void Perform(bool increment)
             {
+                if (increment) Interlocked.Increment(ref _counter.Value);
+            }
+        }
+
+        private class SlowIncrementJob : JobAsync<SlowIncrementJob, bool>
+        {
+            private readonly Counter _counter;
+
+            public SlowIncrementJob(Counter counter)
+            {
+                _counter = counter;
+            }
+
+            public override async Task Perform(bool increment, CancellationToken cancellationToken)
+            {
+                await Task.Delay(10, CancellationToken.None);
                 if (increment) Interlocked.Increment(ref _counter.Value);
             }
         }

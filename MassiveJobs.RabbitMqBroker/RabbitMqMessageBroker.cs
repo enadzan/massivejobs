@@ -14,7 +14,7 @@ using MassiveJobs.Core;
 namespace MassiveJobs.RabbitMqBroker
 {
     /// <summary>
-    /// Shared connection handling for the RabbitMQ publisher and consumer. The connection is created on first use and
+    /// Shared connection handling for the RabbitMQ publisher and consumer. Needs RabbitMQ 4.4 or later. The connection is created on first use and
     /// re-created on the next use after it closed; the library's automatic recovery is off, because MassiveJobs'
     /// workers re-create their receivers themselves.
     /// </summary>
@@ -91,6 +91,8 @@ namespace MassiveJobs.RabbitMqBroker
                     connection.ConnectionUnblockedAsync += OnConnectionUnblockedAsync;
                     connection.CallbackExceptionAsync += OnCallbackExceptionAsync;
 
+                    CheckServerVersion(connection);
+
                     var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
                     await using (channel.ConfigureAwait(false))
                     {
@@ -112,6 +114,34 @@ namespace MassiveJobs.RabbitMqBroker
             finally
             {
                 _connectionLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// The oldest RabbitMQ that delivers quorum queue messages at their <c>x-opt-delivery-time</c>. Older versions
+        /// ignore the header, and scheduled jobs and retries would run at once.
+        /// </summary>
+        public static readonly Version MinimumServerVersion = new Version(4, 4);
+
+        private static void CheckServerVersion(IConnection connection)
+        {
+            string text = null;
+            if (connection.ServerProperties != null && connection.ServerProperties.TryGetValue("version", out var value))
+            {
+                text = value is byte[] bytes ? System.Text.Encoding.UTF8.GetString(bytes) : value?.ToString();
+            }
+
+            // e.g. "4.4.0", "4.4.0-rc.1", "4.5.0+12.gabcdef"
+            var numeric = text?.Split('-', '+')[0];
+            if (numeric == null || !Version.TryParse(numeric, out var version))
+            {
+                throw new NotSupportedException($"Can't tell the RabbitMQ version ('{text}'). MassiveJobs needs RabbitMQ {MinimumServerVersion} or later.");
+            }
+
+            if (version < MinimumServerVersion)
+            {
+                throw new NotSupportedException(
+                    $"RabbitMQ {text} is too old. MassiveJobs needs RabbitMQ {MinimumServerVersion} or later (delayed delivery in quorum queues).");
             }
         }
 
@@ -212,8 +242,8 @@ namespace MassiveJobs.RabbitMqBroker
         }
 
         /// <summary>
-        /// Declares the exchange, the job queues and the delay tiers. Queue arguments of existing queues are unchanged
-        /// from 0.4x: RabbitMQ refuses a declaration whose arguments differ from the existing queue's.
+        /// Declares the exchange and the queues. All queues are quorum queues: replicated, and they deliver messages at
+        /// their delivery time (scheduled jobs, retries, periodic runs).
         /// </summary>
         protected virtual async Task DeclareTopologyAsync(IChannel channel, CancellationToken cancellationToken)
         {
@@ -222,123 +252,62 @@ namespace MassiveJobs.RabbitMqBroker
             await channel.ExchangeDeclareAsync(ExchangeName, ExchangeType.Direct, durable: true, autoDelete: false,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            for (var i = 0; i < settings.ScheduledWorkersCount; i++)
-            {
-                await DeclareAndBindQueueAsync(channel, string.Format(settings.ScheduledQueueNameTemplate, i), settings.MaxQueueLength,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-
             for (var i = 0; i < settings.ImmediateWorkersCount; i++)
             {
-                await DeclareAndBindQueueAsync(channel, string.Format(settings.ImmediateQueueNameTemplate, i), settings.MaxQueueLength,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                await DeclareJobQueueAsync(channel, string.Format(settings.ImmediateQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
             }
 
             for (var i = 0; i < settings.LongRunningWorkersCount; i++)
             {
-                await DeclareAndBindQueueAsync(channel, string.Format(settings.LongRunningQueueNameTemplate, i), settings.MaxQueueLength,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                await DeclareJobQueueAsync(channel, string.Format(settings.LongRunningQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
             }
 
             for (var i = 0; i < settings.PeriodicWorkersCount; i++)
             {
-                await DeclareAndBindQueueAsync(channel, string.Format(settings.PeriodicQueueNameTemplate, i), settings.MaxQueueLength,
-                    singleActiveConsumer: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+                // One app at a time handles a periodic queue: the runs are de-duplicated in its memory.
+                var arguments = JobQueueArguments();
+                arguments["x-single-active-consumer"] = true;
+                await DeclareAndBindQueueAsync(channel, string.Format(settings.PeriodicQueueNameTemplate, i), arguments, cancellationToken).ConfigureAwait(false);
             }
 
-            await DeclareAndBindQueueAsync(channel, settings.ErrorQueueName, QueueLength.NoLimit, isLazy: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-            await DeclareAndBindQueueAsync(channel, settings.FailedQueueName, QueueLength.NoLimit, isLazy: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-            await DeclareAndBindQueueAsync(channel, settings.StatsQueueName, 1000, dropHeadOnOverflow: true, singleActiveConsumer: true,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            foreach (var tier in DelayTiers.All)
-            {
-                var name = tier.GetName(settings.NamePrefix);
-
-                // Fanout: any routing key reaches the tier queue. The routing key is the destination queue: when the
-                // message's TTL expires it is dead-lettered to the main exchange with that routing key.
-                await channel.ExchangeDeclareAsync(name, ExchangeType.Fanout, durable: true, autoDelete: false,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-
-                var arguments = new Dictionary<string, object>
-                {
-                    ["x-message-ttl"] = (int)tier.Delay.TotalMilliseconds,
-                    ["x-dead-letter-exchange"] = ExchangeName
-                };
-
-                await channel.QueueDeclareAsync(name, durable: true, exclusive: false, autoDelete: false, arguments: arguments,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-                await channel.QueueBindAsync(name, name, string.Empty, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+            await DeclareAndBindQueueAsync(channel, settings.FailedQueueName, new Dictionary<string, object> { ["x-queue-type"] = "quorum" },
+                cancellationToken).ConfigureAwait(false);
         }
 
-        protected async Task DeclareAndBindQueueAsync(IChannel channel, string queueName, int maxLength, bool dropHeadOnOverflow = false,
-            bool singleActiveConsumer = false, bool isLazy = false, CancellationToken cancellationToken = default)
-        {
-            var queueArguments = new Dictionary<string, object>();
-
-            if (maxLength > 0)
-            {
-                queueArguments.Add("x-max-length", maxLength);
-                queueArguments.Add("x-overflow", dropHeadOnOverflow ? "drop-head" : "reject-publish");
-            }
-
-            if (singleActiveConsumer)
-            {
-                queueArguments.Add("x-single-active-consumer", true);
-            }
-
-            if (isLazy)
-            {
-                // No effect on RabbitMQ 3.12+, but kept: removing it would make the declaration differ from existing queues.
-                queueArguments.Add("x-queue-mode", "lazy");
-            }
-
-            await channel.QueueDeclareAsync(queueName, durable: true, exclusive: false, autoDelete: false, arguments: queueArguments,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            await channel.QueueBindAsync(queueName, ExchangeName, queueName, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
-    /// Fixed delay queues used for scheduled jobs and retries. A message published to a tier comes back to its
-    /// destination queue after the tier's delay; the scheduled worker then holds it, or sends it to the next tier.
-    /// </summary>
-    public sealed class DelayTiers
-    {
-        public static readonly IReadOnlyList<DelayTiers> All = new[]
-        {
-            new DelayTiers("1m", TimeSpan.FromMinutes(1)),
-            new DelayTiers("10m", TimeSpan.FromMinutes(10)),
-            new DelayTiers("1h", TimeSpan.FromHours(1)),
-            new DelayTiers("6h", TimeSpan.FromHours(6)),
-            new DelayTiers("1d", TimeSpan.FromDays(1)),
-        };
-
-        private DelayTiers(string label, TimeSpan delay)
-        {
-            Label = label;
-            Delay = delay;
-        }
-
-        public string Label { get; }
-        public TimeSpan Delay { get; }
-
-        /// <summary>Name of both the tier's exchange and its queue.</summary>
-        public string GetName(string namePrefix) => $"{namePrefix}massivejobs.delay.{Label}";
+        private Task DeclareJobQueueAsync(IChannel channel, string queueName, CancellationToken cancellationToken)
+            => DeclareAndBindQueueAsync(channel, queueName, JobQueueArguments(), cancellationToken);
 
         /// <summary>
-        /// The longest tier that doesn't overshoot <paramref name="delay"/> (the shortest tier if all do).
+        /// A message that was delivered too many times without being settled (a job that crashes the process, again and
+        /// again) is moved to the failed queue by the broker, instead of being dropped (quorum queues' delivery limit,
+        /// 20 by default).
         /// </summary>
-        public static DelayTiers Choose(TimeSpan delay)
+        private Dictionary<string, object> JobQueueArguments()
         {
-            var chosen = All[0];
-            foreach (var tier in All)
+            var arguments = new Dictionary<string, object>
             {
-                if (tier.Delay <= delay) chosen = tier;
+                ["x-queue-type"] = "quorum",
+                ["x-dead-letter-exchange"] = ExchangeName,
+                ["x-dead-letter-routing-key"] = MassiveJobsSettings.FailedQueueName,
+                // at-least-once dead-lettering needs reject-publish, so a full queue refuses publishes (they fail)
+                ["x-dead-letter-strategy"] = "at-least-once",
+                ["x-overflow"] = "reject-publish"
+            };
+
+            if (MassiveJobsSettings.MaxQueueLength > 0)
+            {
+                arguments["x-max-length"] = MassiveJobsSettings.MaxQueueLength;
             }
 
-            return chosen;
+            return arguments;
+        }
+
+        protected async Task DeclareAndBindQueueAsync(IChannel channel, string queueName, IDictionary<string, object> arguments,
+            CancellationToken cancellationToken)
+        {
+            await channel.QueueDeclareAsync(queueName, durable: true, exclusive: false, autoDelete: false, arguments: arguments,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            await channel.QueueBindAsync(queueName, ExchangeName, queueName, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
 }

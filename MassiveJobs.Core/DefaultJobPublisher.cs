@@ -22,7 +22,6 @@ namespace MassiveJobs.Core
         private readonly ushort _batchSize;
 
         private int _nextImmediateWorkerIndex;
-        private int _nextScheduledWorkerIndex;
         private int _nextLongRunningWorkerIndex;
 
         protected readonly ILogger<DefaultJobPublisher> Logger;
@@ -50,7 +49,6 @@ namespace MassiveJobs.Core
             var start = Environment.TickCount & int.MaxValue;
 
             if (settings.ImmediateWorkersCount > 0) _nextImmediateWorkerIndex = start % settings.ImmediateWorkersCount;
-            if (settings.ScheduledWorkersCount > 0) _nextScheduledWorkerIndex = start % settings.ScheduledWorkersCount;
             if (settings.LongRunningWorkersCount > 0) _nextLongRunningWorkerIndex = start % settings.LongRunningWorkersCount;
         }
 
@@ -69,11 +67,9 @@ namespace MassiveJobs.Core
         {
             var jobsPerKey = new Dictionary<string, List<JobInfo>>();
 
-            var now = DateTime.UtcNow;
-
             foreach (var jobInfo in jobs)
             {
-                var routingKey = GetRoutingKey(jobInfo, now);
+                var routingKey = GetRoutingKey(jobInfo);
 
                 if (!jobsPerKey.TryGetValue(routingKey, out var jobList))
                 {
@@ -96,11 +92,15 @@ namespace MassiveJobs.Core
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
-        protected virtual string GetRoutingKey(JobInfo jobInfo, DateTime now)
+        /// <summary>
+        /// The queue of a job. Scheduled jobs and retries go to the queue they run from, delayed by the broker until
+        /// <see cref="JobInfo.RunAtUtc"/>; runs of periodic jobs to the periodic queue of their id.
+        /// </summary>
+        protected virtual string GetRoutingKey(JobInfo jobInfo)
         {
-            if (jobInfo.HasErrors)
+            if (jobInfo.HasErrors && jobInfo.Retries >= MaxRetries)
             {
-                return jobInfo.Retries >= MaxRetries ? Settings.FailedQueueName : Settings.ErrorQueueName;
+                return Settings.FailedQueueName;
             }
 
             if (jobInfo.PeriodicRunInfo != null)
@@ -113,11 +113,6 @@ namespace MassiveJobs.Core
                 // uint arithmetic: Math.Abs(int.MinValue) would throw
                 var workerIndex = (int)((uint)jobInfo.GetGroupKeyHashCode() % (uint)Settings.PeriodicWorkersCount);
                 return FormatRoutingKey(Settings.PeriodicQueueNameTemplate, Settings.PeriodicWorkersCount, ref workerIndex);
-            }
-
-            if (jobInfo.RunAtUtc > now)
-            {
-                return FormatRoutingKey(Settings.ScheduledQueueNameTemplate, Settings.ScheduledWorkersCount, ref _nextScheduledWorkerIndex);
             }
 
             if (jobInfo.TimeoutMs >= LongRunningThresholdMs)
@@ -149,7 +144,8 @@ namespace MassiveJobs.Core
                 {
                     TypeTag = JobTypeProvider.TypeToTag(job.ArgsType),
                     Body = JobSerializer.Serialize(job, JobTypeProvider),
-                    IsPersistent = true
+                    IsPersistent = true,
+                    DeliverAtUtc = job.RunAtUtc
                 });
 
                 if (batch.Count >= _batchSize)

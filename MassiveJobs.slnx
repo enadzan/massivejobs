@@ -19,6 +19,9 @@
     <Project Path="MassiveJobs.RabbitMqBroker/MassiveJobs.RabbitMqBroker.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker.Hosting/MassiveJobs.RabbitMqBroker.Hosting.csproj" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="MassiveJobs.Benchmarks/MassiveJobs.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="MassiveJobs.Core.Tests/MassiveJobs.Core.Tests.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker.Tests/MassiveJobs.RabbitMqBroker.Tests.csproj" />

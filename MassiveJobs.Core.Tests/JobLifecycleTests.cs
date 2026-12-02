@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -28,9 +28,11 @@ namespace MassiveJobs.Core.Tests
             StubbornJob.Publish(500);
 
             // Timeout 500 ms + 1 s grace. Without enforcement the job would block its slot for 30 s.
-            WaitFor(() => Messages.GetCount(Settings.ErrorQueueName) == 1, 5000);
+            // The retry waits (delayed) in the job's queue, and the abandoned attempt is acknowledged.
+            WaitFor(() => Messages.GetCount(ImmediateQueue) == 1 && Counter.Value == 0, 5000);
+            Thread.Sleep(200);
 
-            Assert.AreEqual(1, Messages.GetCount(Settings.ErrorQueueName), "the abandoned job should be scheduled for a retry");
+            Assert.AreEqual(1, Messages.GetCount(ImmediateQueue), "the abandoned job should be scheduled for a retry");
             Assert.IsTrue(stopwatch.ElapsedMilliseconds < 5000);
         }
 
@@ -262,7 +264,8 @@ namespace MassiveJobs.Core.Tests
 
             public ChannelReader<RawMessage> Messages => _messages.Reader;
 
-            public Task AckAsync(ulong deliveryTag, CancellationToken cancellationToken = default) => _inner.AckAsync(deliveryTag, cancellationToken);
+            public Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default)
+                => _inner.AckAsync(deliveryTag, multiple, cancellationToken);
 
             public Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default)
                 => _inner.RejectAsync(deliveryTag, requeue, cancellationToken);

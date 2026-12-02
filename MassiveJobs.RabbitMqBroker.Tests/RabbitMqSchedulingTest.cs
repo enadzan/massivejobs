@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -10,94 +11,171 @@ using MassiveJobs.Core;
 namespace MassiveJobs.RabbitMqBroker.Tests
 {
     /// <summary>
-    /// The scheduling redesign against a real broker: delay tiers (TTL + dead-lettering) and periodic refreshes.
-    /// Uses its own name prefix, so its queues don't mix with the other tests' queues.
+    /// Scheduling against a real broker: quorum queue delivery times, and periodic jobs chained as delayed messages,
+    /// with several apps sharing the queues. Each test uses its own name prefix, so queues don't mix.
     /// </summary>
     [TestClass]
     public class RabbitMqSchedulingTest
     {
         private static int _performCount;
-        private ServiceProvider _services;
+        private static int _otherCount;
+
+        // A new prefix for each test: runs left in the broker by an earlier test (or test run) would come due at once.
+        private string _prefix;
 
         [TestInitialize]
         public void TestInit()
         {
             _performCount = 0;
+            _otherCount = 0;
+            _prefix = $"t{Guid.NewGuid():N}.".Substring(0, 10) + ".";
         }
 
         [TestCleanup]
-        public void TestCleanup()
+        public async Task TestCleanup()
         {
             JobsBuilder.DisposeJobs();
-            _services?.Dispose();
+
+            var settings = new MassiveJobsSettings(_prefix);
+            var factory = new RabbitMQ.Client.ConnectionFactory { VirtualHost = "massivejobs.tests" };
+            var connection = await factory.CreateConnectionAsync();
+            await using (connection)
+            {
+                var channel = await connection.CreateChannelAsync();
+                await using (channel)
+                {
+                    foreach (var queue in new[]
+                             {
+                                 string.Format(settings.ImmediateQueueNameTemplate, 0), string.Format(settings.LongRunningQueueNameTemplate, 0),
+                                 string.Format(settings.PeriodicQueueNameTemplate, 0), settings.FailedQueueName
+                             })
+                    {
+                        await channel.QueueDeleteAsync(queue, ifUnused: false, ifEmpty: false);
+                    }
+
+                    await channel.ExchangeDeleteAsync(_prefix + "massivejobs.direct");
+                }
+            }
         }
 
-        private void Build(string prefix, Action<MassiveJobsSettings> configure = null)
+        /// <summary>
+        /// One app: its own service provider and workers. Not the static mediator, so several can run at once.
+        /// </summary>
+        private sealed class App : IAsyncDisposable
         {
-            var settings = new MassiveJobsSettings(prefix)
+            private readonly ServiceProvider _services;
+
+            public App(string prefix, Action<JobsBuilder> configure = null)
             {
-                ImmediateWorkersCount = 1,
-                ScheduledWorkersCount = 1,
-                PeriodicWorkersCount = 1,
-                LongRunningWorkersCount = 1
-            };
-            configure?.Invoke(settings);
+                var settings = new MassiveJobsSettings(prefix)
+                {
+                    ImmediateWorkersCount = 1,
+                    PeriodicWorkersCount = 1,
+                    LongRunningWorkersCount = 1
+                };
 
-            var services = new ServiceCollection();
-            services.AddLogging();
+                var services = new ServiceCollection();
+                services.AddLogging();
 
-            var builder = JobsBuilder.Configure(services)
-                .WithDefaultImplementations(settings)
-                .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests");
+                var builder = JobsBuilder.Configure(services)
+                    .WithDefaultImplementations(settings)
+                    .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests");
+                configure?.Invoke(builder);
 
-            _services = services.BuildServiceProvider();
-            builder.Build(_services);
-        }
-
-        [TestMethod]
-        [TestCategory("Slow")]
-        public void Job_scheduled_beyond_the_horizon_round_trips_through_the_delay_tier()
-        {
-            Build("tiers.");
-
-            var stopwatch = Stopwatch.StartNew();
-
-            // Beyond the 1-minute horizon: goes to the 1m delay tier, is dead-lettered back to the scheduled queue
-            // after 60 s, then held for the remaining 5 s. Nothing is held unacknowledged for longer than that.
-            CountingJob.Publish(TimeSpan.FromSeconds(65), null);
-
-            Thread.Sleep(TimeSpan.FromSeconds(55));
-            Assert.AreEqual(0, _performCount, "must not run early");
-
-            var deadline = Stopwatch.StartNew();
-            while (_performCount == 0 && deadline.Elapsed < TimeSpan.FromSeconds(25))
-            {
-                Thread.Sleep(100);
+                _services = services.BuildServiceProvider();
             }
 
-            Assert.AreEqual(1, _performCount);
-            Assert.IsTrue(stopwatch.Elapsed >= TimeSpan.FromSeconds(64.5), $"ran after {stopwatch.Elapsed}");
+            public IJobPublisher Publisher => _services.GetRequiredService<IJobPublisher>();
+
+            public Task StartAsync() => _services.GetRequiredService<IWorkerCoordinator>().StartAsync();
+
+            public async ValueTask DisposeAsync()
+            {
+                await _services.GetRequiredService<IWorkerCoordinator>().StopAsync();
+                await _services.DisposeAsync();
+            }
         }
 
         [TestMethod]
-        public void Periodic_job_keeps_its_rate_while_its_definition_is_refreshed()
+        public async Task Scheduled_job_runs_at_its_time()
         {
-            Build("refresh.", s => s.PeriodicRefreshInterval = TimeSpan.FromMilliseconds(700));
+            await using var app = new App(_prefix);
+            await app.StartAsync();
 
-            CountingJob.PublishPeriodic("refreshed", 2);
-            CountingJob.PublishPeriodic("refreshed", 2); // duplicate, ignored
+            var stopwatch = Stopwatch.StartNew();
+            await app.Publisher.PublishAsync<CountingJob>(TimeSpan.FromSeconds(3));
 
-            // About 10 refreshes through the broker in this time; each must replace the held definition.
-            Thread.Sleep(TimeSpan.FromSeconds(7));
+            await Task.Delay(2800);
+            Assert.AreEqual(0, _performCount, "must not run early");
 
-            Assert.IsTrue(_performCount >= 2 && _performCount <= 4, $"expected about 3 runs in 7 s, got {_performCount}");
+            while (_performCount == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
 
-            CountingJob.CancelPeriodic("refreshed");
-            Thread.Sleep(TimeSpan.FromSeconds(1));
-            var afterCancel = _performCount;
+            Assert.AreEqual(1, _performCount);
+            Assert.IsTrue(stopwatch.Elapsed >= TimeSpan.FromSeconds(2.95), $"ran after {stopwatch.Elapsed}");
+            Assert.IsTrue(stopwatch.Elapsed < TimeSpan.FromSeconds(4), $"ran late: {stopwatch.Elapsed}");
+        }
 
-            Thread.Sleep(TimeSpan.FromSeconds(3));
-            Assert.AreEqual(afterCancel, _performCount, "a cancelled periodic job must not run again");
+        [TestMethod]
+        public async Task Periodic_job_runs_once_per_period_with_several_apps()
+        {
+            // Three apps with the same definition: each seeds the runs, one at a time consumes the periodic queue.
+            void Define(JobsBuilder b) => b.WithPeriodicJob<CountingJob>("shared", PeriodicSchedule.Every(1));
+
+            await using var app1 = new App(_prefix, Define);
+            await using var app2 = new App(_prefix, Define);
+            await using var app3 = new App(_prefix, Define);
+            await Task.WhenAll(app1.StartAsync(), app2.StartAsync(), app3.StartAsync());
+
+            await Task.Delay(TimeSpan.FromSeconds(5.5));
+            var runs = _performCount;
+
+            Assert.IsTrue(runs >= 4 && runs <= 6, $"expected 4-6 runs in 5.5 s, got {runs}");
+        }
+
+        [TestMethod]
+        public async Task Removed_periodic_job_stops_running()
+        {
+            await using (var before = new App(_prefix, b => b
+                .WithPeriodicJob<CountingJob>("removed", PeriodicSchedule.Every(1))
+                .WithPeriodicJob<OtherJob>("kept", PeriodicSchedule.Every(1))))
+            {
+                await before.StartAsync();
+                await Task.Delay(2500);
+                Assert.IsTrue(_performCount >= 1, "the job ran while it was defined");
+            }
+
+            // The next run of "removed" is still in the broker; the new deployment doesn't define the job.
+            var runsBefore = _performCount;
+            var otherBefore = _otherCount;
+
+            await using var after = new App(_prefix, b => b.WithPeriodicJob<OtherJob>("kept", PeriodicSchedule.Every(1)));
+            await after.StartAsync();
+            await Task.Delay(3500);
+
+            Assert.AreEqual(runsBefore, _performCount, "a job removed from the definitions must not run again");
+            Assert.IsTrue(_otherCount >= otherBefore + 2, "the kept job goes on");
+        }
+
+        [TestMethod]
+        public async Task Changed_periodic_job_runs_only_in_its_new_version()
+        {
+            await using (var before = new App(_prefix, b => b.WithPeriodicJob<ArgsJob, int>("changed", PeriodicSchedule.Every(1), 1)))
+            {
+                await before.StartAsync();
+                await Task.Delay(2500);
+            }
+
+            var oldRuns = _performCount;
+            Assert.IsTrue(oldRuns >= 1);
+
+            // New arguments: a new version. The old version's pending run is dropped, the new one runs each second.
+            await using var after = new App(_prefix, b => b.WithPeriodicJob<ArgsJob, int>("changed", PeriodicSchedule.Every(1), 1000));
+            await after.StartAsync();
+            await Task.Delay(3500);
+
+            var added = _performCount - oldRuns;
+            Assert.AreEqual(0, added % 1000, $"only the new version (+1000 per run) must run; added {added}");
+            Assert.IsTrue(added >= 2000, $"the new version should run each second; added {added}");
         }
 
         private class CountingJob : Job<CountingJob>
@@ -105,6 +183,22 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             public override void Perform()
             {
                 Interlocked.Increment(ref _performCount);
+            }
+        }
+
+        private class OtherJob : Job<OtherJob>
+        {
+            public override void Perform()
+            {
+                Interlocked.Increment(ref _otherCount);
+            }
+        }
+
+        private class ArgsJob : Job<ArgsJob, int>
+        {
+            public override void Perform(int args)
+            {
+                Interlocked.Add(ref _performCount, args);
             }
         }
     }

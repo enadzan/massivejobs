@@ -6,13 +6,12 @@
 
 ### Upgrading
 
-- **Drain the binary messages first.** `SimpleBinarySerializer` is gone. If you configured it, let the queues empty (or move
-  the messages away) before deploying 1.0. Messages produced by the default JSON serializer of 0.4x are fully compatible:
-  1.0 reads them and writes the same bytes, so old and new workers can run side by side during a rolling deploy.
-- **RabbitMQ topology is additive.** Existing queues are declared with the same arguments as before. 1.0 adds the delay
-  tiers (`{prefix}massivejobs.delay.1m|10m|1h|6h|1d`, each a fanout exchange plus a queue). The account needs permission to declare them.
-- **Scheduled jobs and retries held by 0.4x workers** go back to their queues when those workers stop, and 1.0 workers
-  pick them up.
+- **RabbitMQ 4.4 or later is required.** Scheduled jobs, retries and periodic runs use the quorum queues' delayed delivery
+  (`x-opt-delivery-time`), new in 4.4. MassiveJobs refuses to connect to an older server.
+- **Start with empty queues.** 1.0 declares quorum queues, and drops the scheduled, error and stats queues. RabbitMQ refuses
+  to redeclare an existing classic queue as a quorum queue, so drain and delete the 0.4x queues (or use a new `NamePrefix`
+  or virtual host). Messages of 0.4x aren't migrated.
+- **Periodic jobs are defined in code**, at startup, with `WithPeriodicJob` (see below), instead of published at runtime.
 
 ### Breaking changes
 
@@ -27,10 +26,21 @@ Since 0.45.1, from the 2023 refactor (previously unreleased):
 In 1.0:
 
 - **Target frameworks:** `net11.0`, `net10.0`, `netstandard2.0` (which covers .NET Framework 4.6.2+ and .NET 8/9).
-- **RabbitMQ.Client 7.** `ModelPool`, `ModelPoolEntry` and `ConnectionExtensions` were removed; `RabbitMqMessageBroker` was rewritten.
-- **Async transport contracts.** `IMessagePublisher` (`PublishAsync`, `PublishDelayedAsync`), `IMessageConsumer`
-  (`ConnectAsync`, `CreateReceiverAsync`) and `IMessageReceiver` (`ChannelReader<RawMessage> Messages`, `AckAsync`,
-  `RejectAsync`, `IAsyncDisposable`) replace the sync ones. `IMessageConsumer.Disconnected` is gone: each worker recovers
+- **RabbitMQ.Client 7, RabbitMQ 4.4, quorum queues.** `ModelPool`, `ModelPoolEntry` and `ConnectionExtensions` were removed;
+  `RabbitMqMessageBroker` was rewritten. `RabbitMqSettings.PrefetchCount` was removed: the prefetch count is
+  `MassiveJobsSettings.BatchSize`.
+- **No scheduled or error queues.** A scheduled job or a retry waits, delayed by the broker, in the immediate or long-running
+  queue it runs from. Removed: `MassiveJobsSettings.ScheduledWorkersCount`, `ScheduledQueueNameTemplate`, `ErrorQueueName`,
+  `StatsQueueName` and the four `*WorkersBatchSize` settings.
+- **Periodic jobs** are defined in code: `JobsBuilder.WithPeriodicJob<TJob>(id, schedule)` (or
+  `MassiveJobsHostingBuilder.WithPeriodicJob`), with a `PeriodicSchedule` (`Cron(expression, timeZoneId)`, UTC by default, or
+  `Every(seconds)`, aligned to whole intervals). Removed: `PublishPeriodic`, `PublishPeriodicAsync`, `CancelPeriodic`,
+  `CancelPeriodicAsync` (static and extension methods), and periodic end times. To stop a periodic job, remove its definition;
+  to change it, change the definition (the old version's runs are dropped). Every app that runs workers must define the
+  same periodic jobs.
+- **Async transport contracts.** `IMessagePublisher` (`PublishAsync`, with `RawMessage.DeliverAtUtc` for delayed delivery),
+  `IMessageConsumer` (`ConnectAsync`, `CreateReceiverAsync`) and `IMessageReceiver` (`ChannelReader<RawMessage> Messages`,
+  `AckAsync(tag, multiple)`, `RejectAsync`, `IAsyncDisposable`) replace the sync ones. `IMessageConsumer.Disconnected` is gone: each worker recovers
   its own receiver.
 - **Broker transactions removed:** `IBrokerTransaction`, `IMessageReceiver.BeginTransaction` and the job `UseTransaction`
   property. They only existed for the SQL Server broker.
@@ -39,7 +49,6 @@ In 1.0:
   rescheduling and acknowledging moved to the workers.
 - **`IWorkerCoordinator`** gained `StartAsync`/`StopAsync`. The workers (`Worker`, `WorkerImmediate`, `WorkerScheduled`,
   `BatchProcessor`), `IWorker`, `WorkerCoordinator` and `WorkerType` are internal now.
-- **`MassiveJobsSettings`:** the four `*WorkersBatchSize` settings are obsolete and have no effect (workers no longer batch).
 - **`MassiveJobsMediator.Initialize`** replaces an existing instance instead of ignoring the call, and returns the new instance.
 - **`MassiveJobsBackgroundService`** is a plain `IHostedService`: it starts the workers in `StartAsync` and stops them
   (waiting for in-flight jobs) in `StopAsync`, instead of polling every 10 s.
@@ -51,15 +60,14 @@ In 1.0:
 
 - **Scheduled jobs, retries and periodic jobs stopped on current RabbitMQ (C1, C2).** Workers held these messages
   unacknowledged until due, which RabbitMQ's consumer timeout (30 min by default) breaks, and a closed channel went
-  unnoticed. Jobs due more than a minute ahead now wait in broker delay queues (TTL + dead-lettering) instead. Periodic
-  definitions are refreshed before the timeout (`PeriodicRefreshInterval`, default 10 min). A lost channel or a consumer
-  cancelled by the broker restarts only the affected worker.
+  unnoticed. Now the broker holds them (delayed delivery) and workers hold nothing. A lost channel or a consumer cancelled
+  by the broker restarts only the affected worker.
 - **A message that couldn't be deserialized restarted every worker, forever (C3).** It now goes to the failed queue,
   unchanged, with `massivejobs-error` and `massivejobs-original-queue` headers.
 - **Publishing failed permanently after a channel error (C4).** Closed channels are discarded, and the publish is retried
   once on a new channel.
-- **Jobs that had already succeeded ran again** when rescheduling a failed job in the same batch failed (H1). Each message
-  is acknowledged on its own; only the failed one is redelivered.
+- **Jobs that had already succeeded ran again** when rescheduling a failed job in the same batch failed (H1). Only the
+  failed message is redelivered; finished jobs are acknowledged before the worker restarts.
 - **Job timeouts weren't enforced (H2).** A job published with an explicit timeout that ignores cancellation is abandoned
   after the timeout (plus 1 s grace) and retried. Jobs without an explicit timeout keep the cooperative 5 s token.
 - **`JobBatch` threw on nesting and didn't flow across `await` (H3).** Nested batches join the outer batch; `JobBatch.DoAsync` added.
@@ -71,7 +79,9 @@ In 1.0:
 
 ### Added
 
-- Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync`/`PublishPeriodicAsync`/`CancelPeriodicAsync`
-  extension methods, `JobBatch.DoAsync`.
-- `MassiveJobsSettings.PeriodicRefreshInterval`.
-- `RawMessage.Headers`.
+- Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync` extension methods, `JobBatch.DoAsync`.
+- `MassiveJobsSettings.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
+  together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
+- Periodic jobs in code: `WithPeriodicJob`, `PeriodicJobDefinition`, `PeriodicSchedule`, `MassiveJobsSettings.PeriodicSeedInterval`.
+- Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
+- `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
