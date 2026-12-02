@@ -1,10 +1,17 @@
 name: CI
 
+# Not for changes of the website only: website-check.yml builds it.
 on:
   push:
     branches: [ master ]
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/website*.yml'
   pull_request:
     branches: [ master ]
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/website*.yml'
   workflow_dispatch:
 
 permissions:

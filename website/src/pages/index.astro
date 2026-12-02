@@ -1,0 +1,199 @@
+---
+import Landing from '../layouts/Landing.astro';
+import Pipeline from '../components/Pipeline.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import FeatureIcon from '../components/FeatureIcon.astro';
+import { GITHUB_URL } from '../../site.config.mjs';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const docs = (slug: string) => `${base}docs/${slug}/`;
+
+const job = `
+public class SendWelcomeEmail(IMailer mailer) : JobAsync<SendWelcomeEmail, int>
+{
+    public override Task Perform(int customerId, CancellationToken ct)
+        => mailer.SendWelcomeAsync(customerId, ct);
+}
+`;
+
+const register = `
+builder.Services.AddMassiveJobs()
+    .WithJobsFromAssemblyOf<Program>()
+    .UseRabbitMq(o => o.ConnectionString =
+        builder.Configuration.GetConnectionString("RabbitMq"));
+`;
+
+const publish = `
+// now
+await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id);
+
+// in an hour: the broker holds it until then
+await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id, TimeSpan.FromHours(1));
+`;
+
+const steps = [
+  { title: 'Write a job', text: 'A class with a <code>Perform</code> method. Its constructor gets your services, from a scope of its own.', code: job, file: 'SendWelcomeEmail.cs', label: 'A job class', more: { href: docs('jobs'), text: 'Jobs' } },
+  { title: 'Register it', text: 'Once in every app that publishes or runs jobs. The jobs are found when the project compiles.', code: register, file: 'Program.cs', label: 'Register MassiveJobs and RabbitMQ', more: { href: docs('getting-started'), text: 'Getting started' } },
+  { title: 'Publish', text: 'From any app. A worker in any app that runs workers picks it up, now or when it is due.', code: publish, file: 'CustomersController.cs', label: 'Publish a job now and in an hour', more: { href: docs('scheduling'), text: 'Scheduling' } },
+];
+
+const features = [
+  { icon: 'nodes' as const, title: 'Workers in your own apps', text: 'Every app that runs workers takes jobs from the same queues. Add a machine, get more throughput. No job server to deploy.', href: docs('queues-and-workers') },
+  { icon: 'delay' as const, title: 'Delays live in the broker', text: 'Scheduled jobs and retries wait in RabbitMQ, delivered when due. No app holds them, no poller scans for them.', href: docs('scheduling') },
+  { icon: 'cron' as const, title: 'Periodic jobs in code', text: '<code>[PeriodicJob("nightly", "0 0 3 * * ?")]</code> on the class. Every app agrees on the run times; one runs each.', href: docs('periodic-jobs') },
+  { icon: 'retry' as const, title: 'Retries, then the failed queue', text: '25 retries, backing off over about three weeks. Then the failed queue, which you peek at, requeue and purge in code.', href: docs('failures-and-retries') },
+  { icon: 'stop' as const, title: 'Stops without losing work', text: 'On shutdown the workers take nothing new and let running jobs finish. A job the host cancels runs again, without counting as a failure.', href: docs('failures-and-retries') + '#stopping' },
+  { icon: 'generator' as const, title: 'No reflection, AOT-ready', text: 'A source generator lists your jobs and calls them. Trimming and Native AOT without warnings, and errors at compile time.', href: docs('trimming-and-aot') },
+  { icon: 'trace' as const, title: 'Traces, metrics, health', text: 'A span per run, linked to the trace that published it. Counters by outcome, and a health check for the workers.', href: docs('observability') },
+  { icon: 'clock' as const, title: 'Tested on fake time', text: 'The in-memory broker and a <code>FakeTimeProvider</code> run your scheduled jobs, retries and periodic jobs in a test, in milliseconds.', href: docs('testing') },
+];
+
+const lifecycle = [
+  { name: 'Published', text: 'confirmed by RabbitMQ' },
+  { name: 'Queued', text: 'round robin over 4 queues' },
+  { name: 'Running', text: 'in a worker, in its own scope' },
+  { name: 'Done', text: 'acked in batches' },
+];
+
+const retries = [
+  { name: 'Failed', text: 'the exception is kept' },
+  { name: 'Delayed', text: 'r⁴ + 15 s, in the broker' },
+  { name: 'Retried', text: 'up to 25 times' },
+  { name: 'Failed queue', text: 'IFailedJobs: requeue, purge' },
+];
+---
+
+<Landing
+  title="MassiveJobs: distributed background jobs for .NET"
+  description="MassiveJobs publishes background jobs to RabbitMQ and runs them in workers inside your own .NET apps, on any number of machines. Scheduled jobs, retries and periodic runs wait in the broker."
+>
+  <section class="hero">
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <p class="label"><span class="label-num">.NET</span> Background jobs on RabbitMQ</p>
+        <h1>Background jobs, <em>spread across</em> every app you run.</h1>
+        <p class="lead">
+          MassiveJobs publishes jobs to RabbitMQ and runs them in workers inside your own apps, on as many machines as you like.
+          Scheduled jobs, retries and periodic runs wait in the broker, not in your processes.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href={docs('getting-started')}>
+            Get started
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" d="M4 10h11m-4.5-5 5 5-5 5" /></svg>
+          </a>
+          <a class="btn btn-secondary" href={GITHUB_URL}>Source on GitHub</a>
+        </div>
+        <p class="install"><span class="prompt" aria-hidden="true">&gt;</span><code>dotnet add package MassiveJobs.RabbitMqBroker</code></p>
+        <ul class="specs" aria-label="Requirements">
+          <li><span>runtime</span>.NET 10, 11 · Framework 4.6.2+</li>
+          <li><span>broker</span>RabbitMQ 4.4+</li>
+          <li><span>license</span>LGPL-3.0</li>
+        </ul>
+      </div>
+      <div class="hero-art">
+        <Pipeline />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="start-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="label"><span class="label-num">01</span> Getting started</p>
+        <h2 id="start-title">A job, a line at startup, a publish.</h2>
+      </header>
+      <ol class="steps" role="list">
+        {steps.map((step, i) => (
+          <li class="step">
+            <div class="step-text">
+              <span class="step-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+              <h3>{step.title}</h3>
+              <p set:html={step.text} />
+              <a class="more" href={step.more.href}>{step.more.text} →</a>
+            </div>
+            <CodeBlock code={step.code} lang="csharp" label={step.label} file={step.file} />
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+
+  <section class="section section-rule" aria-labelledby="features-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="label"><span class="label-num">02</span> Features</p>
+        <h2 id="features-title">The broker does the waiting. Your apps do the work.</h2>
+      </header>
+      <div class="features">
+        {features.map((feature, i) => (
+          <article class="feature">
+            <div class="feature-top">
+              <FeatureIcon name={feature.icon} />
+              <span class="feature-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+            </div>
+            <h3><a href={feature.href}>{feature.title}</a></h3>
+            <p set:html={feature.text} />
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-rule" aria-labelledby="life-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="label"><span class="label-num">03</span> Life of a job</p>
+        <h2 id="life-title">At least once, and never silently dropped.</h2>
+        <p class="lead">A job is acknowledged only after it ran. A failure is retried with growing delays, and a job that runs out of retries is kept for you to look at.</p>
+      </header>
+      <div class="track" aria-label="The path of a job that succeeds">
+        <span class="track-label">ok</span>
+        <ol role="list">
+          {lifecycle.map((s) => <li><strong>{s.name}</strong><span>{s.text}</span></li>)}
+        </ol>
+      </div>
+      <div class="track track-fail" aria-label="The path of a job that fails">
+        <span class="track-label">error</span>
+        <ol role="list">
+          {retries.map((s) => <li><strong>{s.name}</strong><span>{s.text}</span></li>)}
+        </ol>
+      </div>
+      <p><a class="more" href={docs('guarantees')}>Guarantees, and what they mean for your jobs →</a></p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="numbers-title">
+    <div class="container">
+      <h2 id="numbers-title" class="sr-only">Measured</h2>
+      <dl class="stats">
+        <div><dt>no-op jobs per second</dt><dd>~100k</dd></div>
+        <div><dt>allocated per job</dt><dd>1.7 KB</dd></div>
+        <div><dt>retries, over ~3 weeks</dt><dd>25</dd></div>
+        <div><dt>reflection at runtime</dt><dd>0</dd></div>
+      </dl>
+      <p class="band-note">
+        Draining 100,000 queued no-op jobs with the defaults (4 queues, 1 job each, batches of 250), RabbitMQ 4.4 on the same
+        4-vCPU machine. <a href={docs('throughput')}>The benchmark, to run yourself</a>
+      </p>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="status-title">
+    <div class="container split">
+      <div>
+        <p class="label"><span class="label-num">04</span> Status</p>
+        <h2 id="status-title">1.0 is on its way.</h2>
+        <p class="lead">
+          MassiveJobs was first released in 2020. 1.0 rebuilds its core on async RabbitMQ.Client 7, quorum queues and the
+          broker's own delayed delivery.
+        </p>
+      </div>
+      <ul class="status-list">
+        <li><strong>Not on NuGet yet.</strong> The last release is 0.45.1, with an older API. These docs describe 1.0.</li>
+        <li><strong>A breaking release.</strong> RabbitMQ 4.4+, new queues, jobs registered in code. <a href={docs('upgrading')}>Upgrading from 0.45</a></li>
+        <li><strong>Then semantic versioning.</strong> Within 1.x the message format is a contract, so apps of different 1.x versions share queues during a rolling deployment.</li>
+        <li><strong>Open source</strong>, under the <a href={`${GITHUB_URL}/blob/master/LICENSE`}>LGPL-3.0</a>. Issues and feedback welcome on <a href={GITHUB_URL}>GitHub</a>.</li>
+      </ul>
+    </div>
+  </section>
+</Landing>

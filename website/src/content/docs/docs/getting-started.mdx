@@ -1,0 +1,188 @@
+---
+title: Getting started
+description: Run RabbitMQ, add MassiveJobs to an app, write a job, publish it, and watch two workers share the jobs.
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+MassiveJobs publishes jobs to RabbitMQ and runs them in workers inside your own apps. Any app can publish, and every app
+that runs workers takes jobs from the same queues. This page gets one app doing both, then a second app sharing the work.
+
+## Requirements
+
+- **RabbitMQ 4.4 or later.** Scheduled jobs and retries use the delayed delivery of quorum queues, new in 4.4. MassiveJobs
+  refuses to connect to an older server.
+- **.NET 10 or 11**, or anything that runs `netstandard2.0`: .NET 8 and 9, and .NET Framework 4.6.2 or later.
+- **A C# compiler from the .NET 8 SDK or Visual Studio 2022 17.8 on**, in the projects that register jobs: MassiveJobs'
+  source generator runs there.
+
+:::note[1.0 isn't on NuGet yet]
+The last release on NuGet is 0.45.1, with an older API. Until 1.0 is published, build the packages from
+[the repository](https://github.com/enadzan/massivejobs) (`dotnet pack MassiveJobs.slnx -c Release -o ~/nuget-local`) and
+add that folder as a package source (`dotnet nuget add source ~/nuget-local`).
+:::
+
+## Your first job
+
+<Steps>
+
+1. **Start RabbitMQ.** In a container, with the management UI on [localhost:15672](http://localhost:15672) (user and
+   password `guest`):
+
+   ```bash
+   docker run -d --name rabbit -p 5672:5672 -p 15672:15672 rabbitmq:4-management
+   ```
+
+2. **Create an app and add the package.** A worker service here; an ASP.NET Core app works the same way.
+
+   ```bash
+   dotnet new worker -n Shop.Worker
+   cd Shop.Worker
+   dotnet add package MassiveJobs.RabbitMqBroker
+   ```
+
+   `MassiveJobs.RabbitMqBroker` brings `MassiveJobs.Core` with it.
+
+3. **Write a job.** A job is a class with a `Perform` method. Derive it from `Job<TJob, TArgs>` (or `JobAsync<TJob, TArgs>`
+   for an async one), where `TArgs` is what you pass when you publish it:
+
+   ```csharp
+   // SendWelcomeEmail.cs
+   using MassiveJobs.Core;
+
+   public class SendWelcomeEmail(ILogger<SendWelcomeEmail> logger) : JobAsync<SendWelcomeEmail, int>
+   {
+       public override async Task Perform(int customerId, CancellationToken cancellationToken)
+       {
+           await Task.Delay(500, cancellationToken); // the email
+           logger.LogInformation("Welcome email sent to customer {CustomerId}", customerId);
+       }
+   }
+   ```
+
+   The constructor gets its parameters from your services, in a scope created for each run.
+
+4. **Register MassiveJobs.** In `Program.cs`, add MassiveJobs, the jobs of this project, and RabbitMQ:
+
+   ```csharp
+   // Program.cs
+   var builder = Host.CreateApplicationBuilder(args);
+
+   builder.Services.AddMassiveJobs()
+       .WithJobsFromAssemblyOf<SendWelcomeEmail>()
+       .UseRabbitMq(); // localhost, as guest
+
+   builder.Services.AddHostedService<Worker>();
+   builder.Build().Run();
+   ```
+
+   The host starts the workers with the app and stops them with it.
+
+5. **Publish.** Inject `IJobPublisher` where you need it. In the template's `Worker`, publish a job every few seconds:
+
+   ```csharp
+   // Worker.cs
+   using MassiveJobs.Core;
+
+   public class Worker(IServiceScopeFactory scopes) : BackgroundService
+   {
+       protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+       {
+           for (var customerId = 1; !stoppingToken.IsCancellationRequested; customerId++)
+           {
+               using (var scope = scopes.CreateScope())
+               {
+                   var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
+                   await publisher.PublishAsync<SendWelcomeEmail, int>(customerId, cancellationToken: stoppingToken);
+               }
+
+               await Task.Delay(2000, stoppingToken);
+           }
+       }
+   }
+   ```
+
+   `IJobPublisher` is scoped: a controller or a minimal API handler just takes it as a parameter.
+
+6. **Run it, twice.** `dotnet run` in two terminals. Both publish, and the jobs are shared: each one runs once, in either app.
+
+</Steps>
+
+## What you get by default
+
+Each app that runs workers consumes **4 immediate queues**, one job at a time each, and **2 long-running queues** for jobs
+published with a timeout of 10 seconds or more. A job that throws is retried 25 times with growing delays, then kept in the
+failed queue. All of it is in [Configuration](../configuration/); how the queues are shared is in
+[Queues and workers](../queues-and-workers/).
+
+Apps that share jobs must agree on a few things: the job tags, the queue counts, and the name prefix. The defaults agree.
+
+## Other kinds of apps
+
+<Tabs>
+<TabItem label="ASP.NET Core">
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddMassiveJobs()
+    .WithJobsFromAssemblyOf<Program>()
+    .UseRabbitMq(o => o.ConnectionString = builder.Configuration.GetConnectionString("RabbitMq"));
+
+var app = builder.Build();
+
+app.MapPost("/customers/{id:int}/welcome", async (int id, IJobPublisher publisher) =>
+{
+    await publisher.PublishAsync<SendWelcomeEmail, int>(id);
+    return Results.Accepted();
+});
+
+app.Run();
+```
+
+</TabItem>
+<TabItem label="Publish only">
+
+An app that publishes jobs but doesn't run them, e.g. a web front end with separate worker apps:
+
+```csharp
+builder.Services.AddMassiveJobs(o => o.StartWorkers = false)
+    .WithJobsFromAssemblyOf<SendWelcomeEmail>()
+    .UseRabbitMq(o => o.ConnectionString = builder.Configuration.GetConnectionString("RabbitMq"));
+```
+
+It still registers the jobs: only registered jobs can be published.
+
+</TabItem>
+<TabItem label="No host">
+
+A console app or a .NET Framework app without `Microsoft.Extensions.Hosting` starts MassiveJobs itself, once the service
+provider is built:
+
+```csharp
+var services = new ServiceCollection();
+services.AddLogging();
+services.AddMassiveJobs()
+    .WithJobsFromAssemblyOf<SendWelcomeEmail>()
+    .UseRabbitMq();
+
+using var provider = services.BuildServiceProvider();
+
+var jobs = MassiveJobsMediator.Initialize(provider); // checks the configuration, throws if it's wrong
+await jobs.StartAsync();
+
+SendWelcomeEmail.Publish(42); // the static API, through the mediator
+
+Console.ReadLine();
+await jobs.StopAsync();
+MassiveJobsMediator.Deinitialize();
+```
+
+</TabItem>
+</Tabs>
+
+## Next
+
+- [Jobs](../jobs/): job classes, arguments, tags, publishing, timeouts.
+- [Guarantees](../guarantees/): when a job can run twice, and what to do about it.
+- [Scheduling](../scheduling/) and [Periodic jobs](../periodic-jobs/).

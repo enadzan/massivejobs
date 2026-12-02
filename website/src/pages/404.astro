@@ -1,0 +1,19 @@
+---
+import Landing from '../layouts/Landing.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+<Landing title="Page not found | MassiveJobs" description="This page doesn't exist.">
+  <section class="section">
+    <div class="container narrow">
+      <p class="label"><span class="label-num">404</span> Not found</p>
+      <h1 class="page-title">No consumer for this route</h1>
+      <p class="lead">This page doesn't exist, or it moved. The docs start with Getting started.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href={`${base}docs/getting-started/`}>Getting started</a>
+        <a class="btn btn-secondary" href={base}>Home</a>
+      </div>
+    </div>
+  </section>
+</Landing>
