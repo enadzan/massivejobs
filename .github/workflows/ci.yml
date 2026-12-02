@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  build:
+    name: Build and unit test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu: net10.0 + net11.0; windows additionally runs net481 (tests the netstandard2.0 asset on .NET Framework)
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # SourceLink and deterministic builds want full history
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          # SDK 11 builds every TFM (global.json); the 10.0 SDK brings the runtime for net10.0 tests
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Restore
+        run: dotnet restore MassiveJobs.slnx
+
+      - name: Build
+        run: dotnet build MassiveJobs.slnx --configuration Release --no-restore
+
+      - name: Unit tests
+        run: >
+          dotnet test MassiveJobs.Core.Tests/MassiveJobs.Core.Tests.csproj
+          --configuration Release --no-build
+          --logger trx --results-directory TestResults
+          --collect "XPlat Code Coverage"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-unit-${{ matrix.os }}
+          path: TestResults
+
+  pack:
+    name: Pack
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Pack
+        run: dotnet pack MassiveJobs.slnx --configuration Release --output artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: artifacts/*nupkg
+
+  integration:
+    name: RabbitMQ integration tests
+    runs-on: ubuntu-latest
+    # These tests still assert on wall-clock timing (fixed sleeps, exact counts).
+    # Non-blocking until Phase 5 replaces them with deterministic Testcontainers tests.
+    continue-on-error: true
+    services:
+      rabbitmq:
+        image: rabbitmq:4-management
+        env:
+          RABBITMQ_DEFAULT_VHOST: massivejobs.tests
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Integration tests
+        run: >
+          dotnet test MassiveJobs.RabbitMqBroker.Tests/MassiveJobs.RabbitMqBroker.Tests.csproj
+          --configuration Release
+          --logger trx --results-directory TestResults
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-integration
+          path: TestResults

@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      microsoft-extensions:
+        patterns: ["Microsoft.Extensions.*", "System.Text.Json"]
+      test-stack:
+        patterns: ["MSTest.*", "Microsoft.NET.Test.Sdk", "coverlet.*"]
+    ignore:
+      # The stale Examples/ solution is replaced in Phase 6.
+      - dependency-name: "MassiveJobs.*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

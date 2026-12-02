@@ -1,0 +1,25 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path="AGENTS.md" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="README.md" />
+    <File Path="docs/MODERNIZATION_PLAN.md" />
+  </Folder>
+  <Folder Name="/Solution Items/.github/">
+    <File Path=".github/dependabot.yml" />
+    <File Path=".github/workflows/ci.yml" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="MassiveJobs.Core/MassiveJobs.Core.csproj" />
+    <Project Path="MassiveJobs.Core.Hosting/MassiveJobs.Core.Hosting.csproj" />
+    <Project Path="MassiveJobs.RabbitMqBroker/MassiveJobs.RabbitMqBroker.csproj" />
+    <Project Path="MassiveJobs.RabbitMqBroker.Hosting/MassiveJobs.RabbitMqBroker.Hosting.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="MassiveJobs.Core.Tests/MassiveJobs.Core.Tests.csproj" />
+    <Project Path="MassiveJobs.RabbitMqBroker.Tests/MassiveJobs.RabbitMqBroker.Tests.csproj" />
+  </Folder>
+</Solution>

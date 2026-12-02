@@ -1,0 +1,4 @@
+<Project>
+  <!-- Stops MSBuild from importing the repository-root Directory.Build.props.
+       These examples are stale (pre-2023 API, NuGet 0.44.2) and are replaced by samples/ in Phase 6. -->
+</Project>
