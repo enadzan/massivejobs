@@ -1,9 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace MassiveJobs.Core.Memory
 {
@@ -20,14 +21,14 @@ namespace MassiveJobs.Core.Memory
             _settings = settings;
         }
 
-        public void Publish(string routingKey, IEnumerable<RawMessage> messages, TimeSpan timeout)
+        public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
-            if (routingKey == _settings.StatsQueueName) return;
-
             foreach (var msg in messages)
             {
                 _messages.EnqueueMessage(routingKey, msg, _settings.MaxQueueLength);
             }
+
+            return Task.CompletedTask;
         }
 
         public int GetJobCount(string queueName)
@@ -45,10 +46,6 @@ namespace MassiveJobs.Core.Memory
         private readonly InMemoryMessages _messages;
         private readonly ILoggerFactory _loggerFactory;
 
-#pragma warning disable CS0067
-        public event MessageConsumerDisconnected Disconnected;
-#pragma warning restore CS0067
-
         public InMemoryMessageConsumer(MassiveJobsSettings settings, InMemoryMessages messages, ILoggerFactory loggerFactory)
         {
             _messages = messages;
@@ -61,98 +58,170 @@ namespace MassiveJobs.Core.Memory
         {
         }
 
-        public void Connect()
-        {
-        }
+        public Task ConnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public IMessageReceiver CreateReceiver(string queueName)
+        public Task<IMessageReceiver> CreateReceiverAsync(string queueName, ReceiverOptions options, CancellationToken cancellationToken = default)
         {
-            return new InMemoryMessageReceiver(_messages, queueName, _loggerFactory.CreateLogger<InMemoryMessageReceiver>());
+            _messages.EnsureQueueExists(queueName);
+
+            IMessageReceiver receiver = new InMemoryMessageReceiver(_messages, queueName, options?.PrefetchCount ?? 0,
+                _loggerFactory.CreateLogger<InMemoryMessageReceiver>());
+
+            return Task.FromResult(receiver);
         }
     }
 
-    class InMemoryMessageReceiver : IMessageReceiver
+    internal sealed class InMemoryMessageReceiver : IMessageReceiver
     {
         private readonly InMemoryMessages _messages;
         private readonly string _queueName;
+        private readonly int _prefetchCount;
         private readonly ILogger<InMemoryMessageReceiver> _logger;
-        private readonly Thread _consumerThread;
 
-        private volatile int _disposed;
-        private volatile int _started;
+        private readonly Channel<RawMessage> _channel = Channel.CreateUnbounded<RawMessage>(new UnboundedChannelOptions { SingleWriter = true });
+        private readonly HashSet<ulong> _unacknowledged = new HashSet<ulong>();
+        private readonly SemaphoreSlim _ackSignal = new SemaphoreSlim(0);
+        private readonly CancellationTokenSource _stopSource = new CancellationTokenSource();
+        private readonly Task _pumpTask;
 
-        private readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
+        private int _disposed;
 
-        public event MessageReceivedHandler MessageReceived;
-
-        public InMemoryMessageReceiver(InMemoryMessages messages, string queueName, ILogger<InMemoryMessageReceiver> logger)
+        public InMemoryMessageReceiver(InMemoryMessages messages, string queueName, ushort prefetchCount, ILogger<InMemoryMessageReceiver> logger)
         {
             _messages = messages;
             _queueName = queueName;
+            _prefetchCount = prefetchCount == 0 ? int.MaxValue : prefetchCount;
             _logger = logger;
-            _consumerThread = new Thread(ConsumerFunction) { IsBackground = true };
+
+            // A dedicated thread, like the 0.4x receiver: moving messages out of the queue must not depend on free
+            // thread-pool threads, or a burst of synchronous publishes fills the queue before anyone can drain it.
+            _pumpTask = Task.Factory.StartNew(() => Pump(_stopSource.Token), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
-        public void Start()
-        {
-            var previousValue = Interlocked.Exchange(ref _started, 1);
-            if (previousValue != 0) return;
+        public ChannelReader<RawMessage> Messages => _channel.Reader;
 
-            _consumerThread.Start();
-        }
-
-        public void AckBatchProcessed(ulong lastDeliveryTag)
-        {
-            // nothing to do
-        }
-
-        public void AckMessageProcessed(IServiceScope scope, ulong deliveryTag)
-        {
-            _messages.RemoveMessage(_queueName, deliveryTag);
-        }
-        
-        public void ConsumerFunction()
+        private void Pump(CancellationToken token)
         {
             try
             {
-                // consumer function will run at least once (useful for tests)
-                do
+                while (!token.IsCancellationRequested)
                 {
-                    if (_messages.GetMessages(_queueName, out var batch))
+                    int capacity;
+                    lock (_unacknowledged)
                     {
-                        foreach (var msg in batch)
-                        {
-                            MessageReceived?.Invoke(this, msg);
-                        }
+                        capacity = _prefetchCount == int.MaxValue ? int.MaxValue : _prefetchCount - _unacknowledged.Count;
+                    }
+
+                    if (capacity <= 0)
+                    {
+                        _ackSignal.Wait(token);
+                        continue;
+                    }
+
+                    var waitTask = _messages.WaitForMessagesAsync(_queueName);
+                    var batch = _messages.Take(_queueName, capacity);
+
+                    if (batch.Count == 0)
+                    {
+                        // The poll is a safety net only; enqueueing signals the queue.
+                        waitTask.Wait(100, token);
+                        continue;
+                    }
+
+                    lock (_unacknowledged)
+                    {
+                        foreach (var message in batch) _unacknowledged.Add(message.DeliveryTag);
+                    }
+
+                    foreach (var message in batch)
+                    {
+                        _channel.Writer.TryWrite(message);
                     }
                 }
-                while (_disposed == 0);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error in consumer function");
+                _logger.LogError(ex, "In-memory receiver for {QueueName} failed", _queueName);
+                _channel.Writer.TryComplete(new ReceiverLostException($"In-memory receiver for {_queueName} failed", ex));
+            }
+        }
+
+        public Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default)
+        {
+            List<ulong> tags;
+            lock (_unacknowledged)
+            {
+                if (multiple)
+                {
+                    tags = new List<ulong>();
+                    foreach (var tag in _unacknowledged)
+                    {
+                        if (tag <= deliveryTag) tags.Add(tag);
+                    }
+                }
+                else
+                {
+                    // Like RabbitMQ: acknowledging a tag that isn't outstanding is a protocol error.
+                    if (!_unacknowledged.Contains(deliveryTag)) throw new InvalidOperationException($"Unknown delivery tag {deliveryTag}");
+                    tags = new List<ulong> { deliveryTag };
+                }
             }
 
-            _messages.MoveUnackToReady(_queueName);
-            _stopEvent.Set();
+            _messages.Ack(_queueName, tags);
+            foreach (var tag in tags) Settle(tag);
+            return Task.CompletedTask;
         }
 
-        public void Dispose()
+        public Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default)
         {
-            var previousValue = Interlocked.Exchange(ref _disposed, 1);
-            if (previousValue != 0) return;
+            if (requeue)
+            {
+                _messages.Requeue(_queueName, new[] { deliveryTag });
+            }
+            else
+            {
+                _messages.Ack(_queueName, new[] { deliveryTag });
+            }
 
-            _stopEvent.WaitOne();
+            Settle(deliveryTag);
+            return Task.CompletedTask;
         }
 
-        public void AckBatchMessageProcessed(IServiceScope scope, ulong deliveryTag)
+        private void Settle(ulong deliveryTag)
         {
-            _messages.RemoveMessage(_queueName, deliveryTag);
+            lock (_unacknowledged)
+            {
+                if (!_unacknowledged.Remove(deliveryTag)) return;
+            }
+
+            _ackSignal.Release();
         }
 
-        public IBrokerTransaction BeginTransaction(IServiceScope scope)
+        public async ValueTask DisposeAsync()
         {
-            return null;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+            _stopSource.Cancel();
+            await _pumpTask.ConfigureAwait(false);
+
+            _channel.Writer.TryComplete();
+
+            // Like a closed broker channel: everything delivered but not acknowledged goes back to the queue.
+            List<ulong> unacknowledged;
+            lock (_unacknowledged)
+            {
+                unacknowledged = new List<ulong>(_unacknowledged);
+                _unacknowledged.Clear();
+            }
+
+            _messages.Requeue(_queueName, unacknowledged);
+
+            _stopSource.Dispose();
+            _ackSignal.Dispose();
         }
     }
 }

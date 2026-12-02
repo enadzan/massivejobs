@@ -1,5 +1,9 @@
 ﻿namespace MassiveJobs.RabbitMqBroker
 {
+    /// <summary>
+    /// Connection settings. MassiveJobs needs RabbitMQ 4.4 or later (delayed delivery in quorum queues).
+    /// The prefetch count is <see cref="MassiveJobs.Core.MassiveJobsSettings.BatchSize"/>.
+    /// </summary>
     public class RabbitMqSettings
     {
         public string[] HostNames { get; set; } = { "localhost" };
@@ -12,7 +16,5 @@
         public string SslServerName { get; set; }
         public string SslClientCertPath { get; set; }
         public string SslClientCertPassPhrase { get; set; }
-
-        public ushort PrefetchCount { get; set; } = 100;
     }
 }

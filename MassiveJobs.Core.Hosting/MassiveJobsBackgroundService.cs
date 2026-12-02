@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -7,12 +7,17 @@ using Microsoft.Extensions.Logging;
 
 namespace MassiveJobs.Core.Hosting
 {
-    public class MassiveJobsBackgroundService : BackgroundService
+    /// <summary>
+    /// Starts the workers with the host and stops them (waiting for in-flight jobs) when the host stops.
+    /// Also points the static API (<c>Job&lt;…&gt;.Publish</c>) at this host's services.
+    /// </summary>
+    public class MassiveJobsBackgroundService : IHostedService
     {
         private readonly ILogger<MassiveJobsBackgroundService> _logger;
-
         private readonly MassiveJobsHostingOptions _options;
         private readonly IServiceProvider _serviceProvider;
+
+        private MassiveJobsMediator _mediator;
 
         public MassiveJobsBackgroundService(MassiveJobsHostingOptions options, IServiceProvider serviceProvider, ILogger<MassiveJobsBackgroundService> logger)
         {
@@ -21,51 +26,36 @@ namespace MassiveJobs.Core.Hosting
             _logger = logger;
         }
 
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        public async Task StartAsync(CancellationToken cancellationToken)
         {
-            while (!stoppingToken.IsCancellationRequested)
+            _logger.LogInformation("Initializing MassiveJobs");
+
+            _mediator = MassiveJobsMediator.Initialize(_serviceProvider);
+
+            _options.OnInitAction?.Invoke();
+
+            if (_options.StartWorkers)
             {
-                if (!MassiveJobsMediator.IsInitialized)
-                {
-                    try
-                    {
-                        _logger.LogInformation("Initializing MassiveJobs");
-
-                        MassiveJobsMediator.Initialize(_serviceProvider);
-
-                        _options.OnInitAction?.Invoke();
-
-                        if (_options.StartWorkers)
-                        {
-                            MassiveJobsMediator.DefaultInstance.StartJobWorkers();
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "MassiveJobs initialization failed");
-                    }
-                }
-
-                try
-                {
-                    await Task.Delay(10 * 1000, stoppingToken);
-                }
-                catch (OperationCanceledException)
-                {
-                }
+                // Returns quickly: workers connect to the broker in the background and retry with backoff.
+                await _mediator.StartAsync(cancellationToken).ConfigureAwait(false);
             }
+        }
 
-            if (MassiveJobsMediator.IsInitialized)
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            var mediator = _mediator;
+            if (mediator == null) return;
+
+            _logger.LogInformation("Stopping MassiveJobs");
+
+            try
             {
-                try
-                {
-                    _logger.LogInformation("De-initializing MassiveJobs");
-                    MassiveJobsMediator.Deinitialize();
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "MassiveJobs de-initialization failed");
-                }
+                await mediator.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                MassiveJobsMediator.Deinitialize(mediator);
+                _mediator = null;
             }
         }
     }

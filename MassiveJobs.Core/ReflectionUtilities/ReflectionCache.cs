@@ -13,10 +13,10 @@ namespace MassiveJobs.Core.ReflectionUtilities
 
         public static JobReflectionInfo GetJobReflectionInfo(Type jobType, Type argsType)
         {
-            return GetReflectionInfo(jobType, argsType, "Perform", typeof(IJobPublisher));
+            return GetReflectionInfo(jobType, argsType, "Perform");
         }
 
-        public static JobReflectionInfo GetReflectionInfo(Type jobType, Type argsType, string methodName, params Type[] ctorArgs)
+        public static JobReflectionInfo GetReflectionInfo(Type jobType, Type argsType, string methodName)
         {
             Dictionary<Type, InfoPerArgType> cache;
 
@@ -45,40 +45,6 @@ namespace MassiveJobs.Core.ReflectionUtilities
                     argTypeToInfoMap = new InfoPerArgType();
                     cache.Add(jobType, argTypeToInfoMap);
                 }
-
-                ConstructorInfo c = null;
-                ConstructorType cType = ConstructorType.Other;
-
-                foreach (var ctorArg in ctorArgs)
-                {
-                    c = jobType.GetConstructor(new[] { ctorArg });
-
-                    if (c != null)
-                    {
-                        cType = ConstructorType.NeedsPublisher;
-                        break;
-                    }
-                }
-
-                if (c == null)
-                {
-                    c = jobType.GetConstructor(Type.EmptyTypes);
-                    if (c != null)
-                    {
-                        cType = ConstructorType.NoArgs;
-                    }
-                }
-
-                if (c == null)
-                {
-                    var publicCtors = jobType.GetConstructors();
-                    if (publicCtors.Length > 0)
-                    {
-                        c = publicCtors[0];
-                    }
-                }
-
-                if (c == null) throw new Exception($"Invalid type '{jobType}' for a job. Public constructor not found");
 
                 MethodInfo m;
                 PerformMethodType mType;
@@ -116,9 +82,7 @@ namespace MassiveJobs.Core.ReflectionUtilities
                     }
                 }
 
-                var useTransProp = jobType.GetProperty("UseTransaction", typeof(bool));
-
-                reflectionInfo = new JobReflectionInfo(c, cType, m, mType, useTransProp);
+                reflectionInfo = new JobReflectionInfo(m, mType);
 
                 argTypeToInfoMap.Add(argsType, reflectionInfo);
 

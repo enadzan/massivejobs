@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
@@ -11,27 +13,31 @@ using MassiveJobs.Core;
 
 namespace MassiveJobs.RabbitMqBroker
 {
-    public abstract class RabbitMqMessageBroker
+    /// <summary>
+    /// Shared connection handling for the RabbitMQ publisher and consumer. Needs RabbitMQ 4.4 or later. The connection is created on first use and
+    /// re-created on the next use after it closed; the library's automatic recovery is off, because MassiveJobs'
+    /// workers re-create their receivers themselves.
+    /// </summary>
+    public abstract class RabbitMqMessageBroker : IDisposable, IAsyncDisposable
     {
-        protected volatile IConnection Connection;
-        protected volatile ModelPool ModelPool;
-
-        protected readonly ILogger<RabbitMqMessageBroker> Logger;
+        protected readonly ILogger Logger;
         protected readonly string ExchangeName;
+        protected readonly MassiveJobsSettings MassiveJobsSettings;
+        protected readonly RabbitMqSettings RabbitMqSettings;
 
-        private readonly object _connectionLock = new object();
+        private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
         private readonly ConnectionFactory _connectionFactory;
-        private readonly RabbitMqSettings _rabbitMqSettings;
-        private readonly MassiveJobsSettings _massiveJobsSettings;
 
-        protected RabbitMqMessageBroker(RabbitMqSettings rabbitMqSettings, MassiveJobsSettings massiveJobsSettings, bool automaticRecoveryEnabled, 
-            ILogger<RabbitMqMessageBroker> logger)
+        private volatile IConnection _connection;
+        private int _disposed;
+
+        protected RabbitMqMessageBroker(RabbitMqSettings rabbitMqSettings, MassiveJobsSettings massiveJobsSettings, ILogger logger)
         {
             Logger = logger;
             ExchangeName = $"{massiveJobsSettings.NamePrefix}massivejobs.direct";
 
-            _rabbitMqSettings = rabbitMqSettings;
-            _massiveJobsSettings = massiveJobsSettings;
+            RabbitMqSettings = rabbitMqSettings;
+            MassiveJobsSettings = massiveJobsSettings;
 
             _connectionFactory = new ConnectionFactory
             {
@@ -39,9 +45,10 @@ namespace MassiveJobs.RabbitMqBroker
                 UserName = rabbitMqSettings.Username,
                 Password = rabbitMqSettings.Password,
                 VirtualHost = rabbitMqSettings.VirtualHost,
-                AutomaticRecoveryEnabled = automaticRecoveryEnabled,
-                TopologyRecoveryEnabled = automaticRecoveryEnabled,
+                AutomaticRecoveryEnabled = false,
+                TopologyRecoveryEnabled = false,
                 RequestedHeartbeat = TimeSpan.FromSeconds(10),
+                ClientProvidedName = $"MassiveJobs.NET/{GetEntryFileName()}",
                 Ssl =
                 {
                     Enabled = rabbitMqSettings.SslEnabled,
@@ -52,189 +59,252 @@ namespace MassiveJobs.RabbitMqBroker
             };
         }
 
-        public virtual void Dispose()
+        /// <summary>
+        /// Returns the open connection, connecting (and declaring the topology) if there is none.
+        /// </summary>
+        protected async Task<IConnection> GetConnectionAsync(CancellationToken cancellationToken)
         {
-            CloseConnection();
-        }
+            var connection = _connection;
+            if (connection != null && connection.IsOpen) return connection;
 
-        protected void CloseConnection()
-        {
-            lock (_connectionLock)
-            {
-                if (Connection == null) return;
-
-                ModelPool.SafeDispose(Logger);
-                ModelPool = null;
-
-                Connection.CallbackException -= ConnectionOnCallbackException;
-                Connection.ConnectionBlocked -= ConnectionOnConnectionBlocked;
-                Connection.ConnectionUnblocked -= ConnectionOnConnectionUnblocked;
-                Connection.ConnectionShutdown -= ConnectionOnConnectionShutdown;
-
-                Connection.SafeClose(Logger);
-                Connection = null;
-
-                Logger.LogWarning("Connection closed and set to null");
-            }
-        }
-        
-        protected void EnsureConnectionExists()
-        {
-            lock (_connectionLock)
-            {
-                if (Connection != null) return;
-
-                Logger.LogDebug("Connecting...");
-
-                try
-                {
-                    Connection = _connectionFactory.CreateConnection(_rabbitMqSettings.HostNames, $"MassiveJobs.NET/{GetEntryFileName()}");
-
-                    Connection.CallbackException += ConnectionOnCallbackException;
-                    Connection.ConnectionBlocked += ConnectionOnConnectionBlocked;
-                    Connection.ConnectionUnblocked += ConnectionOnConnectionUnblocked;
-                    Connection.ConnectionShutdown += ConnectionOnConnectionShutdown;
-
-                    ModelPool = new ModelPool(Connection, 2, Logger);
-
-                    var model = ModelPool.Get();
-                    try
-                    {
-                        DeclareTopology(model.Model);
-                    }
-                    finally
-                    {
-                        ModelPool.Return(model);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError(ex, "Failed connection create");
-                    throw;
-                }
-            
-                Logger.LogWarning("Connected");
-            }
-        }
-
-        private void ConnectionOnConnectionShutdown(object sender, ShutdownEventArgs e)
-        {
-            Logger.LogError($"Connection shutdown: {e.Cause} / {e.ReplyCode} / {e.ReplyText} ");
+            await _connectionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                OnDisconnected();
+                if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(GetType().Name);
+
+                connection = _connection;
+                if (connection != null && connection.IsOpen) return connection;
+
+                if (connection != null)
+                {
+                    _connection = null;
+                    await DisposeConnectionAsync(connection).ConfigureAwait(false);
+                }
+
+                Logger.LogDebug("Connecting to RabbitMQ");
+
+                connection = await _connectionFactory.CreateConnectionAsync(RabbitMqSettings.HostNames, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    connection.ConnectionShutdownAsync += OnConnectionShutdownAsync;
+                    connection.ConnectionBlockedAsync += OnConnectionBlockedAsync;
+                    connection.ConnectionUnblockedAsync += OnConnectionUnblockedAsync;
+                    connection.CallbackExceptionAsync += OnCallbackExceptionAsync;
+
+                    CheckServerVersion(connection);
+
+                    var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    await using (channel.ConfigureAwait(false))
+                    {
+                        await DeclareTopologyAsync(channel, cancellationToken).ConfigureAwait(false);
+                        await channel.CloseAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    await DisposeConnectionAsync(connection).ConfigureAwait(false);
+                    throw;
+                }
+
+                _connection = connection;
+                Logger.LogInformation("Connected to RabbitMQ");
+
+                return connection;
+            }
+            finally
+            {
+                _connectionLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// The oldest RabbitMQ that delivers quorum queue messages at their <c>x-opt-delivery-time</c>. Older versions
+        /// ignore the header, and scheduled jobs and retries would run at once.
+        /// </summary>
+        public static readonly Version MinimumServerVersion = new Version(4, 4);
+
+        private static void CheckServerVersion(IConnection connection)
+        {
+            string text = null;
+            if (connection.ServerProperties != null && connection.ServerProperties.TryGetValue("version", out var value))
+            {
+                text = value is byte[] bytes ? System.Text.Encoding.UTF8.GetString(bytes) : value?.ToString();
+            }
+
+            // e.g. "4.4.0", "4.4.0-rc.1", "4.5.0+12.gabcdef"
+            var numeric = text?.Split('-', '+')[0];
+            if (numeric == null || !Version.TryParse(numeric, out var version))
+            {
+                throw new NotSupportedException($"Can't tell the RabbitMQ version ('{text}'). MassiveJobs needs RabbitMQ {MinimumServerVersion} or later.");
+            }
+
+            if (version < MinimumServerVersion)
+            {
+                throw new NotSupportedException(
+                    $"RabbitMQ {text} is too old. MassiveJobs needs RabbitMQ {MinimumServerVersion} or later (delayed delivery in quorum queues).");
+            }
+        }
+
+        private Task OnConnectionShutdownAsync(object sender, ShutdownEventArgs e)
+        {
+            if (e.Initiator == ShutdownInitiator.Application)
+            {
+                Logger.LogDebug("RabbitMQ connection closed by the application");
+            }
+            else
+            {
+                Logger.LogWarning("RabbitMQ connection shut down: {Initiator} {ReplyCode} {ReplyText}", e.Initiator, e.ReplyCode, e.ReplyText);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        private Task OnConnectionBlockedAsync(object sender, ConnectionBlockedEventArgs e)
+        {
+            Logger.LogWarning("RabbitMQ connection blocked: {Reason}", e.Reason);
+            return Task.CompletedTask;
+        }
+
+        private Task OnConnectionUnblockedAsync(object sender, AsyncEventArgs e)
+        {
+            Logger.LogInformation("RabbitMQ connection unblocked");
+            return Task.CompletedTask;
+        }
+
+        private Task OnCallbackExceptionAsync(object sender, CallbackExceptionEventArgs e)
+        {
+            Logger.LogError(e.Exception, "RabbitMQ callback exception");
+            return Task.CompletedTask;
+        }
+
+        private async Task DisposeConnectionAsync(IConnection connection)
+        {
+            connection.ConnectionShutdownAsync -= OnConnectionShutdownAsync;
+            connection.ConnectionBlockedAsync -= OnConnectionBlockedAsync;
+            connection.ConnectionUnblockedAsync -= OnConnectionUnblockedAsync;
+            connection.CallbackExceptionAsync -= OnCallbackExceptionAsync;
+
+            try
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                Logger.LogError(ex, "Error in executing Disconnected event handler");
+                Logger.LogWarning(ex, "Failed disposing RabbitMQ connection");
             }
+        }
 
-            if (!_connectionFactory.AutomaticRecoveryEnabled)
+        public void Dispose()
+        {
+            // Sync disposal for containers disposed synchronously.
+            DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+            await OnDisposingAsync().ConfigureAwait(false);
+
+            await _connectionLock.WaitAsync().ConfigureAwait(false);
+            try
             {
-                CloseConnection();
+                var connection = _connection;
+                _connection = null;
+
+                if (connection != null)
+                {
+                    await DisposeConnectionAsync(connection).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _connectionLock.Release();
             }
         }
 
-        protected virtual void OnDisconnected()
-        {
-        }
+        /// <summary>
+        /// Called once before the connection is closed.
+        /// </summary>
+        protected virtual Task OnDisposingAsync() => Task.CompletedTask;
 
-        private void ConnectionOnConnectionUnblocked(object sender, EventArgs e)
-        {
-            Logger.LogInformation("Connection unblocked");
-        }
-
-        private void ConnectionOnConnectionBlocked(object sender, ConnectionBlockedEventArgs e)
-        {
-            Logger.LogError($"Connection blocked: {e.Reason}");
-        }
-
-        private void ConnectionOnCallbackException(object sender, CallbackExceptionEventArgs e)
-        {
-            Logger.LogError(e.Exception, "Callback exception");
-        }
-
-        private string GetEntryFileName()
+        private static string GetEntryFileName()
         {
             try
             {
                 var location = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? "unknown";
                 return Path.GetFileName(location);
             }
-            catch (Exception ex)
+            catch
             {
-                Logger.LogWarning(ex, "Failed retrieving entry file name");
-                return "";
+                return "unknown";
             }
         }
 
-        protected virtual void DeclareTopology(IModel model)
+        /// <summary>
+        /// Declares the exchange and the queues. All queues are quorum queues: replicated, and they deliver messages at
+        /// their delivery time (scheduled jobs, retries, periodic runs).
+        /// </summary>
+        protected virtual async Task DeclareTopologyAsync(IChannel channel, CancellationToken cancellationToken)
         {
-            model.ExchangeDeclare(ExchangeName, ExchangeType.Direct, true);
+            var settings = MassiveJobsSettings;
 
-            for (var i = 0; i < _massiveJobsSettings.ScheduledWorkersCount; i++)
+            await channel.ExchangeDeclareAsync(ExchangeName, ExchangeType.Direct, durable: true, autoDelete: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            for (var i = 0; i < settings.ImmediateWorkersCount; i++)
             {
-                var queueName = string.Format(_massiveJobsSettings.ScheduledQueueNameTemplate, i);
-                DeclareAndBindQueue(model, ExchangeName, queueName, _massiveJobsSettings.MaxQueueLength);
+                await DeclareJobQueueAsync(channel, string.Format(settings.ImmediateQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
             }
 
-            for (var i = 0; i < _massiveJobsSettings.ImmediateWorkersCount; i++)
+            for (var i = 0; i < settings.LongRunningWorkersCount; i++)
             {
-                var queueName = string.Format(_massiveJobsSettings.ImmediateQueueNameTemplate, i);
-                DeclareAndBindQueue(model, ExchangeName, queueName, _massiveJobsSettings.MaxQueueLength);
+                await DeclareJobQueueAsync(channel, string.Format(settings.LongRunningQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
             }
 
-            for (var i = 0; i < _massiveJobsSettings.LongRunningWorkersCount; i++)
-            {
-                var queueName = string.Format(_massiveJobsSettings.LongRunningQueueNameTemplate, i);
-                DeclareAndBindQueue(model, ExchangeName, queueName, _massiveJobsSettings.MaxQueueLength);
-            }
+            // One app at a time handles the periodic queue: the runs are de-duplicated in its memory.
+            var periodicArguments = JobQueueArguments();
+            periodicArguments["x-single-active-consumer"] = true;
+            await DeclareAndBindQueueAsync(channel, settings.PeriodicQueueName, periodicArguments, cancellationToken).ConfigureAwait(false);
 
-            for (var i = 0; i < _massiveJobsSettings.PeriodicWorkersCount; i++)
-            {
-                var queueName = string.Format(_massiveJobsSettings.PeriodicQueueNameTemplate, i);
-                DeclareAndBindQueue(model, ExchangeName, queueName, _massiveJobsSettings.MaxQueueLength, false, true);
-            }
-
-            DeclareAndBindQueue(model, ExchangeName, _massiveJobsSettings.ErrorQueueName, QueueLength.NoLimit, isLazy: true);
-            DeclareAndBindQueue(model, ExchangeName, _massiveJobsSettings.FailedQueueName, QueueLength.NoLimit, isLazy: true);
-            DeclareAndBindQueue(model, ExchangeName, _massiveJobsSettings.StatsQueueName, 1000, true, true);
+            await DeclareAndBindQueueAsync(channel, settings.FailedQueueName, new Dictionary<string, object> { ["x-queue-type"] = "quorum" },
+                cancellationToken).ConfigureAwait(false);
         }
 
-        protected static void DeclareAndBindQueue(IModel model, string exchangeName, string queueName, int maxLength, bool dropHeadOnOverflow = false,
-            bool singleActiveConsumer = false, bool persistent = true, string routingKey = null, bool isLazy = false)
+        private Task DeclareJobQueueAsync(IChannel channel, string queueName, CancellationToken cancellationToken)
+            => DeclareAndBindQueueAsync(channel, queueName, JobQueueArguments(), cancellationToken);
+
+        /// <summary>
+        /// A message that was delivered too many times without being settled (a job that crashes the process, again and
+        /// again) is moved to the failed queue by the broker, instead of being dropped (quorum queues' delivery limit,
+        /// 20 by default).
+        /// </summary>
+        private Dictionary<string, object> JobQueueArguments()
         {
-            DeclareQueue(model, queueName, maxLength, dropHeadOnOverflow, singleActiveConsumer, persistent, isLazy);
-            BindQueue(model, queueName, exchangeName, routingKey ?? queueName);
+            var arguments = new Dictionary<string, object>
+            {
+                ["x-queue-type"] = "quorum",
+                ["x-dead-letter-exchange"] = ExchangeName,
+                ["x-dead-letter-routing-key"] = MassiveJobsSettings.FailedQueueName,
+                // at-least-once dead-lettering needs reject-publish, so a full queue refuses publishes (they fail)
+                ["x-dead-letter-strategy"] = "at-least-once",
+                ["x-overflow"] = "reject-publish"
+            };
+
+            if (MassiveJobsSettings.MaxQueueLength > 0)
+            {
+                arguments["x-max-length"] = MassiveJobsSettings.MaxQueueLength;
+            }
+
+            return arguments;
         }
 
-        protected static void DeclareQueue(IModel model, string queueName, int maxLength, bool dropHeadOnOverflow = false,
-            bool singleActiveConsumer = false, bool persistent = true, bool isLazy = false)
+        protected async Task DeclareAndBindQueueAsync(IChannel channel, string queueName, IDictionary<string, object> arguments,
+            CancellationToken cancellationToken)
         {
-            var queueArguments = new Dictionary<string, object>();
-
-            if (maxLength > 0)
-            {
-                queueArguments.Add("x-max-length", maxLength);
-                queueArguments.Add("x-overflow", dropHeadOnOverflow ? "drop-head" : "reject-publish");
-            }
-
-            if (singleActiveConsumer)
-            {
-                queueArguments.Add("x-single-active-consumer", true);
-            }
-
-            if (isLazy)
-            {
-                queueArguments.Add("x-queue-mode", "lazy");
-            }
-
-            model.QueueDeclare(queueName, persistent, false, !persistent, queueArguments);
-        }
-
-        protected static void BindQueue(IModel model, string queueName, string exchangeName, string routingKey)
-        {
-             model.QueueBind(queueName, exchangeName, routingKey);
+            await channel.QueueDeclareAsync(queueName, durable: true, exclusive: false, autoDelete: false, arguments: arguments,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            await channel.QueueBindAsync(queueName, ExchangeName, queueName, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
 }

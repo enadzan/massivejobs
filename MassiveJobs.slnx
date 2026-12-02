@@ -2,6 +2,7 @@
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
     <File Path="AGENTS.md" />
+    <File Path="CHANGELOG.md" />
     <File Path="Directory.Build.props" />
     <File Path="Directory.Packages.props" />
     <File Path="global.json" />
@@ -17,6 +18,9 @@
     <Project Path="MassiveJobs.Core.Hosting/MassiveJobs.Core.Hosting.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker/MassiveJobs.RabbitMqBroker.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker.Hosting/MassiveJobs.RabbitMqBroker.Hosting.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="MassiveJobs.Benchmarks/MassiveJobs.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="MassiveJobs.Core.Tests/MassiveJobs.Core.Tests.csproj" />

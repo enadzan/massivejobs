@@ -36,3 +36,8 @@ dotnet_naming_symbols.private_fields.applicable_kinds = field
 dotnet_naming_symbols.private_fields.applicable_accessibilities = private
 dotnet_naming_style.underscore_camel.capitalization = camel_case
 dotnet_naming_style.underscore_camel.required_prefix = _
+
+# Library code: every await must use ConfigureAwait(false). The sync Publish/Stop wrappers block on async code,
+# which deadlocks under a SynchronizationContext (ASP.NET on .NET Framework, WinForms, WPF) without it.
+[{MassiveJobs.Core,MassiveJobs.Core.Hosting,MassiveJobs.RabbitMqBroker,MassiveJobs.RabbitMqBroker.Hosting}/**.cs]
+dotnet_diagnostic.CA2007.severity = warning

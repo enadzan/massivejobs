@@ -1,0 +1,280 @@
+﻿using System;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using MassiveJobs.Core.Memory;
+
+using static MassiveJobs.Core.Tests.TestUtilities;
+
+namespace MassiveJobs.Core.Tests
+{
+    /// <summary>
+    /// Regression tests for the Phase 3 rewrite: enforced timeouts (H2), JobBatch (H3), the static mediator (H4),
+    /// job creation and disposal (M1/M2), and per-worker recovery from a lost receiver (C1).
+    /// </summary>
+    [TestClass]
+    public class JobLifecycleTests : InMemoryTestBase
+    {
+        [TestMethod]
+        public void Job_ignoring_its_explicit_timeout_is_abandoned_and_retried()
+        {
+            Build();
+
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            StubbornJob.Publish(500);
+
+            // Timeout 500 ms + 1 s grace. Without enforcement the job would block its slot for 30 s.
+            // The retry waits (delayed) in the job's queue, and the abandoned attempt is acknowledged.
+            WaitFor(() => Messages.GetCount(ImmediateQueue) == 1 && Counter.Value == 0, 5000);
+            Thread.Sleep(200);
+
+            Assert.AreEqual(1, Messages.GetCount(ImmediateQueue), "the abandoned job should be scheduled for a retry");
+            Assert.IsTrue(stopwatch.ElapsedMilliseconds < 5000);
+        }
+
+        [TestMethod]
+        public void Disposable_job_is_disposed_after_it_runs()
+        {
+            Build();
+
+            DisposableJob.Publish();
+
+            WaitFor(() => Counter.Value == 2, 3000);
+
+            Assert.AreEqual(2, Counter.Value, "ran (+1) and was disposed (+1)");
+        }
+
+        [TestMethod]
+        public void Job_gets_constructor_dependencies_and_a_scoped_publisher()
+        {
+            Build();
+
+            DependentJob.Publish();
+
+            WaitFor(() => Counter.Value == 1, 3000);
+
+            Assert.AreEqual(1, Counter.Value);
+        }
+
+        [TestMethod]
+        public void Nested_batches_join_the_outer_batch()
+        {
+            Build();
+
+            JobBatch.Do(() =>
+            {
+                IncrementJob.Publish(true);
+                JobBatch.Do(() => IncrementJob.Publish(true));
+                IncrementJob.Publish(true);
+            });
+
+            WaitFor(() => Counter.Value == 3, 3000);
+
+            Assert.AreEqual(3, Counter.Value);
+        }
+
+        [TestMethod]
+        public async Task Batch_flows_across_await()
+        {
+            Build(startWorkers: false);
+
+            await JobBatch.DoAsync(async () =>
+            {
+                IncrementJob.Publish(true);
+                await Task.Yield();
+                await Task.Delay(10);
+                IncrementJob.Publish(true);
+
+                // Nothing is published until the batch completes.
+                Assert.AreEqual(0, Messages.GetCount());
+            });
+
+            Assert.AreEqual(2, Messages.GetCount());
+        }
+
+        [TestMethod]
+        public void Initialize_replaces_the_previous_instance()
+        {
+            Build(startWorkers: false);
+            var first = MassiveJobsMediator.DefaultInstance;
+
+            var second = MassiveJobsMediator.Initialize(Services);
+
+            Assert.AreNotSame(first, second);
+            Assert.AreSame(second, MassiveJobsMediator.DefaultInstance);
+
+            // Deinitializing an instance that is no longer current leaves the current one alone.
+            MassiveJobsMediator.Deinitialize(first);
+            Assert.AreSame(second, MassiveJobsMediator.DefaultInstance);
+        }
+
+        [TestMethod]
+        public void Worker_recreates_a_lost_receiver_and_keeps_processing()
+        {
+            LosingConsumer consumer = null;
+            Build(services =>
+            {
+                services.AddSingleton<InMemoryMessageConsumer>();
+                services.AddSingleton<IMessageConsumer>(sp => consumer = new LosingConsumer(sp.GetRequiredService<InMemoryMessageConsumer>(), ImmediateQueue));
+            });
+
+            IncrementJob.Publish(true);
+            WaitFor(() => Counter.Value == 1, 3000);
+            Assert.AreEqual(1, Counter.Value);
+
+            consumer.LoseReceiver();
+
+            IncrementJob.Publish(true);
+
+            // Restart backoff starts at 1 s.
+            WaitFor(() => Counter.Value == 2, 5000);
+
+            Assert.AreEqual(2, Counter.Value);
+            Assert.IsTrue(consumer.ReceiversCreated >= 2, "the worker should have created a new receiver");
+        }
+
+        // ReSharper disable ClassNeverInstantiated.Local
+        private class IncrementJob : Job<IncrementJob, bool>
+        {
+            private readonly Counter _counter;
+
+            public IncrementJob(Counter counter)
+            {
+                _counter = counter;
+            }
+
+            public override void Perform(bool increment)
+            {
+                if (increment) Interlocked.Increment(ref _counter.Value);
+            }
+        }
+
+        private class StubbornJob : JobAsync<StubbornJob>
+        {
+            public override async Task Perform(CancellationToken cancellationToken)
+            {
+                // Ignores the token on purpose.
+                await Task.Delay(30_000, CancellationToken.None);
+            }
+        }
+
+        private class DisposableJob : Job<DisposableJob>, IDisposable
+        {
+            private readonly Counter _counter;
+
+            public DisposableJob(Counter counter)
+            {
+                _counter = counter;
+            }
+
+            public override void Perform()
+            {
+                Interlocked.Increment(ref _counter.Value);
+            }
+
+            public void Dispose()
+            {
+                Interlocked.Increment(ref _counter.Value);
+            }
+        }
+
+        private class DependentJob : Job<DependentJob>
+        {
+            private readonly Counter _counter;
+            private readonly IJobPublisher _publisher;
+
+            public DependentJob(IJobPublisher publisher, Counter counter)
+            {
+                _publisher = publisher;
+                _counter = counter;
+            }
+
+            public override void Perform()
+            {
+                if (_publisher != null) Interlocked.Increment(ref _counter.Value);
+            }
+        }
+        // ReSharper restore ClassNeverInstantiated.Local
+
+        /// <summary>
+        /// A consumer whose receivers for one queue can be made to fail, like a closed broker channel.
+        /// </summary>
+        private class LosingConsumer : IMessageConsumer
+        {
+            private readonly IMessageConsumer _inner;
+            private readonly string _queueName;
+            private LosableReceiver _current;
+
+            public int ReceiversCreated;
+
+            public LosingConsumer(IMessageConsumer inner, string queueName)
+            {
+                _inner = inner;
+                _queueName = queueName;
+            }
+
+            public void LoseReceiver() => _current?.Lose();
+
+            public Task ConnectAsync(CancellationToken cancellationToken = default) => _inner.ConnectAsync(cancellationToken);
+
+            public async Task<IMessageReceiver> CreateReceiverAsync(string queueName, ReceiverOptions options, CancellationToken cancellationToken = default)
+            {
+                var receiver = await _inner.CreateReceiverAsync(queueName, options, cancellationToken);
+                if (queueName != _queueName) return receiver;
+
+                Interlocked.Increment(ref ReceiversCreated);
+                return _current = new LosableReceiver(receiver);
+            }
+
+            public void Dispose() => _inner.Dispose();
+        }
+
+        private class LosableReceiver : IMessageReceiver
+        {
+            private readonly IMessageReceiver _inner;
+            private readonly Channel<RawMessage> _messages = Channel.CreateUnbounded<RawMessage>();
+            private readonly Task _forwarder;
+
+            public LosableReceiver(IMessageReceiver inner)
+            {
+                _inner = inner;
+                _forwarder = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (await inner.Messages.WaitToReadAsync())
+                        {
+                            while (inner.Messages.TryRead(out var message)) _messages.Writer.TryWrite(message);
+                        }
+
+                        _messages.Writer.TryComplete();
+                    }
+                    catch (Exception ex)
+                    {
+                        _messages.Writer.TryComplete(ex);
+                    }
+                });
+            }
+
+            public void Lose() => _messages.Writer.TryComplete(new ReceiverLostException("simulated channel close"));
+
+            public ChannelReader<RawMessage> Messages => _messages.Reader;
+
+            public Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default)
+                => _inner.AckAsync(deliveryTag, multiple, cancellationToken);
+
+            public Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default)
+                => _inner.RejectAsync(deliveryTag, requeue, cancellationToken);
+
+            public async ValueTask DisposeAsync()
+            {
+                await _inner.DisposeAsync();
+                await _forwarder;
+            }
+        }
+    }
+}

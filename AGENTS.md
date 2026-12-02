@@ -4,7 +4,10 @@ Guidance for coding agents (and humans) working in this repository.
 
 > **Status:** legacy codebase being revived. The last functional change was April 2023
 > (`e77c2fc`, "Major refactor - using Microsoft.Extensions.DependencyInjection and Logging").
-> Phases 0 (tooling) and 1 (target frameworks, dependencies) are done. The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
+> Phases 0 (tooling) and 1 (target frameworks, dependencies) are done. Phase 2 was cut short after C3/H1; its other items
+> moved into Phase 3 (async core, RabbitMQ.Client 7, scheduling redesign), which is done. 1.0 is a breaking release:
+> it needs **RabbitMQ 4.4+**, uses quorum queues only, and doesn't keep compatibility with 0.4x queues (maintainer decision
+> 2026-12-02). Breaking changes are listed in [`CHANGELOG.md`](CHANGELOG.md). The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
 > When a plan phase changes something described here (TFMs, commands, architecture), update this file in the same change.
 
 ## What this is
@@ -18,8 +21,10 @@ and executed by in-process workers. Supported brokers:
 A SQL Server broker existed but was **deleted** in `e77c2fc`. Its last version is in git history
 (`git show ff212e9 --stat`) if it is ever revived.
 
-Job kinds: immediate, long-running (timeout >= 10 s), scheduled (run at/in), periodic (repeat seconds or cron + time zone),
-plus automatic retries with Sidekiq-style backoff (25 retries max, then the "failed" queue).
+Job kinds: immediate, long-running (timeout >= 10 s), scheduled (run at/in), periodic (defined in code at startup: an interval
+or cron + time zone), plus automatic retries with Sidekiq-style backoff (25 retries max, then the "failed" queue).
+The sibling library `../XactJobs` (database-backed, same maintainer) is the reference for designs: periodic chains, batching,
+the drain benchmark.
 
 ## Target frameworks
 
@@ -40,14 +45,15 @@ and the net11.0 package groups list no Microsoft.Extensions dependencies. That's
 |---|---|
 | `MassiveJobs.Core/` | Core package: job API (`Job<TJob,TArgs>`, `JobAsync<…>`, `JobBatch`), publisher, workers, serializers, cron, in-memory broker |
 | `MassiveJobs.Core/Cron/` | Self-contained cron parser (`CronSequenceGenerator`, Spring-style 6-field with seconds) |
-| `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementations: `DefaultSerializer` (System.Text.Json), `SimpleBinarySerializer` (custom binary); type providers |
+| `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementation `DefaultSerializer` (System.Text.Json, the only wire format since 1.0); type providers |
 | `MassiveJobs.Core/Memory/` | In-memory broker (`InMemoryMessages`, publisher/consumer/receiver) |
 | `MassiveJobs.Core/ReflectionUtilities/` | Cached reflection for job constructors and `Perform` methods |
 | `MassiveJobs.Core.Hosting/` | `AddMassiveJobs()` + `MassiveJobsBackgroundService` for Generic Host / ASP.NET Core |
-| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport (RabbitMQ.Client 6.8.1, sync `IModel` API; 7.x is Phase 3) |
+| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4) |
 | `MassiveJobs.RabbitMqBroker.Hosting/` | `UseRabbitMqBroker()` for the hosting builder |
-| `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, binary serializer, in-memory end-to-end) |
-| `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues |
+| `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages produced by published releases |
+| `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
+| `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory or RabbitMQ). For comparing commits on one machine |
 | `Examples/` | Separate solution. **Stale**: uses the pre-2023 API and NuGet 0.44.2 packages, does not compile against current source. Opted out of the root `Directory.*.props` |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols) |
@@ -70,17 +76,30 @@ dotnet pack MassiveJobs.slnx -c Release -o artifacts
 CI=true dotnet build MassiveJobs.slnx -c Release
 
 # RabbitMQ integration tests (optional, need Docker). Don't reuse the name while an old --rm container is still being removed.
-docker run -d --name mj-rabbit -p 5672:5672 -e RABBITMQ_DEFAULT_VHOST=massivejobs.tests rabbitmq:4-management
+# --user 999:999: on this dev box the image otherwise crashes at startup (eacces on .erlang.cookie).
+docker run -d --name mj-rabbit --user 999:999 -p 5672:5672 -e RABBITMQ_DEFAULT_VHOST=massivejobs.tests rabbitmq:4-management
 dotnet test MassiveJobs.RabbitMqBroker.Tests
 docker rm -f mj-rabbit
+
+# Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsSettings.BatchSize
+dotnet build MassiveJobs.Benchmarks -c Release
+dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll drain --jobs 20000 --runs 3 --rabbitmq
 ```
 
-Baseline (2026-12-01): build has 0 warnings. `MassiveJobs.Core.Tests` 41/41 on net10.0 and net11.0, about 45 s per TFM.
-`MassiveJobs.RabbitMqBroker.Tests` 4/4 per TFM. The net481 leg compiles on Linux but has only run in CI (Windows).
+Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
+(`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
+
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 66/66 on net10.0 and net11.0, about 35 s per TFM.
+`MassiveJobs.RabbitMqBroker.Tests` 8/8 per TFM, about 30 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
+about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
+it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
 Testing notes:
+- New in-memory tests derive from `InMemoryTestBase` (one worker of each kind, `Build(configureServices)`; define periodic
+  jobs with `JobsBuilder.Configure(services).WithPeriodicJob(...)` inside it). `PeriodicJobRegistry` is internal (visible to
+  the tests) so a test can build run messages of other definitions or versions.
 - The tests use real time. For "eventually" checks use the `WaitFor(condition, timeoutMs)` helper in
-  `InMemoryPublisherTest` instead of a fixed `Thread.Sleep` followed by an assert. Worst-case pipeline latency
+  `TestUtilities` instead of a fixed `Thread.Sleep` followed by an assert. Worst-case pipeline latency
   (250 ms scheduler check + 100 ms receiver poll + thread wake-ups) is larger than the old fixed sleeps allowed for.
   Fixed sleeps are fine only for "must not have happened yet" checks.
 - Don't add new sleep-based tests; Phase 5 moves the suite to `FakeTimeProvider`.
@@ -91,49 +110,85 @@ Adding a dependency: add a `<PackageVersion>` to `Directory.Packages.props`, the
 `<PackageReference>` to the project. Don't put package metadata (`Version`, `Authors`, `RepositoryUrl`, …) in csproj
 files; only `Description` and `TargetFrameworks` belong there.
 
-## Architecture (current, sync, thread-based)
+## Architecture (async, since Phase 3)
 
 Publish path:
 
 ```
-Job<T,A>.Publish(args)            static, goes through MassiveJobsMediator.DefaultInstance (global static)
-  -> IJobPublisher (DefaultJobPublisher, scoped)
-       routing: HasErrors -> error/failed queue; PeriodicRunInfo -> periodic[hash(GroupKey) % n];
-                RunAtUtc > now -> scheduled[round robin]; TimeoutMs >= 10000 -> long-running; else immediate
-  -> IJobSerializer + IJobTypeProvider -> RawMessage { TypeTag = args type tag, Body }
-  -> IMessagePublisher (singleton, broker-specific)
+Job<T,A>.Publish(args)            static facade over MassiveJobsMediator.DefaultInstance (set by the host; last Initialize wins)
+IJobPublisher.PublishAsync(jobs)  the DI-first API; sync Publish() is a documented blocking wrapper
+  -> DefaultJobPublisher (scoped)
+       routing: retries exhausted -> failed queue; PeriodicRunInfo -> the periodic queue;
+                TimeoutMs >= 10000 -> long-running[round robin]; else immediate[round robin]
+       RunAtUtc (scheduled jobs, retries, periodic runs) -> RawMessage.DeliverAtUtc
+  -> IJobSerializer (JSON) + IJobTypeProvider -> RawMessage { TypeTag = args type tag, Body, Headers, DeliverAtUtc }
+  -> IMessagePublisher.PublishAsync (singleton, broker-specific, confirmed)
+       RabbitMQ: DeliverAtUtc -> header x-opt-delivery-time (Unix ms); the quorum queue stores the message at once
+       and delivers it at that time. In-memory: a timer per delayed message.
 ```
+
+There are no scheduled or error queues: a scheduled job or a retry waits, delayed by the broker, in the queue it runs from.
 
 Consume path:
 
 ```
-WorkerCoordinator (singleton): creates workers, restarts all of them with backoff (1..120 s) on any worker error or broker disconnect
-  Worker : BatchProcessor<RawMessage>   (one dedicated Thread each)
-    WorkerImmediate: immediate + long-running queues, Parallel.ForEach(MaxDegreeOfParallelismPerWorker), ack whole batch at end
-    WorkerScheduled: scheduled, periodic and error queues; holds messages UNACKED in memory until due,
-                     then republishes them as immediate jobs and acks; second thread polls every 250 ms
-  -> IJobRunner (DefaultJobRunner): builds the job via reflection (ctor(IJobPublisher) | ctor() | first public ctor resolved from DI),
-     calls Perform, blocks on returned Task, on exception -> RescheduleJob (retry) and ack
+WorkerCoordinator (singleton, internal): creates and starts/stops the workers and the PeriodicSeeder. Nothing else.
+  Worker (internal, one per queue): IMessageConsumer.CreateReceiverAsync -> ProcessAsync(receiver).
+    Receiver lost (channel closed, consumer cancelled, connection gone) or processing failed
+    -> dispose receiver (unacked messages are redelivered) -> restart THIS worker after 1..60 s backoff.
+  ImmediateWorker (immediate + long-running): prefetch = batch (BatchSize, default 200; long-running: 2 x parallelism),
+    MaxDegreeOfParallelismPerWorker async loops over receiver.Messages, no barrier between batches.
+    Per message: deserialize (failure -> failed queue + ack, C3) -> IJobRunner.RunJobAsync -> AckBatcher.
+    Job failed -> RescheduleJobAsync (delayed publish to its own queue) -> AckBatcher.
+    Reschedule failed -> reject(requeue) that one message, restart (H1).
+  AckBatcher: one `multiple` ack for the finished messages below the oldest one still running, once half a batch waits
+    (or the oldest waited 100 ms, or the loop has nothing to read, or the worker stops). Finished messages behind a slow job
+    are acked one by one once half a batch of them waits. Reading a message and registering it is one step, and acks are
+    computed and sent under one lock, in order (a late multiple ack would name a settled tag and close the channel).
+  PeriodicWorker (the one periodic queue, single active consumer, prefetch 20, one message at a time; only in apps that
+    define periodic jobs, since the active consumer drops runs of ids it doesn't define): each message is one run.
+    Drops runs of ids this app doesn't define, of another definition version, and at or before the last run time handled
+    for the id (copies). Otherwise publishes the job + the next run (delayed) in one call, then acks.
+  PeriodicSeeder (every app with workers and periodic definitions): publishes the next run of each defined periodic job at start, then every
+    PeriodicSeedInterval (1 min) when the next run time changed. Restores chains dropped during a deployment.
+  DefaultJobRunner: ActivatorUtilities.CreateInstance in the job's scope, sync Perform runs via Task.Run, async awaited,
+    explicit TimeoutMs enforced (abandoned after timeout + 1 s, counts as failed), job disposed afterwards (IDisposable/IAsyncDisposable).
 ```
 
-Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver`, `IBrokerTransaction` (`IMessageBroker.cs`),
-`IJobPublisher`, `IJobRunner`, `IJobSerializer`, `IJobTypeProvider`, `IWorkerCoordinator`, `MassiveJobsSettings`.
+Periodic jobs (`JobsBuilder.WithPeriodicJob`, `PeriodicJobDefinition`, `PeriodicSchedule`, `PeriodicJobRegistry`): defined in
+code, like XactJobs' `WithPeriodicJob`. Run times depend only on the schedule (cron in a time zone, UTC by default; intervals
+aligned to the Unix epoch), so every app computes the same ones and copies of a run have the same time. The version is a hash
+of the job, its serialized arguments, the schedule and the timeout. There's no runtime publish or cancel of periodic jobs:
+removing a definition stops the job (its pending run is dropped when it comes due). A run that arrives late runs once; the
+runs missed meanwhile are skipped.
 
-Queue names come from `MassiveJobsSettings` templates (`{prefix}massivejobs.immediate.00`, …). RabbitMQ uses one
-direct exchange `{prefix}massivejobs.direct` with routing key = queue name. Periodic queues use single-active-consumer
-so only one process holds the periodic jobs.
+RabbitMQ topology: one direct exchange `{prefix}massivejobs.direct`, routing key = queue name. All queues are quorum queues:
+immediate/long-running/periodic with `x-dead-letter-exchange` + `x-dead-letter-routing-key` = failed queue,
+`x-dead-letter-strategy = at-least-once`, `x-overflow = reject-publish`, optional `x-max-length` (a message over the quorum
+delivery limit, 20, goes to the failed queue instead of being dropped); the periodic queue `{prefix}massivejobs.periodic`
+adds `x-single-active-consumer`. There is one periodic queue on purpose: every copy of a run must reach the same consumer
+(it was sharded by a hash of the id, and apps with different shard counts ran every run twice).
+
+Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`),
+`ReceiverOptions` (`IMessageBroker.cs`), `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `IJobTypeProvider`, `IWorkerCoordinator`,
+`MassiveJobsSettings`, `PeriodicJobDefinition`, `PeriodicSchedule`. Worker, coordinator, `AckBatcher`, `PeriodicJobRegistry` and
+`WorkerType` are internal.
 
 ## Rules for changes
 
-1. **Wire compatibility is a hard constraint.** Messages already sitting in users' queues were produced by 0.4x.
-   Don't change the JSON envelope property names (`J, A, At, R, E, T, G, P`), the `PeriodicRunInfo` property names,
-   the `SimpleBinarySerializer` byte layout, the type-tag format (`FullName, AssemblyName`), or queue and exchange names
-   without a versioned migration path and a golden-bytes test proving old messages still deserialize.
+1. **1.0 breaks freely; don't add compatibility work for 0.4x installs** (existing queues, queue arguments, migrations,
+   rolling deploys from 0.4x). Maintainer decision 2026-12-02. The JSON envelope (`J, A, At, R, E, T, G, P`, `PeriodicRunInfo`
+   property names and order, type tags `FullName, AssemblyName`) is unchanged anyway: `MassiveJobs.Core.Tests/WireFormat/`
+   holds golden messages from 0.45.1 and `WireFormatTests` checks they deserialize and re-serialize to identical bytes.
+   Change the envelope only on purpose, then add fixtures for the new format. The custom binary serializer was removed.
 2. **Public API is shipped on NuGet.** Treat every `public`/`protected` member as API. Breaking changes are allowed only
-   where the plan says so, and they must be listed in the changelog. Note the existing typo `WorkerType.Immedate` is public.
+   where the plan says so, and they must be listed in the changelog.
 3. **Tests first for bug fixes.** Reproduce with a failing test (use the in-memory broker where possible), then fix.
 4. **No new `Thread.Sleep`-based timing in tests or library code.** Prefer `TimeProvider` (see plan Phase 4).
-5. **Don't add sync-over-async.** The existing `GetAwaiter().GetResult()` / `Task.WaitAll` spots are known debt (see plan).
+5. **Don't add sync-over-async.** The only allowed spots are the documented sync wrappers (`IJobPublisher.Publish`,
+   `IWorkerCoordinator.StartJobWorkers/StopJobWorkers`, `JobBatch.Do`, sync `Dispose` of the RabbitMQ broker). Every `await` in
+   library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the four library projects, so a missing one is a
+   build warning (an error in CI).
 6. **Logging:** use message templates (`LogError(ex, "Failed running job {JobType}", …)`), not string interpolation.
 7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` (+ polyfills for .NET Framework).
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
@@ -142,14 +197,22 @@ so only one process holds the periodic jobs.
 
 ## Known hazards (read before touching these areas)
 
-Details and fixes are in the plan, section "Defects found". Short version:
+Details are in the plan, section "Defects found". Fixed in Phase 2/3: C1–C4, H1–H4, M1, M2, M4, M9, L3, L4. Still open:
 
-- `WorkerScheduled` relies on holding broker messages unacked for as long as the job is scheduled. Modern RabbitMQ
-  (`consumer_timeout`, 30 min by default) closes such channels, and the receiver doesn't watch channel shutdown, so workers silently stop.
-- A single undeserializable or unknown-type message makes **all** workers restart in a loop (poison message).
-- `ModelPool` puts closed RabbitMQ channels back into the pool, so publishing can fail permanently until restart.
-- `MassiveJobsMediator` is a process-wide static. Multiple hosts in one process (tests, `WebApplicationFactory`) share the first one.
-- `JobBatch` uses `ThreadLocal`: nested `JobBatch.Do` throws `NullReferenceException`, and batches don't flow across `await`.
-- Job timeouts are cooperative only. Sync `Job<T>.Perform` is never interrupted.
-- `DefaultTypeProvider` resolves arbitrary CLR types named in messages (`Type.GetType`). Anyone who can publish to the broker
-  can invoke any loaded type with a matching `Perform` method.
+- `DefaultTypeProvider` resolves arbitrary CLR types named in messages (`Type.GetType`, H5). Anyone who can publish to the
+  broker can invoke any loaded type with a matching `Perform` method. The job registry is Phase 4.
+- Timeouts are enforced only for jobs published **with** an explicit timeout; the default 5 s timeout is cooperative only.
+  An abandoned job's task keeps running until it observes cancellation.
+- Delayed delivery needs **quorum queues on RabbitMQ 4.4+**. A classic queue, or a quorum queue on an older RabbitMQ, ignores
+  `x-opt-delivery-time` silently and delivers at once; the broker checks the server version at connect and refuses < 4.4.
+- Periodic de-duplication lives in the active periodic consumer's memory (last run time per id). After a failover or worker
+  restart a run can happen twice (at-least-once); the two chains collapse at the next run. It relies on one periodic queue:
+  don't shard it. Copies only collapse if every app computes the same run times: don't make
+  run times depend on when an app started.
+- During a deployment an app with the old definition drops the new version's runs and the other way round; the seeders
+  (every `PeriodicSeedInterval`) restore the chain once one version is left, so up to a minute of runs can be skipped.
+- Batched acks: a finished job is acknowledged up to 100 ms (or half a batch) later. If the app dies in between, it runs again.
+  Never ack with `multiple` outside `AckBatcher`'s lock.
+- The in-memory receiver uses a dedicated thread on purpose: with a thread-pool pump, a burst of sync publishes from
+  pool threads fills the queue before it can be drained (`TestPublishParallel`).
+- Tests use real time and the static mediator, so the test assemblies run sequentially. Phase 5 moves them to `FakeTimeProvider`.

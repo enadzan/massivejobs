@@ -1,0 +1,38 @@
+[
+  {
+    "Case": "immediate",
+    "Serializer": "json",
+    "TypeTag": "MassiveJobs.Core.Tests.WireFormat.GoldenArgs, MassiveJobs.Core.Tests",
+    "Body": "eyJKIjoiTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cy5XaXJlRm9ybWF0LkdvbGRlbkpvYiwgTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cyIsIkEiOnsiSWQiOjQyLCJOYW1lIjoiZ29sZGVuIFx1MDE2MVx1MDEwRFx1MDE3RSIsIldoZW4iOiIyMDIxLTA3LTExVDEwOjIwOjMwWiIsIkZsYWciOnRydWUsIkJpZyI6MTIzNDU2Nzg5MDEyMywiUmF0aW8iOjAuMjV9fQ=="
+  },
+  {
+    "Case": "scheduled-with-timeout",
+    "Serializer": "json",
+    "TypeTag": "MassiveJobs.Core.Tests.WireFormat.GoldenArgs, MassiveJobs.Core.Tests",
+    "Body": "eyJKIjoiTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cy5XaXJlRm9ybWF0LkdvbGRlbkpvYiwgTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cyIsIkEiOnsiSWQiOjQyLCJOYW1lIjoiZ29sZGVuIFx1MDE2MVx1MDEwRFx1MDE3RSIsIldoZW4iOiIyMDIxLTA3LTExVDEwOjIwOjMwWiIsIkZsYWciOnRydWUsIkJpZyI6MTIzNDU2Nzg5MDEyMywiUmF0aW8iOjAuMjV9LCJBdCI6IjIwMjEtMDctMTJUMDg6MDA6MDBaIiwiVCI6MTUwMDB9"
+  },
+  {
+    "Case": "retry",
+    "Serializer": "json",
+    "TypeTag": "MassiveJobs.Core.Tests.WireFormat.GoldenArgs, MassiveJobs.Core.Tests",
+    "Body": "eyJKIjoiTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cy5XaXJlRm9ybWF0LkdvbGRlbkpvYiwgTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cyIsIkEiOnsiSWQiOjQyLCJOYW1lIjoiZ29sZGVuIFx1MDE2MVx1MDEwRFx1MDE3RSIsIldoZW4iOiIyMDIxLTA3LTExVDEwOjIwOjMwWiIsIkZsYWciOnRydWUsIkJpZyI6MTIzNDU2Nzg5MDEyMywiUmF0aW8iOjAuMjV9LCJBdCI6IjIwMjEtMDctMTJUMDg6MDA6MDBaIiwiUiI6MywiRSI6IlN5c3RlbS5JbnZhbGlkT3BlcmF0aW9uRXhjZXB0aW9uOiBib29tIn0="
+  },
+  {
+    "Case": "void-args",
+    "Serializer": "json",
+    "TypeTag": "MassiveJobs.Core.VoidArgs, MassiveJobs.Core",
+    "Body": "eyJKIjoiTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cy5XaXJlRm9ybWF0LkdvbGRlblZvaWRKb2IsIE1hc3NpdmVKb2JzLkNvcmUuVGVzdHMifQ=="
+  },
+  {
+    "Case": "periodic-seconds",
+    "Serializer": "json",
+    "TypeTag": "MassiveJobs.Core.Tests.WireFormat.GoldenArgs, MassiveJobs.Core.Tests",
+    "Body": "eyJKIjoiTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cy5XaXJlRm9ybWF0LkdvbGRlbkpvYiwgTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cyIsIkEiOnsiSWQiOjQyLCJOYW1lIjoiZ29sZGVuIFx1MDE2MVx1MDEwRFx1MDE3RSIsIldoZW4iOiIyMDIxLTA3LTExVDEwOjIwOjMwWiIsIkZsYWciOnRydWUsIkJpZyI6MTIzNDU2Nzg5MDEyMywiUmF0aW8iOjAuMjV9LCJBdCI6IjIwMjEtMDctMTJUMDg6MDA6MDBaIiwiRyI6Imdyb3VwLXNlY29uZHMiLCJQIjp7IlJlcGVhdFNlY29uZHMiOjMwLCJFbmRBdFV0YyI6IjIwMjItMDEtMDFUMDA6MDA6MDBaIiwiTGFzdFJ1blRpbWVVdGMiOiIyMDIxLTA3LTEyVDA4OjAwOjAwWiIsIk5leHRSdW5UaW1lIjoiMjAyMS0wNy0xMlQwODowMDozMFoifX0="
+  },
+  {
+    "Case": "periodic-cron",
+    "Serializer": "json",
+    "TypeTag": "MassiveJobs.Core.VoidArgs, MassiveJobs.Core",
+    "Body": "eyJKIjoiTWFzc2l2ZUpvYnMuQ29yZS5UZXN0cy5XaXJlRm9ybWF0LkdvbGRlblZvaWRKb2IsIE1hc3NpdmVKb2JzLkNvcmUuVGVzdHMiLCJBdCI6IjIwMjEtMDctMTJUMDg6MDA6MDBaIiwiRyI6Imdyb3VwLWNyb24iLCJQIjp7IlJlcGVhdFNlY29uZHMiOjAsIk5leHRSdW5UaW1lIjoiMjAyMS0wNy0xMlQwODowMDowMFoiLCJDcm9uRXhwIjoiMCAwLzUgKiA/ICogKiIsIlR6SWQiOiJFdXJvcGUvU2FyYWpldm8ifX0="
+  }
+]

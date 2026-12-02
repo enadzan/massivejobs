@@ -1,72 +1,104 @@
-﻿using Microsoft.Extensions.DependencyInjection;
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 
 namespace MassiveJobs.Core
 {
-    public delegate void MessageConsumerDisconnected(IMessageConsumer sender);
-    public delegate void MessageReceivedHandler(IMessageReceiver sender, RawMessage message);
-
+    /// <summary>
+    /// A message as the broker carries it: the serialized job plus the args type tag.
+    /// </summary>
     public class RawMessage
     {
         public string TypeTag;
         public byte[] Body;
         public bool IsPersistent;
+
+        /// <summary>
+        /// When the broker should make the message available to consumers. Null (or a past time) delivers it at once.
+        /// Used when publishing; on RabbitMQ it's the quorum queues' <c>x-opt-delivery-time</c>.
+        /// </summary>
+        public DateTime? DeliverAtUtc;
+
+        /// <summary>
+        /// Broker-assigned tag of a received message, used to acknowledge it. Unused when publishing.
+        /// </summary>
         public ulong DeliveryTag;
-    }
-
-    public interface IMessagePublisher: IDisposable
-    {
-        void Publish(string routingKey, IEnumerable<RawMessage> messages, TimeSpan timeout);
-    }
-
-    public interface IMessageConsumer: IDisposable
-    {
-        event MessageConsumerDisconnected Disconnected;
-        
-        void Connect();
-
-        IMessageReceiver CreateReceiver(string queueName);
-    }
-
-    public interface IMessageReceiver: IDisposable
-    {
-        event MessageReceivedHandler MessageReceived;
-
-        void Start();
 
         /// <summary>
-        /// Implementations can choose to acknowledge the entire batch OR each message in the batch.
-        /// Acknowledging each message in the batch allows to do the acknowledgment in the same scope used for message processing.
-        /// In other words implement <see cref="AckBatchProcessed(ulong)"/> or <see cref="AckBatchMessageProcessed(IJobServiceScope, ulong)"/>.
-        /// No need to implement both. However, <see cref="AckMessageProcessed(IJobServiceScope, ulong)"/> always has to be implemented.
+        /// Optional broker message headers. Null when there are none.
         /// </summary>
-        /// <param name="lastDeliveryTag"></param>
-        void AckBatchProcessed(ulong lastDeliveryTag);
-
-        /// <summary>
-        /// Implementations can choose to acknowledge the entire batch OR each message in the batch.
-        /// Acknowledging each message in the batch allows to do the acknowledgment in the same scope used for message processing.
-        /// In other words implement <see cref="AckBatchProcessed(ulong)"/> or <see cref="AckBatchMessageProcessed(IJobServiceScope, ulong)"/>.
-        /// No need to implement both. However, <see cref="AckMessageProcessed(IJobServiceScope, ulong)"/> always has to be implemented.
-        /// </summary>
-        /// <param name="scope">Service scope in which a message from a batch is processed.</param>
-        /// <param name="deliveryTag">Message delivery tag</param>
-        void AckBatchMessageProcessed(IServiceScope scope, ulong deliveryTag);
-
-        /// <summary>
-        /// This must me implemented to confirm the processing of a single message.
-        /// </summary>
-        /// <param name="scope"></param>
-        /// <param name="deliveryTag"></param>
-        void AckMessageProcessed(IServiceScope scope, ulong deliveryTag);
-
-        IBrokerTransaction BeginTransaction(IServiceScope scope);
+        public IDictionary<string, object> Headers;
     }
 
-    public interface IBrokerTransaction: IDisposable
+    /// <summary>
+    /// Publishes messages to the broker. Implementations are singletons and must be thread-safe.
+    /// </summary>
+    public interface IMessagePublisher : IDisposable
     {
-        void Commit();
-        void Rollback();
+        /// <summary>
+        /// Publishes messages to the queue identified by <paramref name="routingKey"/>. Completes when the broker
+        /// has accepted (confirmed) all of them, and throws if it didn't. A message with
+        /// <see cref="RawMessage.DeliverAtUtc"/> in the future is stored at once and delivered at that time.
+        /// </summary>
+        Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
+    /// Creates receivers for queues. Implementations are singletons and must be thread-safe.
+    /// </summary>
+    public interface IMessageConsumer : IDisposable
+    {
+        /// <summary>
+        /// Connects to the broker (if not connected) and declares the topology.
+        /// </summary>
+        Task ConnectAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Starts consuming a queue. The returned receiver is already delivering messages.
+        /// </summary>
+        Task<IMessageReceiver> CreateReceiverAsync(string queueName, ReceiverOptions options, CancellationToken cancellationToken = default);
+    }
+
+    public class ReceiverOptions
+    {
+        /// <summary>
+        /// Maximum number of unacknowledged messages the broker delivers to this receiver. 0 means unlimited.
+        /// </summary>
+        public ushort PrefetchCount { get; set; }
+    }
+
+    /// <summary>
+    /// Consumes one queue. Each received message must be acknowledged or rejected exactly once.
+    /// Messages that are neither when the receiver is disposed are redelivered.
+    /// </summary>
+    public interface IMessageReceiver : IAsyncDisposable
+    {
+        /// <summary>
+        /// Received messages, in delivery tag order. The channel completes normally when the receiver is disposed, and
+        /// completes with an exception when the receiver is lost (connection or channel closed, consumer cancelled by
+        /// the broker). The worker then disposes the receiver and creates a new one.
+        /// </summary>
+        ChannelReader<RawMessage> Messages { get; }
+
+        /// <summary>
+        /// Acknowledges one message, or with <paramref name="multiple"/> every unsettled message of this receiver up to
+        /// and including <paramref name="deliveryTag"/>.
+        /// </summary>
+        Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default);
+
+        Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
+    /// Thrown through <see cref="IMessageReceiver.Messages"/> when a receiver stops delivering.
+    /// </summary>
+    public class ReceiverLostException : Exception
+    {
+        public ReceiverLostException(string message, Exception innerException = null)
+            : base(message, innerException)
+        {
+        }
     }
 }

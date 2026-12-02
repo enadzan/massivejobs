@@ -1,123 +1,89 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace MassiveJobs.Core
 {
+    /// <summary>
+    /// Convenience overloads on <see cref="IJobPublisher"/>. Every sync method has an async counterpart;
+    /// prefer the async ones (the sync ones block until the broker has accepted the jobs).
+    /// </summary>
     public static class JobPublisherExtensions
     {
+        // Immediate or scheduled jobs with arguments
+
         public static void Publish<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, DateTime? runAtUtc = null, int? jobTimeoutMs = null)
-        {
-            publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, runAtUtc, null, jobTimeoutMs) });
-        }
+            => publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, runAtUtc, null, jobTimeoutMs) });
 
-        public static void PublishPeriodic<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, string groupKey, int repeatSeconds, 
-            DateTime? runAtUtc = null, DateTime? endAtUtc = null, int? jobTimeoutMs = null)
-        {
-            var periodicRunInfo = new PeriodicRunInfo
-            {
-                RepeatSeconds = repeatSeconds,
-                NextRunTime = runAtUtc ?? DateTime.UtcNow.AddSeconds(repeatSeconds),
-                EndAtUtc = endAtUtc
-            };
-
-            publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, periodicRunInfo.NextRunTime, groupKey, jobTimeoutMs, periodicRunInfo) });
-        }
-
-        public static void PublishPeriodic<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, string groupKey, string cronExpression, 
-            TimeZoneInfo timeZoneInfo = null, DateTime? runAtUtc = null, DateTime? endAtUtc = null, int? jobTimeoutMs = null)
-        {
-            if (!Cron.CronSequenceGenerator.IsValidExpression(cronExpression))
-            {
-                throw new ArgumentException($"Invalid cron expression ('{cronExpression}')", nameof(cronExpression));
-            }
-
-            var periodicRunInfo = new PeriodicRunInfo
-            {
-                NextRunTime = runAtUtc ?? DateTime.UtcNow,
-                EndAtUtc = endAtUtc,
-                CronExp = cronExpression,
-                TzId = timeZoneInfo?.Id
-            };
-
-            publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, periodicRunInfo.NextRunTime, groupKey, jobTimeoutMs, periodicRunInfo) });
-        }
-
-        public static void CancelPeriodic<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, string groupKey)
-        {
-            var periodicRunInfo = new PeriodicRunInfo
-            {
-                NextRunTime = DateTime.MinValue,
-                LastRunTimeUtc = DateTime.MinValue, //important to replace existing job
-            };
-
-            publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, periodicRunInfo.NextRunTime, groupKey, null, periodicRunInfo) });
-        }
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, DateTime? runAtUtc = null, int? jobTimeoutMs = null,
+            CancellationToken cancellationToken = default)
+            => publisher.PublishAsync(new[] { JobInfo.For<TJob, TArgs>(jobArgs, runAtUtc, null, jobTimeoutMs) }, cancellationToken);
 
         public static void Publish<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, TimeSpan runIn, int? jobTimeoutMs = null)
-        {
-            publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) });
-        }
+            => publisher.Publish(new[] { JobInfo.For<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) });
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, TimeSpan runIn, int? jobTimeoutMs = null,
+            CancellationToken cancellationToken = default)
+            => publisher.PublishAsync(new[] { JobInfo.For<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) }, cancellationToken);
+
+        public static void Publish<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, DateTime? runAtUtc = null, int? jobTimeoutMs = null)
+            => publisher.Publish(ForEach<TJob, TArgs>(jobArgs, runAtUtc, jobTimeoutMs));
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, DateTime? runAtUtc = null, int? jobTimeoutMs = null,
+            CancellationToken cancellationToken = default)
+            => publisher.PublishAsync(ForEach<TJob, TArgs>(jobArgs, runAtUtc, jobTimeoutMs), cancellationToken);
 
         public static void Publish<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, TimeSpan runIn, int? jobTimeoutMs = null)
-        {
-            publisher.Publish<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), jobTimeoutMs);
-        }
+            => publisher.Publish<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), jobTimeoutMs);
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, TimeSpan runIn, int? jobTimeoutMs = null,
+            CancellationToken cancellationToken = default)
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, DateTime.UtcNow.Add(runIn), jobTimeoutMs, cancellationToken);
+
+        // Jobs without arguments
 
         public static void Publish<TJob>(this IJobPublisher publisher, DateTime? runAtUtc = null, int? jobTimeoutMs = null)
-        {
-            publisher.Publish(new[] { JobInfo.For<TJob, VoidArgs>(null, runAtUtc, null, jobTimeoutMs) });
-        }
+            => publisher.Publish(new[] { JobInfo.For<TJob, VoidArgs>(null, runAtUtc, null, jobTimeoutMs) });
 
-        public static void PublishPeriodic<TJob>(this IJobPublisher publisher, string groupKey, int repeatSeconds, 
-            DateTime? runAtUtc = null, DateTime? endAtUtc = null, int? jobTimeoutMs = null)
-        {
-            PublishPeriodic<TJob, VoidArgs>(publisher, null, groupKey, repeatSeconds, runAtUtc, endAtUtc, jobTimeoutMs);
-        }
-
-        public static void PublishPeriodic<TJob>(this IJobPublisher publisher, string groupKey, string cronExpression, 
-            TimeZoneInfo timeZoneInfo = null, DateTime? runAtUtc = null, DateTime? endAtUtc = null, int? jobTimeoutMs = null)
-        {
-            PublishPeriodic<TJob, VoidArgs>(publisher, null, groupKey, cronExpression, timeZoneInfo, runAtUtc, endAtUtc, jobTimeoutMs);
-        }
-
-        public static void CancelPeriodic<TJob>(this IJobPublisher publisher, string groupKey)
-        {
-            CancelPeriodic<TJob, VoidArgs>(publisher, null, groupKey);
-        }
+        public static Task PublishAsync<TJob>(this IJobPublisher publisher, DateTime? runAtUtc = null, int? jobTimeoutMs = null,
+            CancellationToken cancellationToken = default)
+            => publisher.PublishAsync(new[] { JobInfo.For<TJob, VoidArgs>(null, runAtUtc, null, jobTimeoutMs) }, cancellationToken);
 
         public static void Publish<TJob>(this IJobPublisher publisher, TimeSpan runIn, int? jobTimeoutMs = null)
-        {
-            publisher.Publish(new[] { JobInfo.For<TJob, VoidArgs>(null, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) });
-        }
+            => publisher.Publish(new[] { JobInfo.For<TJob, VoidArgs>(null, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) });
 
-        public static void Publish<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, DateTime? runAtUtc = null, int? jobTimeoutMs = null, 
-            PeriodicRunInfo periodicRunInfo = null)
-        {
-            var jobs = new List<JobInfo>();
-
-            foreach (var jobArg in jobArgs)
-            {
-                jobs.Add(JobInfo.For<TJob, TArgs>(jobArg, runAtUtc, null, jobTimeoutMs, periodicRunInfo));
-            }
-
-            publisher.Publish(jobs);
-        }
+        public static Task PublishAsync<TJob>(this IJobPublisher publisher, TimeSpan runIn, int? jobTimeoutMs = null,
+            CancellationToken cancellationToken = default)
+            => publisher.PublishAsync(new[] { JobInfo.For<TJob, VoidArgs>(null, DateTime.UtcNow.Add(runIn), null, jobTimeoutMs) }, cancellationToken);
 
         public static void Publish(this IJobPublisher publisher, JobInfo jobInfo)
-        {
-            publisher.Publish(new[] { jobInfo });
-        }
+            => publisher.Publish(new[] { jobInfo });
 
-        public static void RescheduleJob(this IJobPublisher publisher, JobInfo jobInfo, Exception ex)
+        public static Task PublishAsync(this IJobPublisher publisher, JobInfo jobInfo, CancellationToken cancellationToken = default)
+            => publisher.PublishAsync(new[] { jobInfo }, cancellationToken);
+
+        // Retries
+
+        /// <summary>
+        /// Publishes a failed job for a retry (Sidekiq-style backoff, delayed by the broker), or to the failed queue after
+        /// <see cref="DefaultJobPublisher.MaxRetries"/> attempts. A run message of a periodic job isn't retried (the job a
+        /// run publishes is an ordinary job, and is).
+        /// </summary>
+        public static Task RescheduleJobAsync(this IJobPublisher publisher, JobInfo jobInfo, Exception ex, CancellationToken cancellationToken = default)
         {
-            if (jobInfo.PeriodicRunInfo != null) return; // periodic jobs must not be rescheduled
+            if (jobInfo.PeriodicRunInfo != null) return Task.CompletedTask;
 
             jobInfo.HasErrors = true;
             jobInfo.RunAtUtc = RetryTimeGenerator.GetNextRetryTime(jobInfo.Retries ?? 0);
             jobInfo.Err = ex.GetSummary();
             jobInfo.Retries = jobInfo.Retries.HasValue ? jobInfo.Retries.Value + 1 : 1;
 
-            publisher.Publish(jobInfo);
+            return publisher.PublishAsync(new[] { jobInfo }, cancellationToken);
         }
+
+        private static List<JobInfo> ForEach<TJob, TArgs>(IEnumerable<TArgs> jobArgs, DateTime? runAtUtc, int? jobTimeoutMs)
+            => jobArgs.Select(a => JobInfo.For<TJob, TArgs>(a, runAtUtc, null, jobTimeoutMs)).ToList();
     }
 }

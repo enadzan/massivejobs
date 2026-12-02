@@ -2,14 +2,22 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace MassiveJobs.Core.Memory
 {
-    public class InMemoryMessages: IDisposable
+    /// <summary>
+    /// The queues of the in-memory broker. Single process only; used by tests and simple apps.
+    /// </summary>
+    public class InMemoryMessages : IDisposable
     {
-        private ulong _lastDeliveryTag;
-
         private readonly Dictionary<string, InMemoryQueue> _queues = new Dictionary<string, InMemoryQueue>();
+        private readonly CancellationTokenSource _disposedSource = new CancellationTokenSource();
+
+        // Like RabbitMQ: a message keeps its place in the queue when it's requeued, but each delivery gets a new tag. A
+        // redelivered message must not reuse its old tag: a receiver's multiple ack would cover it before it was read.
+        private ulong _lastPosition;
+        private ulong _lastDeliveryTag;
 
         internal void EnsureQueues(MassiveJobsSettings settings)
         {
@@ -20,128 +28,198 @@ namespace MassiveJobs.Core.Memory
                     EnsureQueue(string.Format(settings.ImmediateQueueNameTemplate, i));
                 }
 
-                for (var i = 0; i < settings.ScheduledWorkersCount; i++)
-                {
-                    EnsureQueue(string.Format(settings.ScheduledQueueNameTemplate, i));
-                }
-
-                for (var i = 0; i < settings.PeriodicWorkersCount; i++)
-                {
-                    EnsureQueue(string.Format(settings.PeriodicQueueNameTemplate, i));
-                }
+                EnsureQueue(settings.PeriodicQueueName);
 
                 for (var i = 0; i < settings.LongRunningWorkersCount; i++)
                 {
                     EnsureQueue(string.Format(settings.LongRunningQueueNameTemplate, i));
                 }
 
-                EnsureQueue(settings.ErrorQueueName);
                 EnsureQueue(settings.FailedQueueName);
             }
         }
 
+        /// <summary>
+        /// Adds a copy of <paramref name="rawMessage"/> to a queue: at once, or at its <see cref="RawMessage.DeliverAtUtc"/>.
+        /// A delayed message counts as a message of the queue in <see cref="GetCount(string)"/> and toward its length limit.
+        /// </summary>
         public void EnqueueMessage(string routingKey, RawMessage rawMessage, int maxQueueLength)
         {
             lock (_queues)
             {
-                if (!_queues.TryGetValue(routingKey, out var queue)) throw new Exception($"Unroutable message (routingKey={routingKey})");
-                if (maxQueueLength > 0 && queue.MessagesReady.Count >= maxQueueLength) throw new Exception($"Queue {routingKey} is full!");
+                var queue = GetQueue(routingKey);
+                if (maxQueueLength > 0 && queue.Ready.Count + queue.Delayed >= maxQueueLength) throw new InvalidOperationException($"Queue {routingKey} is full!");
 
-                rawMessage.DeliveryTag = ++_lastDeliveryTag;
+                var delay = rawMessage.DeliverAtUtc.HasValue ? rawMessage.DeliverAtUtc.Value - DateTime.UtcNow : TimeSpan.Zero;
+                if (delay > TimeSpan.Zero)
+                {
+                    queue.Delayed++;
+                    var delayed = new RawMessage
+                    {
+                        TypeTag = rawMessage.TypeTag,
+                        Body = rawMessage.Body,
+                        IsPersistent = rawMessage.IsPersistent,
+                        Headers = rawMessage.Headers != null ? new Dictionary<string, object>(rawMessage.Headers) : null
+                    };
 
-                queue.MessagesReady.Add(rawMessage.DeliveryTag, rawMessage);
-                queue.MessageReceivedEvent.Set();
+                    _ = DeliverLaterAsync(routingKey, delayed, delay);
+                    return;
+                }
+
+                AddReady(queue, rawMessage);
             }
         }
 
-        public bool GetMessages(string queueName, out List<RawMessage> batch)
+        private async Task DeliverLaterAsync(string routingKey, RawMessage message, TimeSpan delay)
         {
-            batch = null;
-            AutoResetEvent waitSignal;
-
-            lock (_queues)
+            try
             {
-                if (!_queues.TryGetValue(queueName, out var queue)) throw new Exception($"Unknown queue ({queueName})");
-
-                waitSignal = queue.MessageReceivedEvent;
-
-                if (queue.MessagesReady.Count > 0)
+                // Task.Delay takes at most about 24 days at once
+                var maxStep = TimeSpan.FromDays(1);
+                while (delay > TimeSpan.Zero)
                 {
-                    waitSignal.Set();
+                    var step = delay < maxStep ? delay : maxStep;
+                    await Task.Delay(step, _disposedSource.Token).ConfigureAwait(false);
+                    delay -= step;
                 }
             }
-
-            if (!waitSignal.WaitOne(100))
+            catch (OperationCanceledException)
             {
-                return false;
+                return;
             }
 
             lock (_queues)
             {
-                if (!_queues.TryGetValue(queueName, out var queue)) return false;
-
-                batch = new List<RawMessage>();
-
-                while (queue.MessagesReady.Count > 0)
-                {
-                    var kvp = queue.MessagesReady.First();
-
-                    batch.Add(kvp.Value);
-
-                    queue.MessagesUnacknowledged.Add(kvp.Key, kvp.Value);
-                    queue.MessagesReady.Remove(kvp.Key);
-                }
+                if (!_queues.TryGetValue(routingKey, out var queue)) return;
+                queue.Delayed--;
+                AddReady(queue, message);
             }
-
-            return true;
         }
 
+        // Called with the lock held.
+        private void AddReady(InMemoryQueue queue, RawMessage rawMessage)
+        {
+            var copy = new RawMessage
+            {
+                TypeTag = rawMessage.TypeTag,
+                Body = rawMessage.Body,
+                IsPersistent = rawMessage.IsPersistent,
+                Headers = rawMessage.Headers != null ? new Dictionary<string, object>(rawMessage.Headers) : null,
+            };
+
+            queue.Ready.Add(++_lastPosition, copy);
+            queue.Signal();
+        }
+
+        /// <summary>
+        /// Ready, unacknowledged and delayed messages of a queue.
+        /// </summary>
         public int GetCount(string queueName)
         {
             lock (_queues)
             {
-                if (!_queues.TryGetValue(queueName, out var queue)) throw new Exception($"Unknown queue ({queueName})");
-                return queue.MessagesReady.Count + queue.MessagesUnacknowledged.Count;
+                return GetQueue(queueName).Count;
             }
         }
 
+        /// <summary>
+        /// Ready, unacknowledged and delayed messages of all queues.
+        /// </summary>
         public int GetCount()
         {
             lock (_queues)
             {
-                return _queues.Values.Sum(q => q.MessagesReady.Count + q.MessagesUnacknowledged.Count);
+                return _queues.Values.Sum(q => q.Count);
             }
         }
 
-        public void RemoveMessage(string queueName, ulong deliveryTag)
+        internal List<RawMessage> Take(string queueName, int maxCount)
         {
+            var batch = new List<RawMessage>();
+
             lock (_queues)
             {
-                if (!_queues.TryGetValue(queueName, out var queue)) throw new Exception($"Unknown queue ({queueName})");
+                var queue = GetQueue(queueName);
 
-                queue.MessagesUnacknowledged.Remove(deliveryTag);
-            }
-        }
-
-        public void MoveUnackToReady(string queueName)
-        {
-            lock (_queues)
-            {
-                if (!_queues.TryGetValue(queueName, out var queue)) throw new Exception($"Unknown queue ({queueName})");
-
-                while (queue.MessagesUnacknowledged.Count > 0)
+                while (batch.Count < maxCount && queue.Ready.Count > 0)
                 {
-                    var kvp = queue.MessagesUnacknowledged.First();
+                    var kvp = queue.Ready.First();
+                    queue.Ready.Remove(kvp.Key);
 
-                    queue.MessagesReady.Add(kvp.Key, kvp.Value);
-                    queue.MessagesUnacknowledged.Remove(kvp.Key);
+                    var delivery = new RawMessage
+                    {
+                        TypeTag = kvp.Value.TypeTag,
+                        Body = kvp.Value.Body,
+                        IsPersistent = kvp.Value.IsPersistent,
+                        Headers = kvp.Value.Headers,
+                        DeliveryTag = ++_lastDeliveryTag
+                    };
+
+                    queue.Unacknowledged.Add(delivery.DeliveryTag, (kvp.Key, kvp.Value));
+                    batch.Add(delivery);
                 }
             }
+
+            return batch;
+        }
+
+        /// <summary>
+        /// Completes when the queue may have ready messages.
+        /// </summary>
+        internal Task WaitForMessagesAsync(string queueName)
+        {
+            lock (_queues)
+            {
+                var queue = GetQueue(queueName);
+                return queue.Ready.Count > 0 ? Task.CompletedTask : queue.NextSignal;
+            }
+        }
+
+        internal void Ack(string queueName, IEnumerable<ulong> deliveryTags)
+        {
+            lock (_queues)
+            {
+                if (!_queues.TryGetValue(queueName, out var queue)) return;
+                foreach (var tag in deliveryTags) queue.Unacknowledged.Remove(tag);
+            }
+        }
+
+        internal void Requeue(string queueName, IEnumerable<ulong> deliveryTags)
+        {
+            lock (_queues)
+            {
+                if (!_queues.TryGetValue(queueName, out var queue)) return;
+
+                foreach (var tag in deliveryTags)
+                {
+                    if (queue.Unacknowledged.TryGetValue(tag, out var unacknowledged))
+                    {
+                        queue.Unacknowledged.Remove(tag);
+                        queue.Ready.Add(unacknowledged.Position, unacknowledged.Message);
+                    }
+                }
+
+                queue.Signal();
+            }
+        }
+
+        internal void EnsureQueueExists(string queueName)
+        {
+            lock (_queues)
+            {
+                GetQueue(queueName);
+            }
+        }
+
+        private InMemoryQueue GetQueue(string queueName)
+        {
+            if (!_queues.TryGetValue(queueName, out var queue)) throw new InvalidOperationException($"Unknown queue ({queueName})");
+            return queue;
         }
 
         private void EnsureQueue(string queueName)
         {
-            if (!_queues.TryGetValue(queueName, out _))
+            if (!_queues.ContainsKey(queueName))
             {
                 _queues.Add(queueName, new InMemoryQueue());
             }
@@ -149,36 +227,44 @@ namespace MassiveJobs.Core.Memory
 
         public void Dispose()
         {
-            lock (_queues) 
+            _disposedSource.Cancel();
+
+            lock (_queues)
             {
-                foreach (var kvp in _queues)
+                foreach (var queue in _queues.Values)
                 {
-                    kvp.Value.Dispose();
+                    queue.Signal();
                 }
 
                 _queues.Clear();
             }
         }
 
-        private class InMemoryQueue: IDisposable
+        private class InMemoryQueue
         {
-            public Dictionary<ulong, RawMessage> MessagesReady { get; }
+            private TaskCompletionSource<bool> _signal = NewSignal();
 
-            public Dictionary<ulong, RawMessage> MessagesUnacknowledged { get; }
+            // By position in the queue, so requeued messages go back to their original position.
+            public SortedDictionary<ulong, RawMessage> Ready { get; } = new SortedDictionary<ulong, RawMessage>();
 
-            public AutoResetEvent MessageReceivedEvent { get; }
+            // By delivery tag.
+            public Dictionary<ulong, (ulong Position, RawMessage Message)> Unacknowledged { get; } = new Dictionary<ulong, (ulong, RawMessage)>();
 
-            public InMemoryQueue()
+            public int Delayed { get; set; }
+
+            public int Count => Ready.Count + Unacknowledged.Count + Delayed;
+
+            public Task NextSignal => _signal.Task;
+
+            public void Signal()
             {
-                MessagesReady = new Dictionary<ulong, RawMessage>();
-                MessagesUnacknowledged = new Dictionary<ulong, RawMessage>();
-                MessageReceivedEvent = new AutoResetEvent(false);
+                var signal = _signal;
+                _signal = NewSignal();
+                signal.TrySetResult(true);
             }
 
-            public void Dispose()
-            {
-                MessageReceivedEvent.Dispose();
-            }
+            private static TaskCompletionSource<bool> NewSignal()
+                => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
     }
 }

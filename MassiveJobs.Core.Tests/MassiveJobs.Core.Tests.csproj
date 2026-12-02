@@ -16,6 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Messages produced by published releases; wire-compatibility tests read them. Never edit existing files. -->
+    <None Include="WireFormat\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\MassiveJobs.Core\MassiveJobs.Core.csproj" />
   </ItemGroup>
 

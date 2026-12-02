@@ -1,208 +1,293 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace MassiveJobs.Core
 {
-    public abstract class Worker : BatchProcessor<RawMessage>, IWorker
+    /// <summary>
+    /// Consumes one queue. Owns its receiver: when the receiver is lost (broker disconnect, channel closed, consumer
+    /// cancelled by the broker) or processing fails, the worker disposes it and creates a new one after a backoff.
+    /// Other workers are not affected.
+    /// </summary>
+    internal abstract class Worker
     {
+        /// <summary>Header set on messages moved to the failed queue because they couldn't be deserialized.</summary>
+        public const string ErrorHeader = "massivejobs-error";
+
+        /// <summary>Header with the queue a message was moved from.</summary>
+        public const string OriginalQueueHeader = "massivejobs-original-queue";
+
+        private static readonly TimeSpan[] RestartDelays =
+        {
+            TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60)
+        };
+
+        // A receiver that ran this long without failing resets the backoff.
+        private static readonly TimeSpan HealthyRunTime = TimeSpan.FromSeconds(60);
+
         private readonly IMessageConsumer _messageConsumer;
-        private readonly WorkerType _workerType;
-        private readonly int _maxDegreeOfParalelism;
+        private readonly object _startStopLock = new object();
 
-        protected volatile IMessageReceiver MessageReceiver;
+        private CancellationTokenSource _stopSource;
+        private Task _runTask;
 
+        protected readonly WorkerType WorkerType;
         protected readonly string QueueName;
         protected readonly IServiceProvider ServiceProvider;
         protected readonly MassiveJobsSettings Settings;
+        protected readonly IMessagePublisher MessagePublisher;
+        protected readonly ILogger Logger;
 
         protected Worker(WorkerType workerType, int index, IServiceProvider serviceProvider, ILogger logger)
-            : base(logger)
         {
-            _workerType = workerType;
+            WorkerType = workerType;
             ServiceProvider = serviceProvider;
+            Logger = logger;
 
             _messageConsumer = serviceProvider.GetRequiredService<IMessageConsumer>();
+            MessagePublisher = serviceProvider.GetRequiredService<IMessagePublisher>();
             Settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
 
-            QueueName = GetQueueName(index);
-            BatchSize = GetBatchSize();
-
-            if (_workerType == WorkerType.Immedate || _workerType == WorkerType.LongRunning)
-            {
-                _maxDegreeOfParalelism = Settings.MaxDegreeOfParallelismPerWorker;
-            }
-            else
-            {
-                _maxDegreeOfParalelism = 1;
-            }
+            QueueName = GetQueueName(Settings, workerType, index);
         }
 
-        public override void Dispose()
-        {
-            base.Dispose();
-        }
+        protected abstract ReceiverOptions ReceiverOptions { get; }
 
-        protected virtual string GetQueueName(int index)
+        /// <summary>
+        /// Processes messages until the receiver completes or <paramref name="stoppingToken"/> is cancelled.
+        /// Throwing makes the worker dispose the receiver and restart; unacknowledged messages are redelivered.
+        /// </summary>
+        protected abstract Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken);
+
+        public void Start()
         {
-            string template;
-            switch (_workerType)
+            lock (_startStopLock)
             {
-                case WorkerType.Immedate:
-                    template = Settings.ImmediateQueueNameTemplate;
-                    break;
-                case WorkerType.LongRunning:
-                    template = Settings.LongRunningQueueNameTemplate;
-                    break;
-                case WorkerType.Scheduled:
-                    template = Settings.ScheduledQueueNameTemplate;
-                    break;
-                case WorkerType.Periodic:
-                    template = Settings.PeriodicQueueNameTemplate;
-                    break;
-                case WorkerType.Error:
-                    return Settings.ErrorQueueName;
-                default:
-                    throw new ArgumentOutOfRangeException("workerType");
-            }
+                if (_runTask != null) return;
 
-            return string.Format(template, index);
-        }
-
-        protected virtual int GetBatchSize()
-        {
-            switch (_workerType)
-            {
-                case WorkerType.Immedate:
-                    return Settings.ImmediateWorkersBatchSize;
-                case WorkerType.LongRunning:
-                    return Settings.LongRunningWorkersBatchSize;
-                case WorkerType.Scheduled:
-                case WorkerType.Error:
-                    return Settings.ScheduledWorkersBatchSize;
-                case WorkerType.Periodic:
-                    return Settings.PeriodicWorkersBatchSize;
-                default:
-                    throw new ArgumentOutOfRangeException("workerType");
+                _stopSource = new CancellationTokenSource();
+                var token = _stopSource.Token;
+                _runTask = Task.Run(() => RunAsync(token), CancellationToken.None);
             }
         }
 
-        protected override void OnStart()
+        public async Task StopAsync()
         {
-            base.OnStart();
-            CreateReceiver();
+            Task runTask;
+            CancellationTokenSource stopSource;
+
+            lock (_startStopLock)
+            {
+                runTask = _runTask;
+                stopSource = _stopSource;
+                _runTask = null;
+                _stopSource = null;
+            }
+
+            if (runTask == null) return;
+
+            stopSource.Cancel();
+            try
+            {
+                await runTask.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Worker {QueueName} failed while stopping", QueueName);
+            }
+            finally
+            {
+                stopSource.Dispose();
+            }
         }
 
-        protected override void OnResume()
+        private async Task RunAsync(CancellationToken stoppingToken)
         {
-            base.OnResume();
-            CreateReceiver();
+            var failures = 0;
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                var stopwatch = Stopwatch.StartNew();
+
+                try
+                {
+                    var receiver = await _messageConsumer.CreateReceiverAsync(QueueName, ReceiverOptions, stoppingToken).ConfigureAwait(false);
+                    try
+                    {
+                        await ProcessAsync(receiver, stoppingToken).ConfigureAwait(false);
+
+                        if (!stoppingToken.IsCancellationRequested)
+                        {
+                            Logger.LogWarning("Receiver for {QueueName} stopped delivering messages", QueueName);
+                        }
+                    }
+                    finally
+                    {
+                        await DisposeReceiverAsync(receiver).ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogError(ex, "Worker {QueueName} failed", QueueName);
+                }
+
+                if (stoppingToken.IsCancellationRequested) break;
+
+                if (stopwatch.Elapsed >= HealthyRunTime) failures = 0;
+
+                var delay = RestartDelays[Math.Min(failures++, RestartDelays.Length - 1)];
+                Logger.LogInformation("Restarting worker {QueueName} in {Delay}", QueueName, delay);
+
+                try
+                {
+                    await Task.Delay(delay, stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
         }
 
-        protected override void OnStop()
+        private async Task DisposeReceiverAsync(IMessageReceiver receiver)
         {
-            DisposeReceiver();
-            base.OnStop();
+            try
+            {
+                await receiver.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Failed disposing the receiver for {QueueName}", QueueName);
+            }
         }
 
-        protected override void OnPause()
-        {
-            DisposeReceiver();
-            base.OnPause();
-        }
-
-        protected void CreateReceiver()
-        {
-            if (MessageReceiver != null) return;
-
-            MessageReceiver = _messageConsumer.CreateReceiver(QueueName);
-            MessageReceiver.MessageReceived += OnMessageReceived;
-            MessageReceiver.Start();
-        }
-
-        protected void DisposeReceiver()
-        {
-            if (MessageReceiver == null) return;
-
-            MessageReceiver.MessageReceived -= OnMessageReceived;
-            MessageReceiver.SafeDispose(Logger);
-            MessageReceiver = null;
-
-            ClearQueue();
-        }
-
-        protected bool TryDeserializeJob(RawMessage rawMessage, IServiceScope scope, out JobInfo job)
+        /// <summary>
+        /// Deserializes a message, catching every failure (unknown or unloadable type tag, corrupt body).
+        /// Returns false with <paramref name="error"/> set when the message can't be turned into a job.
+        /// </summary>
+        protected bool TryDeserializeJob(RawMessage rawMessage, IServiceScope scope, out JobInfo job, out string error)
         {
             job = null;
 
-            var argsTag = rawMessage.TypeTag;
-            if (string.IsNullOrEmpty(argsTag)) return false;
-
-            var serializer = scope.ServiceProvider.GetRequiredService<IJobSerializer>();
-            var typeProvider = scope.ServiceProvider.GetRequiredService<IJobTypeProvider>();
-
-            job = serializer.Deserialize(rawMessage.Body, argsTag, typeProvider);
-
-            return job != null;
-        }
-
-        protected void RunJobs(IReadOnlyList<RawMessage> batch, CancellationToken cancellationToken)
-        {
-            var parallelOptions = new ParallelOptions
+            try
             {
-                CancellationToken = cancellationToken,
-                MaxDegreeOfParallelism = _maxDegreeOfParalelism
-            };
-
-            try 
-            {
-                Parallel.ForEach(batch, parallelOptions, msg =>
+                if (string.IsNullOrEmpty(rawMessage.TypeTag))
                 {
-                    using (var scope = ServiceProvider.CreateScope())
+                    error = "Message has no type tag";
+                    return false;
+                }
+
+                var serializer = scope.ServiceProvider.GetRequiredService<IJobSerializer>();
+                var typeProvider = scope.ServiceProvider.GetRequiredService<IJobTypeProvider>();
+
+                job = serializer.Deserialize(rawMessage.Body, rawMessage.TypeTag, typeProvider);
+                if (job != null)
+                {
+                    error = null;
+                    return true;
+                }
+
+                error = $"Unknown job type: {rawMessage.TypeTag}";
+            }
+            catch (Exception ex)
+            {
+                job = null;
+                error = ex.GetSummary();
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// C3: moves a message that can't be deserialized to the failed queue, unchanged, with the reason in the
+        /// <see cref="ErrorHeader"/> header, then acknowledges it. If publishing fails, the exception propagates and
+        /// the message stays unacknowledged for redelivery.
+        /// </summary>
+        protected async Task MoveToFailedQueueAsync(IMessageReceiver receiver, RawMessage rawMessage, string error, CancellationToken cancellationToken)
+        {
+            Logger.LogError("Moving undeserializable message (type tag {TypeTag}) from {QueueName} to {FailedQueueName}: {Error}",
+                rawMessage.TypeTag, QueueName, Settings.FailedQueueName, error);
+
+            var failedMessage = CopyForRepublish(rawMessage);
+            failedMessage.Headers[ErrorHeader] = error;
+            failedMessage.Headers[OriginalQueueHeader] = QueueName;
+
+            await MessagePublisher.PublishAsync(Settings.FailedQueueName, new[] { failedMessage }, cancellationToken).ConfigureAwait(false);
+            await receiver.AckAsync(rawMessage.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A copy of a received message for publishing again: same type tag and body, persistent, delivered at once,
+        /// with the application headers but without the broker's (<c>x-</c>: delivery time, dead-lettering history).
+        /// </summary>
+        protected static RawMessage CopyForRepublish(RawMessage rawMessage)
+        {
+            var headers = new Dictionary<string, object>();
+
+            if (rawMessage.Headers != null)
+            {
+                foreach (var kvp in rawMessage.Headers)
+                {
+                    if (kvp.Key.StartsWith("x-", StringComparison.Ordinal)) continue;
+                    headers[kvp.Key] = kvp.Value;
+                }
+            }
+
+            return new RawMessage
+            {
+                TypeTag = rawMessage.TypeTag,
+                Body = rawMessage.Body,
+                IsPersistent = true,
+                Headers = headers
+            };
+        }
+
+        /// <summary>
+        /// Reads messages one at a time until the receiver completes (returns), the receiver is lost (throws), or
+        /// <paramref name="token"/> is cancelled (returns).
+        /// </summary>
+        protected static async Task ReadAllAsync(IMessageReceiver receiver, Func<RawMessage, Task> handler, CancellationToken token)
+        {
+            var reader = receiver.Messages;
+
+            try
+            {
+                while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
+                {
+                    while (!token.IsCancellationRequested && reader.TryRead(out var message))
                     {
-                        if (!TryDeserializeJob(msg, scope, out var job))
-                        {
-                            throw new Exception($"Unknown job type: {msg.TypeTag}.");
-                        }
-
-                        var jobRunner = scope.ServiceProvider.GetRequiredService<IJobRunner>();
-                        var jobPublisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
-
-                        jobRunner.RunJob(jobPublisher, MessageReceiver, job, msg.DeliveryTag, scope, cancellationToken);
+                        await handler(message).ConfigureAwait(false);
                     }
-                });
+                }
             }
-            catch (OperationCanceledException ex)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                // ignore errors caused by stopping this worker
-                if (!cancellationToken.IsCancellationRequested) throw;
-
-                Logger.LogDebug(ex, "Cancelled parallel jobs run");
             }
         }
 
-        protected void OnBatchProcessed(ulong lastDeliveryTag)
+        internal static string GetQueueName(MassiveJobsSettings settings, WorkerType workerType, int index)
         {
-            MessageReceiver.AckBatchProcessed(lastDeliveryTag);
-        }
-
-        protected void OnMessageProcessed(IServiceScope scope, ulong deliveryTag)
-        {
-            MessageReceiver.AckMessageProcessed(scope, deliveryTag);
-        }
-
-        private void OnMessageReceived(IMessageReceiver sender, RawMessage message)
-        {
-            // constructing string is expensive and this is hot path
-            if (Logger.IsEnabled(LogLevel.Trace))
+            switch (workerType)
             {
-                Logger.LogTrace($"Message received on worker {QueueName}");
+                case WorkerType.Immediate:
+                    return string.Format(settings.ImmediateQueueNameTemplate, index);
+                case WorkerType.LongRunning:
+                    return string.Format(settings.LongRunningQueueNameTemplate, index);
+                case WorkerType.Periodic:
+                    return settings.PeriodicQueueName;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(workerType));
             }
-
-            AddMessage(message);
         }
     }
 }
