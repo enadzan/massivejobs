@@ -18,20 +18,20 @@ namespace Microsoft.Extensions.DependencyInjection
         ///     .UseRabbitMq(o => o.ConnectionString = configuration.GetConnectionString("RabbitMq"));
         /// </code>
         /// </summary>
-        /// <param name="configure">Sets the <see cref="RabbitMqSettings"/>. They can also come from configuration
-        /// (<c>services.AddOptions&lt;RabbitMqSettings&gt;().BindConfiguration("RabbitMq")</c>). Without either, MassiveJobs
+        /// <param name="configure">Sets the <see cref="RabbitMqOptions"/>. They can also come from configuration
+        /// (<c>services.AddOptions&lt;RabbitMqOptions&gt;().BindConfiguration("RabbitMq")</c>). Without either, MassiveJobs
         /// connects to localhost as guest.</param>
-        public static MassiveJobsBuilder UseRabbitMq(this MassiveJobsBuilder builder, Action<RabbitMqSettings> configure = null)
+        public static MassiveJobsBuilder UseRabbitMq(this MassiveJobsBuilder builder, Action<RabbitMqOptions> configure = null)
         {
             if (builder == null) throw new ArgumentNullException(nameof(builder));
 
             var services = builder.Services;
 
-            var options = services.AddOptions<RabbitMqSettings>();
-            if (configure != null) options.Configure(configure);
+            var optionsBuilder = services.AddOptions<RabbitMqOptions>();
+            if (configure != null) optionsBuilder.Configure(configure);
 
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<RabbitMqSettings>, RabbitMqSettingsValidator>());
-            services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<RabbitMqSettings>>().Value);
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<RabbitMqOptions>, RabbitMqOptionsValidator>());
+            services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<RabbitMqOptions>>().Value);
 
             services.AddSingleton<IMessagePublisher, RabbitMqMessagePublisher>();
             services.AddSingleton<IMessageConsumer, RabbitMqMessageConsumer>();

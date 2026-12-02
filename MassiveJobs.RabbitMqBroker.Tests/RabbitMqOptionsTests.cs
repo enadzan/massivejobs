@@ -10,10 +10,10 @@ using MassiveJobs.Core;
 namespace MassiveJobs.RabbitMqBroker.Tests
 {
     /// <summary>
-    /// Connection settings: the connection string, the defaults, and validation. No broker needed.
+    /// Connection options: the connection string, the defaults, and validation. No broker needed.
     /// </summary>
     [TestClass]
-    public class RabbitMqSettingsTests
+    public class RabbitMqOptionsTests
     {
         [TestCleanup]
         public void TestCleanup()
@@ -24,7 +24,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         [TestMethod]
         public void A_connection_string_sets_the_whole_connection()
         {
-            var factory = RabbitMqMessageBroker.CreateConnectionFactory(new RabbitMqSettings
+            var factory = RabbitMqMessageBroker.CreateConnectionFactory(new RabbitMqOptions
             {
                 ConnectionString = "amqps://shop:p%40ss%2Fword@rabbit.example.com:5673/shop%2Fjobs"
             });
@@ -39,9 +39,9 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         }
 
         [TestMethod]
-        public void Without_settings_it_connects_to_localhost_as_guest()
+        public void Without_options_it_connects_to_localhost_as_guest()
         {
-            var factory = RabbitMqMessageBroker.CreateConnectionFactory(new RabbitMqSettings());
+            var factory = RabbitMqMessageBroker.CreateConnectionFactory(new RabbitMqOptions());
 
             Assert.AreEqual("guest", factory.UserName);
             Assert.AreEqual("guest", factory.Password);
@@ -50,44 +50,44 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         }
 
         [TestMethod]
-        public void Valid_settings_pass()
+        public void Valid_options_pass()
         {
-            var validator = new RabbitMqSettingsValidator();
+            var validator = new RabbitMqOptionsValidator();
 
-            Assert.IsTrue(validator.Validate(null, new RabbitMqSettings()).Succeeded);
-            Assert.IsTrue(validator.Validate(null, new RabbitMqSettings { ConnectionString = "amqp://localhost" }).Succeeded);
-            Assert.IsTrue(validator.Validate(null, new RabbitMqSettings
+            Assert.IsTrue(validator.Validate(null, new RabbitMqOptions()).Succeeded);
+            Assert.IsTrue(validator.Validate(null, new RabbitMqOptions { ConnectionString = "amqp://localhost" }).Succeeded);
+            Assert.IsTrue(validator.Validate(null, new RabbitMqOptions
             {
                 ConnectionString = "amqps://u:p@host/vh", SslClientCertPath = "client.pfx"
             }).Succeeded, "a client certificate goes with amqps");
-            Assert.IsTrue(validator.Validate(null, new RabbitMqSettings
+            Assert.IsTrue(validator.Validate(null, new RabbitMqOptions
             {
                 HostNames = new[] { "node1", "node2" }, Port = 5672, Username = "u", Password = "p", VirtualHost = "vh"
             }).Succeeded);
         }
 
         [TestMethod]
-        public void Invalid_settings_fail_with_every_problem_and_without_the_password()
+        public void Invalid_options_fail_with_every_problem_and_without_the_password()
         {
-            var validator = new RabbitMqSettingsValidator();
+            var validator = new RabbitMqOptionsValidator();
 
-            string[] Errors(RabbitMqSettings settings) => validator.Validate(null, settings).Failures?.ToArray() ?? Array.Empty<string>();
+            string[] Errors(RabbitMqOptions options) => validator.Validate(null, options).Failures?.ToArray() ?? Array.Empty<string>();
 
-            var mixed = Errors(new RabbitMqSettings { ConnectionString = "amqp://u:secret@host", Username = "u", SslEnabled = true });
+            var mixed = Errors(new RabbitMqOptions { ConnectionString = "amqp://u:secret@host", Username = "u", SslEnabled = true });
             Assert.AreEqual(1, mixed.Length, string.Join("; ", mixed));
             StringAssert.Contains(mixed[0], "Username");
             StringAssert.Contains(mixed[0], "SslEnabled");
 
-            var notAmqp = Errors(new RabbitMqSettings { ConnectionString = "http://u:secret@host", Port = 70000 });
+            var notAmqp = Errors(new RabbitMqOptions { ConnectionString = "http://u:secret@host", Port = 70000 });
             Assert.AreEqual(3, notAmqp.Length, "not AMQP, a port as well, and out of range: " + string.Join("; ", notAmqp));
             Assert.IsFalse(notAmqp.Any(e => e.Contains("secret")), "the connection string isn't in the message");
 
-            Assert.AreEqual(1, Errors(new RabbitMqSettings { HostNames = new[] { "node1", " " } }).Length);
-            Assert.AreEqual(1, Errors(new RabbitMqSettings { SslClientCertPath = "client.pfx" }).Length, "a client certificate without TLS");
+            Assert.AreEqual(1, Errors(new RabbitMqOptions { HostNames = new[] { "node1", " " } }).Length);
+            Assert.AreEqual(1, Errors(new RabbitMqOptions { SslClientCertPath = "client.pfx" }).Length, "a client certificate without TLS");
         }
 
         [TestMethod]
-        public void Invalid_settings_fail_at_startup()
+        public void Invalid_options_fail_at_startup()
         {
             var services = new ServiceCollection();
             services.AddLogging();

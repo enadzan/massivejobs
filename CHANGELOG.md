@@ -39,27 +39,29 @@ Since 0.45.1, from the 2023 refactor (previously unreleased):
 In 1.0:
 
 - **Target frameworks:** `net11.0`, `net10.0`, `netstandard2.0` (which covers .NET Framework 4.6.2+ and .NET 8/9).
-- **Configuration.** `services.AddMassiveJobs(Action<MassiveJobsSettings>)` (in `Microsoft.Extensions.DependencyInjection`,
+- **Settings are options.** `MassiveJobsSettings` is now `MassiveJobsOptions`, and `RabbitMqSettings` is now
+  `RabbitMqOptions`, like other .NET libraries' `IOptions<T>` classes. Removed members below keep their old type name.
+- **Configuration.** `services.AddMassiveJobs(Action<MassiveJobsOptions>)` (in `Microsoft.Extensions.DependencyInjection`,
   in Core) returns a `MassiveJobsBuilder` (`WithJob`, `WithJobsFromAssembly`, `WithJobsFromAssemblyOf<T>`,
-  `UseInMemoryBroker`); the RabbitMQ package adds `UseRabbitMq(Action<RabbitMqSettings>)`. Both settings are options
-  (`IOptions<MassiveJobsSettings>`, `IOptions<RabbitMqSettings>`), bindable from configuration
-  (`services.AddOptions<MassiveJobsSettings>().BindConfiguration("MassiveJobs")`), and validated when MassiveJobs starts:
-  invalid settings, a bad job registration or a missing broker stop the host from starting (or make
-  `MassiveJobsMediator.Initialize` throw). `AddMassiveJobs` can be called more than once; the settings actions add up.
+  `UseInMemoryBroker`); the RabbitMQ package adds `UseRabbitMq(Action<RabbitMqOptions>)`. Both are options
+  (`IOptions<MassiveJobsOptions>`, `IOptions<RabbitMqOptions>`), bindable from configuration
+  (`services.AddOptions<MassiveJobsOptions>().BindConfiguration("MassiveJobs")`), and validated when MassiveJobs starts:
+  invalid options, a bad job registration or a missing broker stop the host from starting (or make
+  `MassiveJobsMediator.Initialize` throw). `AddMassiveJobs` can be called more than once; the configure actions add up.
   Removed: `JobsBuilder` (`Configure`, `WithDefaultImplementations`, `Build`, `DisposeJobs`: use `AddMassiveJobs`,
   `MassiveJobsMediator.Initialize` and `MassiveJobsMediator.Deinitialize`), `WithInMemoryBroker`, `WithRabbitMqBroker`,
   the `MassiveJobs.Core.Hosting` package (`MassiveJobsHostingBuilder`, `MassiveJobsHostingOptions` with `OnInitAction`,
   `MassiveJobsBackgroundService`, now an internal hosted service) and `MassiveJobs.RabbitMqBroker.Hosting`
-  (`UseRabbitMqBroker`). `MassiveJobsSettings.NamePrefix` is settable (the constructor parameter is gone), the queue names
+  (`UseRabbitMqBroker`). `MassiveJobsOptions.NamePrefix` is settable (the constructor parameter is gone), the queue names
   follow it, and `StartWorkers` (from the hosting options) moved there. Core depends on
   `Microsoft.Extensions.Hosting.Abstractions` and `Microsoft.Extensions.Options` (both in-box on .NET 11).
-- **RabbitMQ connection (M8).** `RabbitMqSettings.ConnectionString` takes an AMQP URI
+- **RabbitMQ connection (M8).** `RabbitMqOptions.ConnectionString` takes an AMQP URI
   (`amqp://user:password@host:port/vhost`, `amqps://` for TLS) instead of the connection properties; setting both fails
   validation. The properties default to null (`HostNames` localhost, `VirtualHost` `/`, `Username`/`Password` guest, which
   RabbitMQ accepts only from localhost).
 - **RabbitMQ.Client 7, RabbitMQ 4.4, quorum queues.** `ModelPool`, `ModelPoolEntry` and `ConnectionExtensions` were removed;
   `RabbitMqMessageBroker` was rewritten. `RabbitMqSettings.PrefetchCount` was removed: the prefetch count is
-  `MassiveJobsSettings.BatchSize`.
+  `MassiveJobsOptions.BatchSize`.
 - **No scheduled or error queues.** A scheduled job or a retry waits, delayed by the broker, in the immediate or long-running
   queue it runs from. Removed: `MassiveJobsSettings.ScheduledWorkersCount`, `ScheduledQueueNameTemplate`, `ErrorQueueName`,
   `StatsQueueName` and the four `*WorkersBatchSize` settings.
@@ -133,9 +135,9 @@ In 1.0:
 ### Added
 
 - Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync` extension methods, `JobBatch.DoAsync`.
-- `MassiveJobsSettings.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
+- `MassiveJobsOptions.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
   together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
-- Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsSettings.PeriodicSeedInterval`.
+- Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsOptions.PeriodicSeedInterval`.
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.
@@ -143,5 +145,5 @@ In 1.0:
   jobs, retries, periodic jobs and timeouts without waiting, on the in-memory broker. netstandard2.0 gets it from
   `Microsoft.Bcl.TimeProvider`.
 - Rolling deploys with new jobs: a worker that receives a job tag it doesn't know delays the message (5 s, growing to
-  1 min) for an app that knows it, and moves it to the failed queue after `MassiveJobsSettings.UnknownJobTimeout`
+  1 min) for an app that knows it, and moves it to the failed queue after `MassiveJobsOptions.UnknownJobTimeout`
   (default 30 min). A periodic run with an unknown tag is dropped, like a run of an undefined periodic job.

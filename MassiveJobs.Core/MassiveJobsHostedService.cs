@@ -9,9 +9,9 @@ using Microsoft.Extensions.Logging;
 namespace MassiveJobs.Core
 {
     /// <summary>
-    /// Starts MassiveJobs with the host: checks the settings and the registrations, points the static API
+    /// Starts MassiveJobs with the host: checks the options and the registrations, points the static API
     /// (<c>Job&lt;…&gt;.Publish</c>) at this host's services, and starts the workers unless
-    /// <see cref="MassiveJobsSettings.StartWorkers"/> is false. Stops the workers (waiting for running jobs) when the host stops.
+    /// <see cref="MassiveJobsOptions.StartWorkers"/> is false. Stops the workers (waiting for running jobs) when the host stops.
     /// </summary>
     internal sealed class MassiveJobsHostedService : IHostedService
     {
@@ -29,10 +29,10 @@ namespace MassiveJobs.Core
         {
             _logger.LogInformation("Starting MassiveJobs");
 
-            // Throws on invalid settings or registrations, which stops the host from starting.
+            // Throws on invalid options or registrations, which stops the host from starting.
             _mediator = MassiveJobsMediator.Initialize(_serviceProvider);
 
-            if (_serviceProvider.GetRequiredService<MassiveJobsSettings>().StartWorkers)
+            if (_serviceProvider.GetRequiredService<MassiveJobsOptions>().StartWorkers)
             {
                 // Returns quickly: workers connect to the broker in the background and retry with backoff.
                 await _mediator.StartAsync(cancellationToken).ConfigureAwait(false);

@@ -17,16 +17,16 @@ namespace MassiveJobs.Core
     {
         private readonly ILogger<WorkerCoordinator> _logger;
         private readonly IServiceProvider _serviceProvider;
-        private readonly MassiveJobsSettings _settings;
+        private readonly MassiveJobsOptions _options;
         private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
 
         private List<Worker> _workers;
         private PeriodicSeeder _seeder;
         private int _disposed;
 
-        public WorkerCoordinator(MassiveJobsSettings settings, IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
+        public WorkerCoordinator(MassiveJobsOptions options, IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
         {
-            _settings = settings;
+            _options = options;
             _serviceProvider = serviceProvider;
             _logger = logger;
         }
@@ -109,12 +109,12 @@ namespace MassiveJobs.Core
                 workers.Add(new PeriodicWorker(_serviceProvider));
             }
 
-            for (var i = 0; i < _settings.ImmediateWorkersCount; i++)
+            for (var i = 0; i < _options.ImmediateWorkersCount; i++)
             {
                 workers.Add(new ImmediateWorker(WorkerType.Immediate, i, _serviceProvider));
             }
 
-            for (var i = 0; i < _settings.LongRunningWorkersCount; i++)
+            for (var i = 0; i < _options.LongRunningWorkersCount; i++)
             {
                 workers.Add(new ImmediateWorker(WorkerType.LongRunning, i, _serviceProvider));
             }

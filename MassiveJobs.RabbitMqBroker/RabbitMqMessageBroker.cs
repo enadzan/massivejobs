@@ -22,8 +22,8 @@ namespace MassiveJobs.RabbitMqBroker
     {
         protected readonly ILogger Logger;
         protected readonly string ExchangeName;
-        protected readonly MassiveJobsSettings MassiveJobsSettings;
-        protected readonly RabbitMqSettings RabbitMqSettings;
+        protected readonly MassiveJobsOptions MassiveJobsOptions;
+        protected readonly RabbitMqOptions RabbitMqOptions;
 
         private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
         private readonly ConnectionFactory _connectionFactory;
@@ -34,23 +34,23 @@ namespace MassiveJobs.RabbitMqBroker
         private volatile IConnection _connection;
         private int _disposed;
 
-        protected RabbitMqMessageBroker(RabbitMqSettings rabbitMqSettings, MassiveJobsSettings massiveJobsSettings, ILogger logger)
+        protected RabbitMqMessageBroker(RabbitMqOptions rabbitMqOptions, MassiveJobsOptions massiveJobsOptions, ILogger logger)
         {
             Logger = logger;
-            ExchangeName = $"{massiveJobsSettings.NamePrefix}massivejobs.direct";
+            ExchangeName = $"{massiveJobsOptions.NamePrefix}massivejobs.direct";
 
-            RabbitMqSettings = rabbitMqSettings;
-            MassiveJobsSettings = massiveJobsSettings;
+            RabbitMqOptions = rabbitMqOptions;
+            MassiveJobsOptions = massiveJobsOptions;
 
-            _connectionFactory = CreateConnectionFactory(rabbitMqSettings);
-            _hostNames = rabbitMqSettings.GetUri() != null ? null : rabbitMqSettings.HostNames ?? new[] { RabbitMqSettings.DefaultHostName };
+            _connectionFactory = CreateConnectionFactory(rabbitMqOptions);
+            _hostNames = rabbitMqOptions.GetUri() != null ? null : rabbitMqOptions.HostNames ?? new[] { RabbitMqOptions.DefaultHostName };
         }
 
         /// <summary>
         /// The factory of the connection string (a URI sets the host, port, user, password, virtual host and TLS), or of the
         /// connection properties.
         /// </summary>
-        internal static ConnectionFactory CreateConnectionFactory(RabbitMqSettings settings)
+        internal static ConnectionFactory CreateConnectionFactory(RabbitMqOptions options)
         {
             var factory = new ConnectionFactory
             {
@@ -60,23 +60,23 @@ namespace MassiveJobs.RabbitMqBroker
                 ClientProvidedName = $"MassiveJobs.NET/{GetEntryFileName()}"
             };
 
-            var uri = settings.GetUri();
+            var uri = options.GetUri();
             if (uri != null)
             {
                 factory.Uri = uri;
             }
             else
             {
-                factory.Port = settings.Port;
-                factory.UserName = settings.Username ?? RabbitMqSettings.DefaultUser;
-                factory.Password = settings.Password ?? RabbitMqSettings.DefaultUser;
-                factory.VirtualHost = settings.VirtualHost ?? RabbitMqSettings.DefaultVirtualHost;
-                factory.Ssl.Enabled = settings.SslEnabled;
+                factory.Port = options.Port;
+                factory.UserName = options.Username ?? RabbitMqOptions.DefaultUser;
+                factory.Password = options.Password ?? RabbitMqOptions.DefaultUser;
+                factory.VirtualHost = options.VirtualHost ?? RabbitMqOptions.DefaultVirtualHost;
+                factory.Ssl.Enabled = options.SslEnabled;
             }
 
-            if (settings.SslServerName != null) factory.Ssl.ServerName = settings.SslServerName;
-            factory.Ssl.CertPath = settings.SslClientCertPath;
-            factory.Ssl.CertPassphrase = settings.SslClientCertPassPhrase;
+            if (options.SslServerName != null) factory.Ssl.ServerName = options.SslServerName;
+            factory.Ssl.CertPath = options.SslClientCertPath;
+            factory.Ssl.CertPassphrase = options.SslClientCertPassPhrase;
 
             return factory;
         }
@@ -271,27 +271,27 @@ namespace MassiveJobs.RabbitMqBroker
         /// </summary>
         protected virtual async Task DeclareTopologyAsync(IChannel channel, CancellationToken cancellationToken)
         {
-            var settings = MassiveJobsSettings;
+            var options = MassiveJobsOptions;
 
             await channel.ExchangeDeclareAsync(ExchangeName, ExchangeType.Direct, durable: true, autoDelete: false,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            for (var i = 0; i < settings.ImmediateWorkersCount; i++)
+            for (var i = 0; i < options.ImmediateWorkersCount; i++)
             {
-                await DeclareJobQueueAsync(channel, string.Format(settings.ImmediateQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
+                await DeclareJobQueueAsync(channel, string.Format(options.ImmediateQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
             }
 
-            for (var i = 0; i < settings.LongRunningWorkersCount; i++)
+            for (var i = 0; i < options.LongRunningWorkersCount; i++)
             {
-                await DeclareJobQueueAsync(channel, string.Format(settings.LongRunningQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
+                await DeclareJobQueueAsync(channel, string.Format(options.LongRunningQueueNameTemplate, i), cancellationToken).ConfigureAwait(false);
             }
 
             // One app at a time handles the periodic queue: the runs are de-duplicated in its memory.
             var periodicArguments = JobQueueArguments();
             periodicArguments["x-single-active-consumer"] = true;
-            await DeclareAndBindQueueAsync(channel, settings.PeriodicQueueName, periodicArguments, cancellationToken).ConfigureAwait(false);
+            await DeclareAndBindQueueAsync(channel, options.PeriodicQueueName, periodicArguments, cancellationToken).ConfigureAwait(false);
 
-            await DeclareAndBindQueueAsync(channel, settings.FailedQueueName, new Dictionary<string, object> { ["x-queue-type"] = "quorum" },
+            await DeclareAndBindQueueAsync(channel, options.FailedQueueName, new Dictionary<string, object> { ["x-queue-type"] = "quorum" },
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -309,15 +309,15 @@ namespace MassiveJobs.RabbitMqBroker
             {
                 ["x-queue-type"] = "quorum",
                 ["x-dead-letter-exchange"] = ExchangeName,
-                ["x-dead-letter-routing-key"] = MassiveJobsSettings.FailedQueueName,
+                ["x-dead-letter-routing-key"] = MassiveJobsOptions.FailedQueueName,
                 // at-least-once dead-lettering needs reject-publish, so a full queue refuses publishes (they fail)
                 ["x-dead-letter-strategy"] = "at-least-once",
                 ["x-overflow"] = "reject-publish"
             };
 
-            if (MassiveJobsSettings.MaxQueueLength > 0)
+            if (MassiveJobsOptions.MaxQueueLength > 0)
             {
-                arguments["x-max-length"] = MassiveJobsSettings.MaxQueueLength;
+                arguments["x-max-length"] = MassiveJobsOptions.MaxQueueLength;
             }
 
             return arguments;

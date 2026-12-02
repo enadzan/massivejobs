@@ -45,7 +45,7 @@ namespace MassiveJobs.Core
         protected readonly WorkerType WorkerType;
         protected readonly string QueueName;
         protected readonly IServiceProvider ServiceProvider;
-        protected readonly MassiveJobsSettings Settings;
+        protected readonly MassiveJobsOptions Options;
         protected readonly IMessagePublisher MessagePublisher;
         protected readonly JobRegistry Jobs;
         protected readonly TimeProvider TimeProvider;
@@ -59,11 +59,11 @@ namespace MassiveJobs.Core
 
             _messageConsumer = serviceProvider.GetRequiredService<IMessageConsumer>();
             MessagePublisher = serviceProvider.GetRequiredService<IMessagePublisher>();
-            Settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
+            Options = serviceProvider.GetRequiredService<MassiveJobsOptions>();
             Jobs = serviceProvider.GetRequiredService<JobRegistry>();
             TimeProvider = serviceProvider.GetRequiredService<TimeProvider>();
 
-            QueueName = GetQueueName(Settings, workerType, index);
+            QueueName = GetQueueName(Options, workerType, index);
         }
 
         protected abstract ReceiverOptions ReceiverOptions { get; }
@@ -233,13 +233,13 @@ namespace MassiveJobs.Core
         protected async Task MoveToFailedQueueAsync(IMessageReceiver receiver, RawMessage rawMessage, string error, CancellationToken cancellationToken)
         {
             Logger.LogError("Moving undeserializable message (type tag {TypeTag}) from {QueueName} to {FailedQueueName}: {Error}",
-                rawMessage.TypeTag, QueueName, Settings.FailedQueueName, error);
+                rawMessage.TypeTag, QueueName, Options.FailedQueueName, error);
 
             var failedMessage = CopyForRepublish(rawMessage);
             failedMessage.Headers[ErrorHeader] = error;
             failedMessage.Headers[OriginalQueueHeader] = QueueName;
 
-            await MessagePublisher.PublishAsync(Settings.FailedQueueName, new[] { failedMessage }, cancellationToken).ConfigureAwait(false);
+            await MessagePublisher.PublishAsync(Options.FailedQueueName, new[] { failedMessage }, cancellationToken).ConfigureAwait(false);
             await receiver.AckAsync(rawMessage.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
         }
 
@@ -292,16 +292,16 @@ namespace MassiveJobs.Core
             }
         }
 
-        internal static string GetQueueName(MassiveJobsSettings settings, WorkerType workerType, int index)
+        internal static string GetQueueName(MassiveJobsOptions options, WorkerType workerType, int index)
         {
             switch (workerType)
             {
                 case WorkerType.Immediate:
-                    return string.Format(settings.ImmediateQueueNameTemplate, index);
+                    return string.Format(options.ImmediateQueueNameTemplate, index);
                 case WorkerType.LongRunning:
-                    return string.Format(settings.LongRunningQueueNameTemplate, index);
+                    return string.Format(options.LongRunningQueueNameTemplate, index);
                 case WorkerType.Periodic:
-                    return settings.PeriodicQueueName;
+                    return options.PeriodicQueueName;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(workerType));
             }

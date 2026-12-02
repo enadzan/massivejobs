@@ -4,12 +4,12 @@ namespace MassiveJobs.RabbitMqBroker
 {
     /// <summary>
     /// How to connect to RabbitMQ, set with <c>.UseRabbitMq(o => …)</c>: a <see cref="ConnectionString"/>, or the
-    /// connection properties. They're options (<c>IOptions&lt;RabbitMqSettings&gt;</c>), so they can also be bound from
-    /// configuration, e.g. with <c>services.AddOptions&lt;RabbitMqSettings&gt;().BindConfiguration("RabbitMq")</c>. They're
+    /// connection properties. Like any <c>IOptions&lt;RabbitMqOptions&gt;</c>, they can also be bound from
+    /// configuration, e.g. with <c>services.AddOptions&lt;RabbitMqOptions&gt;().BindConfiguration("RabbitMq")</c>. They're
     /// validated when MassiveJobs starts. MassiveJobs needs RabbitMQ 4.4 or later (delayed delivery in quorum queues).
-    /// The prefetch count is <see cref="MassiveJobs.Core.MassiveJobsSettings.BatchSize"/>.
+    /// The prefetch count is <see cref="MassiveJobs.Core.MassiveJobsOptions.BatchSize"/>.
     /// </summary>
-    public class RabbitMqSettings
+    public class RabbitMqOptions
     {
         /// <summary>
         /// An AMQP URI: <c>amqp://user:password@host:port/vhost</c>, or <c>amqps://…</c> for TLS. Characters of the user

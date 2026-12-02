@@ -11,7 +11,7 @@ namespace MassiveJobs.Core
 {
     /// <summary>
     /// Runs jobs from an immediate or long-running queue: it holds up to a batch of jobs
-    /// (<see cref="MassiveJobsSettings.BatchSize"/>, the prefetch count) and runs <see cref="MassiveJobsSettings.MaxDegreeOfParallelismPerWorker"/> of them at once.
+    /// (<see cref="MassiveJobsOptions.BatchSize"/>, the prefetch count) and runs <see cref="MassiveJobsOptions.MaxDegreeOfParallelismPerWorker"/> of them at once.
     /// There's no barrier between batches: a slot takes the next job as soon as its job is done. Finished jobs are
     /// acknowledged together (<see cref="AckBatcher"/>).
     /// </summary>
@@ -29,7 +29,7 @@ namespace MassiveJobs.Core
         public ImmediateWorker(WorkerType workerType, int index, IServiceProvider serviceProvider)
             : base(workerType, index, serviceProvider, serviceProvider.GetRequiredService<ILogger<ImmediateWorker>>())
         {
-            var batchSize = Settings.GetBatchSize(workerType == WorkerType.LongRunning);
+            var batchSize = Options.GetBatchSize(workerType == WorkerType.LongRunning);
             ReceiverOptions = new ReceiverOptions { PrefetchCount = (ushort)batchSize };
             AckThreshold = Math.Max(1, batchSize / 2);
         }
@@ -46,7 +46,7 @@ namespace MassiveJobs.Core
             // running keep stoppingToken and finish (and are acknowledged) before the receiver is disposed.
             using (var processingSource = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
             {
-                var parallelism = Math.Max(1, Settings.MaxDegreeOfParallelismPerWorker);
+                var parallelism = Math.Max(1, Options.MaxDegreeOfParallelismPerWorker);
 
                 var loops = Enumerable.Range(0, parallelism)
                     .Select(_ => Task.Run(() => ConsumeAsync(receiver, batcher, processingSource, stoppingToken), CancellationToken.None))
@@ -154,7 +154,7 @@ namespace MassiveJobs.Core
         /// <summary>
         /// A job this app doesn't register: during a rolling deploy, probably one that only the new version knows. The
         /// message goes back to this queue, unchanged and delayed, so that an app that knows the job can get it. Once the
-        /// tag has been unknown for <see cref="MassiveJobsSettings.UnknownJobTimeout"/>, it goes to the failed queue.
+        /// tag has been unknown for <see cref="MassiveJobsOptions.UnknownJobTimeout"/>, it goes to the failed queue.
         /// Republished rather than rejected: a requeue would come straight back, and count toward the delivery limit.
         /// </summary>
         private async Task HandleUnknownTagAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message, CancellationToken stoppingToken)
@@ -162,7 +162,7 @@ namespace MassiveJobs.Core
             var now = TimeProvider.UtcNow();
             var since = GetUnknownSince(message) ?? now;
             var unknownFor = now - since;
-            var timeout = Settings.UnknownJobTimeout;
+            var timeout = Options.UnknownJobTimeout;
 
             if (unknownFor >= timeout)
             {
@@ -215,7 +215,7 @@ namespace MassiveJobs.Core
             if (due)
             {
                 Logger.LogWarning("Job tag {JobTag} in {QueueName} isn't registered in this app; delaying its messages for an app that knows it " +
-                    "(after {UnknownJobTimeout} they go to {FailedQueueName})", tag, QueueName, Settings.UnknownJobTimeout, Settings.FailedQueueName);
+                    "(after {UnknownJobTimeout} they go to {FailedQueueName})", tag, QueueName, Options.UnknownJobTimeout, Options.FailedQueueName);
             }
         }
 

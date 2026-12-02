@@ -9,12 +9,12 @@ namespace MassiveJobs.Core.Tests
     internal static class TestUtilities
     {
         /// <summary>
-        /// Copies the settable settings: tests keep a settings object to change before they build the app, and the app's
-        /// own settings come from options (<c>AddMassiveJobs(o => o.CopyFrom(settings))</c>).
+        /// Copies the settable properties: tests keep an options object to change before they build the app, and the app
+        /// gets its own through the options pipeline (<c>AddMassiveJobs(o => o.CopyFrom(options))</c>).
         /// </summary>
-        public static void CopyFrom(this MassiveJobsSettings target, MassiveJobsSettings source)
+        public static void CopyFrom(this MassiveJobsOptions target, MassiveJobsOptions source)
         {
-            foreach (var property in typeof(MassiveJobsSettings).GetProperties())
+            foreach (var property in typeof(MassiveJobsOptions).GetProperties())
             {
                 if (property.CanWrite) property.SetValue(target, property.GetValue(source));
             }

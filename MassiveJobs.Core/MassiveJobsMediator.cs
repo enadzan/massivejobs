@@ -40,9 +40,9 @@ namespace MassiveJobs.Core
         {
             if (serviceProvider == null) throw new ArgumentNullException(nameof(serviceProvider));
 
-            // Fail at startup, not at the first publish: invalid settings (OptionsValidationException), a bad registration
-            // (duplicate tag, a type that can't be a job), no broker, or invalid broker settings.
-            serviceProvider.GetRequiredService<MassiveJobsSettings>();
+            // Fail at startup, not at the first publish: invalid options (OptionsValidationException), a bad registration
+            // (duplicate tag, a type that can't be a job), no broker, or invalid broker options.
+            serviceProvider.GetRequiredService<MassiveJobsOptions>();
             serviceProvider.GetRequiredService<JobRegistry>();
             serviceProvider.GetRequiredService<PeriodicJobRegistry>();
 

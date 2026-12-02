@@ -17,7 +17,7 @@ using static MassiveJobs.Core.Tests.TestUtilities;
 namespace MassiveJobs.Core.Tests
 {
     /// <summary>
-    /// <c>AddMassiveJobs</c> in a real host: settings from code and configuration, validation at start, the hosted service.
+    /// <c>AddMassiveJobs</c> in a real host: options from code and configuration, validation at start, the hosted service.
     /// </summary>
     [TestClass]
     public class HostingTests
@@ -75,7 +75,7 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
-        public void Settings_come_from_configuration_and_code()
+        public void Options_come_from_configuration_and_code()
         {
             var builder = CreateBuilder(new Dictionary<string, string>
             {
@@ -85,25 +85,25 @@ namespace MassiveJobs.Core.Tests
                 ["MassiveJobs:UnknownJobTimeout"] = "00:10:00"
             });
 
-            builder.Services.AddOptions<MassiveJobsSettings>().BindConfiguration("MassiveJobs");
+            builder.Services.AddOptions<MassiveJobsOptions>().BindConfiguration("MassiveJobs");
             builder.Services.AddMassiveJobs(o => o.MaxDegreeOfParallelismPerWorker = 5).UseInMemoryBroker(_messages);
 
             using (var host = builder.Build())
             {
-                var settings = host.Services.GetRequiredService<MassiveJobsSettings>();
+                var options = host.Services.GetRequiredService<MassiveJobsOptions>();
 
-                Assert.AreEqual("cfg.", settings.NamePrefix);
-                Assert.AreEqual("cfg.massivejobs.failed", settings.FailedQueueName, "the queue names follow the prefix");
-                Assert.AreEqual(3, settings.ImmediateWorkersCount);
-                Assert.AreEqual((ushort)500, settings.BatchSize);
-                Assert.AreEqual(TimeSpan.FromMinutes(10), settings.UnknownJobTimeout);
-                Assert.AreEqual(5, settings.MaxDegreeOfParallelismPerWorker);
-                Assert.AreSame(host.Services.GetRequiredService<IOptions<MassiveJobsSettings>>().Value, settings);
+                Assert.AreEqual("cfg.", options.NamePrefix);
+                Assert.AreEqual("cfg.massivejobs.failed", options.FailedQueueName, "the queue names follow the prefix");
+                Assert.AreEqual(3, options.ImmediateWorkersCount);
+                Assert.AreEqual((ushort)500, options.BatchSize);
+                Assert.AreEqual(TimeSpan.FromMinutes(10), options.UnknownJobTimeout);
+                Assert.AreEqual(5, options.MaxDegreeOfParallelismPerWorker);
+                Assert.AreSame(host.Services.GetRequiredService<IOptions<MassiveJobsOptions>>().Value, options);
             }
         }
 
         [TestMethod]
-        public async Task Invalid_settings_stop_the_host_from_starting()
+        public async Task Invalid_options_stop_the_host_from_starting()
         {
             var builder = CreateBuilder();
             builder.Services.AddMassiveJobs(o =>
@@ -174,9 +174,9 @@ namespace MassiveJobs.Core.Tests
 
             using (var provider = services.BuildServiceProvider())
             {
-                var settings = provider.GetRequiredService<MassiveJobsSettings>();
-                Assert.AreEqual("app.", settings.NamePrefix);
-                Assert.AreEqual(4, settings.ImmediateWorkersCount);
+                var options = provider.GetRequiredService<MassiveJobsOptions>();
+                Assert.AreEqual("app.", options.NamePrefix);
+                Assert.AreEqual(4, options.ImmediateWorkersCount);
 
                 var registry = provider.GetRequiredService<JobRegistry>();
                 Assert.IsTrue(registry.TryGetByTag("hosted", out _));

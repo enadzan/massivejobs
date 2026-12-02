@@ -36,7 +36,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         {
             MassiveJobsMediator.Deinitialize();
 
-            var settings = new MassiveJobsSettings { NamePrefix = _prefix };
+            var options = new MassiveJobsOptions { NamePrefix = _prefix };
             var factory = new RabbitMQ.Client.ConnectionFactory { VirtualHost = "massivejobs.tests" };
             var connection = await factory.CreateConnectionAsync();
             await using (connection)
@@ -46,8 +46,8 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                 {
                     foreach (var queue in new[]
                              {
-                                 string.Format(settings.ImmediateQueueNameTemplate, 0), string.Format(settings.LongRunningQueueNameTemplate, 0),
-                                 settings.PeriodicQueueName, settings.FailedQueueName
+                                 string.Format(options.ImmediateQueueNameTemplate, 0), string.Format(options.LongRunningQueueNameTemplate, 0),
+                                 options.PeriodicQueueName, options.FailedQueueName
                              })
                     {
                         await channel.QueueDeleteAsync(queue, ifUnused: false, ifEmpty: false);
@@ -65,7 +65,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         {
             private readonly ServiceProvider _services;
 
-            public App(string prefix, Action<MassiveJobsBuilder> configure = null, Action<MassiveJobsSettings> configureSettings = null)
+            public App(string prefix, Action<MassiveJobsBuilder> configure = null, Action<MassiveJobsOptions> configureOptions = null)
             {
                 var services = new ServiceCollection();
                 services.AddLogging();
@@ -76,7 +76,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
                         o.NamePrefix = prefix;
                         o.ImmediateWorkersCount = 1;
                         o.LongRunningWorkersCount = 1;
-                        configureSettings?.Invoke(o);
+                        configureOptions?.Invoke(o);
                     })
                     .WithJobsFromAssembly(typeof(RabbitMqSchedulingTest).Assembly)
                     .UseRabbitMq(s => s.VirtualHost = "massivejobs.tests");
@@ -87,7 +87,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
 
             public IJobPublisher Publisher => _services.GetRequiredService<IJobPublisher>();
 
-            public MassiveJobsSettings Settings => _services.GetRequiredService<MassiveJobsSettings>();
+            public MassiveJobsOptions Options => _services.GetRequiredService<MassiveJobsOptions>();
 
             public IMessagePublisher MessagePublisher => _services.GetRequiredService<IMessagePublisher>();
 
@@ -104,19 +104,19 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         public async Task Unknown_job_tag_waits_then_goes_to_the_failed_queue()
         {
             // If the unknown-since header didn't survive the broker, the message would be delayed forever.
-            await using var app = new App(_prefix, configureSettings: s => s.UnknownJobTimeout = TimeSpan.FromSeconds(2));
+            await using var app = new App(_prefix, configureOptions: s => s.UnknownJobTimeout = TimeSpan.FromSeconds(2));
             await app.StartAsync();
 
-            var immediateQueue = string.Format(app.Settings.ImmediateQueueNameTemplate, 0);
+            var immediateQueue = string.Format(app.Options.ImmediateQueueNameTemplate, 0);
             await app.MessagePublisher.PublishAsync(immediateQueue, new[]
             {
                 new RawMessage { TypeTag = "no-such-job", Body = System.Text.Encoding.UTF8.GetBytes("{}"), IsPersistent = true }
             });
 
             var stopwatch = Stopwatch.StartNew();
-            while (await CountAsync(app.Settings.FailedQueueName) == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(200);
+            while (await CountAsync(app.Options.FailedQueueName) == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(200);
 
-            Assert.AreEqual(1u, await CountAsync(app.Settings.FailedQueueName), "in the failed queue after the timeout");
+            Assert.AreEqual(1u, await CountAsync(app.Options.FailedQueueName), "in the failed queue after the timeout");
             Assert.IsTrue(stopwatch.Elapsed >= TimeSpan.FromSeconds(1.5), $"not failed at once: {stopwatch.Elapsed}");
             Assert.AreEqual(0u, await CountAsync(immediateQueue));
         }
@@ -149,7 +149,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             await Task.Delay(500);
 
             Assert.AreEqual(jobs, _performCount);
-            Assert.AreEqual(0u, await CountAsync(newVersion.Settings.FailedQueueName));
+            Assert.AreEqual(0u, await CountAsync(newVersion.Options.FailedQueueName));
         }
 
         private static async Task<uint> CountAsync(string queue)
@@ -202,7 +202,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             // Started first, an app that runs workers but defines no periodic jobs would become the active consumer of
             // the periodic queue and drop every run as unknown. It runs only a long-running worker: it doesn't register
             // the periodic job's class, so on the immediate queue it would delay the job's runs (an unknown tag).
-            await using var withoutPeriodic = new App(_prefix, configureSettings: s => s.ImmediateWorkersCount = 0);
+            await using var withoutPeriodic = new App(_prefix, configureOptions: s => s.ImmediateWorkersCount = 0);
             await withoutPeriodic.StartAsync();
             await Task.Delay(500);
 

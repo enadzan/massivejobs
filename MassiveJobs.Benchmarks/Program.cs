@@ -58,14 +58,14 @@ namespace MassiveJobs.Benchmarks
             services.AddSingleton(new DrainCounter());
 
             var builder = services
-                .AddMassiveJobs(settings =>
+                .AddMassiveJobs(jobs =>
                 {
-                    settings.NamePrefix = "bench.";
-                    settings.ImmediateWorkersCount = options.Workers;
-                    settings.LongRunningWorkersCount = 1;
-                    settings.MaxDegreeOfParallelismPerWorker = options.Parallelism;
-                    settings.MaxQueueLength = QueueLength.NoLimit;
-                    BenchmarkSettings.Apply(settings, options);
+                    jobs.NamePrefix = "bench.";
+                    jobs.ImmediateWorkersCount = options.Workers;
+                    jobs.LongRunningWorkersCount = 1;
+                    jobs.MaxDegreeOfParallelismPerWorker = options.Parallelism;
+                    jobs.MaxQueueLength = QueueLength.NoLimit;
+                    BenchmarkOptions.Apply(jobs, options);
                 })
                 .WithJob<NoopJob>("noop");
 
@@ -254,11 +254,11 @@ namespace MassiveJobs.Benchmarks
         }
     }
 
-    internal static class BenchmarkSettings
+    internal static class BenchmarkOptions
     {
-        public static void Apply(MassiveJobsSettings settings, Options options)
+        public static void Apply(MassiveJobsOptions jobs, Options options)
         {
-            if (options.BatchSize.HasValue) settings.BatchSize = (ushort)options.BatchSize.Value;
+            if (options.BatchSize.HasValue) jobs.BatchSize = (ushort)options.BatchSize.Value;
         }
     }
 }

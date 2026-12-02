@@ -117,7 +117,7 @@ namespace MassiveJobs.Core
 
     /// <summary>
     /// Makes sure the next run of each periodic job defined in this app is in the broker: at start, and then every
-    /// <see cref="MassiveJobsSettings.PeriodicSeedInterval"/> for jobs whose next run time changed since the last time.
+    /// <see cref="MassiveJobsOptions.PeriodicSeedInterval"/> for jobs whose next run time changed since the last time.
     /// Normally the runs chain on their own and these copies are dropped as duplicates; they restore a chain that was
     /// lost, e.g. when an app with another version of the definition dropped a run.
     /// </summary>
@@ -125,7 +125,7 @@ namespace MassiveJobs.Core
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly PeriodicJobRegistry _registry;
-        private readonly MassiveJobsSettings _settings;
+        private readonly MassiveJobsOptions _options;
         private readonly TimeProvider _timeProvider;
         private readonly ILogger<PeriodicSeeder> _logger;
         private readonly Dictionary<string, DateTime> _seeded = new Dictionary<string, DateTime>(StringComparer.Ordinal);
@@ -137,7 +137,7 @@ namespace MassiveJobs.Core
         {
             _serviceProvider = serviceProvider;
             _registry = serviceProvider.GetRequiredService<PeriodicJobRegistry>();
-            _settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
+            _options = serviceProvider.GetRequiredService<MassiveJobsOptions>();
             _timeProvider = serviceProvider.GetRequiredService<TimeProvider>();
             _logger = serviceProvider.GetRequiredService<ILogger<PeriodicSeeder>>();
         }
@@ -187,7 +187,7 @@ namespace MassiveJobs.Core
 
                 try
                 {
-                    await _timeProvider.DelayAsync(_settings.PeriodicSeedInterval, stoppingToken).ConfigureAwait(false);
+                    await _timeProvider.DelayAsync(_options.PeriodicSeedInterval, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {

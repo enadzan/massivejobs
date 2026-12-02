@@ -26,23 +26,23 @@ namespace MassiveJobs.Core.Memory
             _timeProvider = timeProvider ?? TimeProvider.System;
         }
 
-        internal void EnsureQueues(MassiveJobsSettings settings)
+        internal void EnsureQueues(MassiveJobsOptions options)
         {
             lock (_queues)
             {
-                for (var i = 0; i < settings.ImmediateWorkersCount; i++)
+                for (var i = 0; i < options.ImmediateWorkersCount; i++)
                 {
-                    EnsureQueue(string.Format(settings.ImmediateQueueNameTemplate, i));
+                    EnsureQueue(string.Format(options.ImmediateQueueNameTemplate, i));
                 }
 
-                EnsureQueue(settings.PeriodicQueueName);
+                EnsureQueue(options.PeriodicQueueName);
 
-                for (var i = 0; i < settings.LongRunningWorkersCount; i++)
+                for (var i = 0; i < options.LongRunningWorkersCount; i++)
                 {
-                    EnsureQueue(string.Format(settings.LongRunningQueueNameTemplate, i));
+                    EnsureQueue(string.Format(options.LongRunningQueueNameTemplate, i));
                 }
 
-                EnsureQueue(settings.FailedQueueName);
+                EnsureQueue(options.FailedQueueName);
             }
         }
 

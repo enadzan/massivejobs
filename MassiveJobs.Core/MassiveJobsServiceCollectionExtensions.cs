@@ -15,25 +15,25 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds MassiveJobs: the publisher (<see cref="IJobPublisher"/>), the workers, and a hosted service that starts them
         /// with the host and stops them with it. Register the jobs and the broker on the returned builder. Can be called
-        /// more than once (e.g. by several modules of an app): the settings actions add up.
+        /// more than once (e.g. by several modules of an app): the configure actions add up.
         /// <para>
         /// Without a host, start MassiveJobs yourself once the service provider is built:
         /// <c>await MassiveJobsMediator.Initialize(provider).StartAsync()</c>, and stop it with <c>StopAsync</c>.
         /// </para>
         /// </summary>
-        /// <param name="configure">Sets the <see cref="MassiveJobsSettings"/>. They can also come from configuration
-        /// (<c>services.AddOptions&lt;MassiveJobsSettings&gt;().BindConfiguration("MassiveJobs")</c>).</param>
-        public static MassiveJobsBuilder AddMassiveJobs(this IServiceCollection services, Action<MassiveJobsSettings> configure = null)
+        /// <param name="configure">Sets the <see cref="MassiveJobsOptions"/>. They can also come from configuration
+        /// (<c>services.AddOptions&lt;MassiveJobsOptions&gt;().BindConfiguration("MassiveJobs")</c>).</param>
+        public static MassiveJobsBuilder AddMassiveJobs(this IServiceCollection services, Action<MassiveJobsOptions> configure = null)
         {
             if (services == null) throw new ArgumentNullException(nameof(services));
 
-            var options = services.AddOptions<MassiveJobsSettings>();
-            if (configure != null) options.Configure(configure);
+            var optionsBuilder = services.AddOptions<MassiveJobsOptions>();
+            if (configure != null) optionsBuilder.Configure(configure);
 
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<MassiveJobsSettings>, MassiveJobsSettingsValidator>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<MassiveJobsOptions>, MassiveJobsOptionsValidator>());
 
-            // The library's own classes take the settings themselves.
-            services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<MassiveJobsSettings>>().Value);
+            // The library's own classes take the options themselves.
+            services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<MassiveJobsOptions>>().Value);
 
             // Every clock read and wait goes through it: tests replace it with a FakeTimeProvider.
             services.TryAddSingleton(TimeProvider.System);

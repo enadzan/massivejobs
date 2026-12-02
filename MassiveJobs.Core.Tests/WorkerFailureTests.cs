@@ -19,7 +19,7 @@ namespace MassiveJobs.Core.Tests
     [TestClass]
     public class WorkerFailureTests
     {
-        private MassiveJobsSettings _settings;
+        private MassiveJobsOptions _options;
         private InMemoryMessages _messages;
         private Counter _counter;
         private FakeTimeProvider _time;
@@ -29,7 +29,7 @@ namespace MassiveJobs.Core.Tests
         {
             _counter = new Counter();
             _messages = new InMemoryMessages();
-            _settings = new MassiveJobsSettings
+            _options = new MassiveJobsOptions
             {
                 ImmediateWorkersCount = 1,
                 LongRunningWorkersCount = 1
@@ -62,7 +62,7 @@ namespace MassiveJobs.Core.Tests
             services.AddLogging();
             if (_time != null) services.AddSingleton<TimeProvider>(_time);
 
-            var builder = services.AddMassiveJobs(o => o.CopyFrom(_settings))
+            var builder = services.AddMassiveJobs(o => o.CopyFrom(_options))
                 .WithJobsFromAssembly(typeof(WorkerFailureTests).Assembly)
                 .UseInMemoryBroker(_messages);
 
@@ -79,12 +79,12 @@ namespace MassiveJobs.Core.Tests
             StartJobs(_services, startWorkers);
         }
 
-        private string ImmediateQueue => string.Format(_settings.ImmediateQueueNameTemplate, 0);
-        private string PeriodicQueue => _settings.PeriodicQueueName;
+        private string ImmediateQueue => string.Format(_options.ImmediateQueueNameTemplate, 0);
+        private string PeriodicQueue => _options.PeriodicQueueName;
 
         private void PublishRaw(string routingKey, string typeTag, string body)
         {
-            var publisher = new InMemoryMessagePublisher(_settings, _messages);
+            var publisher = new InMemoryMessagePublisher(_options, _messages);
             publisher.PublishAsync(routingKey, new[]
             {
                 new RawMessage { TypeTag = typeTag, Body = Encoding.UTF8.GetBytes(body), IsPersistent = true }
@@ -105,7 +105,7 @@ namespace MassiveJobs.Core.Tests
 
             // The delay grows with the time the tag has been unknown (5 s, 5 s, 10 s, 20 s, 40 s), up to a minute, and the
             // last one ends at the timeout (30 min).
-            var timeout = _settings.UnknownJobTimeout;
+            var timeout = _options.UnknownJobTimeout;
             var unknownFor = TimeSpan.Zero;
             var steps = 0;
             while (unknownFor < timeout)
@@ -128,8 +128,8 @@ namespace MassiveJobs.Core.Tests
                 }
             }
 
-            WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _messages.GetCount(ImmediateQueue) == 0, 2000);
-            Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName), "in the failed queue after the timeout");
+            WaitFor(() => _messages.GetCount(_options.FailedQueueName) == 1 && _messages.GetCount(ImmediateQueue) == 0, 2000);
+            Assert.AreEqual(1, _messages.GetCount(_options.FailedQueueName), "in the failed queue after the timeout");
             Assert.AreEqual(0, _messages.GetCount(ImmediateQueue));
             Assert.AreEqual(5 + 29, steps, "5 growing delays, then a minute at a time from 80 s to 30 min");
         }
@@ -144,7 +144,7 @@ namespace MassiveJobs.Core.Tests
 
             WaitFor(() => _failingPublisher.DelayedPublishCount == 1 && _messages.GetCount(ImmediateQueue) == 1, 5000);
             Assert.AreEqual(0, _counter.Value);
-            Assert.AreEqual(0, _messages.GetCount(_settings.FailedQueueName));
+            Assert.AreEqual(0, _messages.GetCount(_options.FailedQueueName));
             Assert.AreEqual(1, _messages.GetDelayedCount(ImmediateQueue), "delayed for an app that knows the job");
 
             // The old version stops, the new one starts. The message comes back after its delay (5 s) and runs.
@@ -155,7 +155,7 @@ namespace MassiveJobs.Core.Tests
             WaitFor(() => _counter.Value == 1 && _messages.GetCount(ImmediateQueue) == 0, 5000);
             Assert.AreEqual(1, _counter.Value);
             Assert.AreEqual(0, _messages.GetCount(ImmediateQueue));
-            Assert.AreEqual(0, _messages.GetCount(_settings.FailedQueueName));
+            Assert.AreEqual(0, _messages.GetCount(_options.FailedQueueName));
         }
 
         [TestMethod]
@@ -166,9 +166,9 @@ namespace MassiveJobs.Core.Tests
             PublishRaw(ImmediateQueue, typeof(IncrementJob).FullName, "this is not json");
             IncrementJob.Publish(true);
 
-            WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _counter.Value == 1, 5000);
+            WaitFor(() => _messages.GetCount(_options.FailedQueueName) == 1 && _counter.Value == 1, 5000);
 
-            Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName));
+            Assert.AreEqual(1, _messages.GetCount(_options.FailedQueueName));
             Assert.AreEqual(0, _messages.GetCount(ImmediateQueue));
             Assert.AreEqual(1, _counter.Value);
         }
@@ -181,9 +181,9 @@ namespace MassiveJobs.Core.Tests
             PublishRaw(ImmediateQueue, null, "{}");
             IncrementJob.Publish(true);
 
-            WaitFor(() => _messages.GetCount(_settings.FailedQueueName) == 1 && _counter.Value == 1, 5000);
+            WaitFor(() => _messages.GetCount(_options.FailedQueueName) == 1 && _counter.Value == 1, 5000);
 
-            Assert.AreEqual(1, _messages.GetCount(_settings.FailedQueueName));
+            Assert.AreEqual(1, _messages.GetCount(_options.FailedQueueName));
             Assert.AreEqual(0, _messages.GetCount(ImmediateQueue));
         }
 
@@ -199,7 +199,7 @@ namespace MassiveJobs.Core.Tests
 
             WaitFor(() => _messages.GetCount(PeriodicQueue) == 1 && _counter.Value == 1, 5000);
 
-            Assert.AreEqual(0, _messages.GetCount(_settings.FailedQueueName));
+            Assert.AreEqual(0, _messages.GetCount(_options.FailedQueueName));
             Assert.AreEqual(1, _messages.GetCount(PeriodicQueue), "only the next run of the defined job is left");
             Assert.AreEqual(1, _counter.Value);
         }
@@ -209,7 +209,7 @@ namespace MassiveJobs.Core.Tests
         {
             // Retries are delayed publishes to the job's queue: the first one fails, so rescheduling the failing job throws
             // once and the worker restarts. One loop, so no other loop's ack covers the finished jobs by chance.
-            _settings.MaxDegreeOfParallelismPerWorker = 1;
+            _options.MaxDegreeOfParallelismPerWorker = 1;
             Build(failingRoutingKey: ImmediateQueue, failDelayedOnly: true, startWorkers: false);
             _services.GetRequiredService<IMessagePublisher>();
             _failingPublisher.FailuresLeft = 1;

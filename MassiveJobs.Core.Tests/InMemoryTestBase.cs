@@ -15,7 +15,7 @@ namespace MassiveJobs.Core.Tests
     /// </summary>
     public abstract class InMemoryTestBase
     {
-        protected MassiveJobsSettings Settings;
+        protected MassiveJobsOptions Options;
         protected InMemoryMessages Messages;
         internal Counter Counter;
         protected IServiceProvider Services;
@@ -34,7 +34,7 @@ namespace MassiveJobs.Core.Tests
         {
             Counter = new Counter();
             Messages = new InMemoryMessages();
-            Settings = new MassiveJobsSettings
+            Options = new MassiveJobsOptions
             {
                 ImmediateWorkersCount = 1,
                 LongRunningWorkersCount = 1
@@ -66,7 +66,7 @@ namespace MassiveJobs.Core.Tests
             services.AddSingleton(Counter);
             services.AddLogging();
 
-            services.AddMassiveJobs(o => o.CopyFrom(Settings))
+            services.AddMassiveJobs(o => o.CopyFrom(Options))
                 .WithJobsFromAssembly(typeof(InMemoryTestBase).Assembly)
                 .UseInMemoryBroker(Messages);
 
@@ -78,7 +78,7 @@ namespace MassiveJobs.Core.Tests
             StartJobs(Services, startWorkers);
         }
 
-        protected string ImmediateQueue => string.Format(Settings.ImmediateQueueNameTemplate, 0);
-        protected string PeriodicQueue => Settings.PeriodicQueueName;
+        protected string ImmediateQueue => string.Format(Options.ImmediateQueueNameTemplate, 0);
+        protected string PeriodicQueue => Options.PeriodicQueueName;
     }
 }

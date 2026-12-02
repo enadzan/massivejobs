@@ -3,12 +3,12 @@
 namespace MassiveJobs.Core
 {
     /// <summary>
-    /// The settings of an app's MassiveJobs, set with <c>services.AddMassiveJobs(o => …)</c>. They're options
-    /// (<c>IOptions&lt;MassiveJobsSettings&gt;</c>), so they can also be bound from configuration, e.g. with
-    /// <c>services.AddOptions&lt;MassiveJobsSettings&gt;().BindConfiguration("MassiveJobs")</c>. They're validated when
+    /// The options of an app's MassiveJobs, set with <c>services.AddMassiveJobs(o => …)</c>. Like any
+    /// <c>IOptions&lt;MassiveJobsOptions&gt;</c>, they can also be bound from configuration, e.g. with
+    /// <c>services.AddOptions&lt;MassiveJobsOptions&gt;().BindConfiguration("MassiveJobs")</c>. They're validated when
     /// MassiveJobs starts.
     /// </summary>
-    public class MassiveJobsSettings
+    public class MassiveJobsOptions
     {
         /// <summary>
         /// Prepended to the names of the queues and the exchange, so that several sets of queues can share a broker (or a

@@ -72,7 +72,7 @@ namespace MassiveJobs.Core.Tests
 
             CountingJob.Publish(TimeSpan.FromMinutes(5), 20_000);
 
-            Assert.AreEqual(1, Messages.GetCount(string.Format(Settings.LongRunningQueueNameTemplate, 0)));
+            Assert.AreEqual(1, Messages.GetCount(string.Format(Options.LongRunningQueueNameTemplate, 0)));
             Assert.AreEqual(0, Messages.GetCount(ImmediateQueue));
         }
 
@@ -89,7 +89,7 @@ namespace MassiveJobs.Core.Tests
 
             Assert.AreEqual(1, _publisher.DelayedPublishCount);
             Assert.AreEqual(1, Messages.GetCount(ImmediateQueue));
-            Assert.AreEqual(0, Messages.GetCount(Settings.FailedQueueName));
+            Assert.AreEqual(0, Messages.GetCount(Options.FailedQueueName));
         }
 
         [TestMethod]

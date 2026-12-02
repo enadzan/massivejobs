@@ -224,16 +224,16 @@ hosting, failed jobs, observability, trimming.
   per TFM); the rest of Phase 5 builds on it.
 - **Configuration** ✅. `services.AddMassiveJobs(o => …)` (Core, namespace `Microsoft.Extensions.DependencyInjection`, like
   XactJobs' `AddXactJobs`) returns a `MassiveJobsBuilder` (`WithJob…`, `UseInMemoryBroker`); `UseRabbitMq(o => …)` in the
-  RabbitMQ package. Both settings classes are `IOptions<T>`, bindable from configuration (POCOs; the app brings the binder),
+  RabbitMQ package. `MassiveJobsOptions` and `RabbitMqOptions` (renamed from `…Settings`) are `IOptions<T>`, bindable from configuration (POCOs; the app brings the binder),
   with `IValidateOptions` validators that report every problem at once. `MassiveJobsMediator.Initialize` resolves the
-  settings, the registries and the broker, so invalid settings, a bad registration or a missing broker fail at start (the
-  hosted service calls it). `RabbitMqSettings.ConnectionString` (AMQP URI) or the properties, not both (M8; the guest
+  options, the registries and the broker, so invalid options, a bad registration or a missing broker fail at start (the
+  hosted service calls it). `RabbitMqOptions.ConnectionString` (AMQP URI) or the properties, not both (M8; the guest
   defaults stay: RabbitMQ accepts guest only from localhost). `Core.Hosting` and `RabbitMqBroker.Hosting` folded into Core
   and RabbitMqBroker: 2 packages. `JobsBuilder` removed. Tests: a real host (`HostingTests`), configuration binding,
   validation, connection strings.
 - **Hosting:** stop drains running jobs within the host's shutdown timeout.
 - **Failed jobs:** `IFailedJobs` (peek, requeue, purge) over the failed queue (M6). `MaxRetries` and the long-running threshold
-  become settings (M5).
+  become options (M5).
 - **Observability:** `ActivitySource("MassiveJobs")` with W3C trace context in message headers; `Meter("MassiveJobs")`
   (published, succeeded, failed, retried, unknown-tag delays, duration); source-generated `LoggerMessage` logging (L1);
   health checks for the broker connection and the workers.

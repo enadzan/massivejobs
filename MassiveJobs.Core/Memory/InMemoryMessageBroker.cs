@@ -10,22 +10,22 @@ namespace MassiveJobs.Core.Memory
 {
     public class InMemoryMessagePublisher : IMessagePublisher
     {
-        private readonly MassiveJobsSettings _settings;
+        private readonly MassiveJobsOptions _options;
         private readonly InMemoryMessages _messages;
 
-        public InMemoryMessagePublisher(MassiveJobsSettings settings, InMemoryMessages messages)
+        public InMemoryMessagePublisher(MassiveJobsOptions options, InMemoryMessages messages)
         {
             _messages = messages;
-            _messages.EnsureQueues(settings);
+            _messages.EnsureQueues(options);
 
-            _settings = settings;
+            _options = options;
         }
 
         public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
             foreach (var msg in messages)
             {
-                _messages.EnqueueMessage(routingKey, msg, _settings.MaxQueueLength);
+                _messages.EnqueueMessage(routingKey, msg, _options.MaxQueueLength);
             }
 
             return Task.CompletedTask;
@@ -46,10 +46,10 @@ namespace MassiveJobs.Core.Memory
         private readonly InMemoryMessages _messages;
         private readonly ILoggerFactory _loggerFactory;
 
-        public InMemoryMessageConsumer(MassiveJobsSettings settings, InMemoryMessages messages, ILoggerFactory loggerFactory)
+        public InMemoryMessageConsumer(MassiveJobsOptions options, InMemoryMessages messages, ILoggerFactory loggerFactory)
         {
             _messages = messages;
-            _messages.EnsureQueues(settings);
+            _messages.EnsureQueues(options);
 
             _loggerFactory = loggerFactory;
         }

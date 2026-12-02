@@ -21,8 +21,8 @@ namespace MassiveJobs.RabbitMqBroker
 
         private readonly ConcurrentBag<IChannel> _channels = new ConcurrentBag<IChannel>();
 
-        public RabbitMqMessagePublisher(RabbitMqSettings rmqSettings, MassiveJobsSettings jobsSettings, ILogger<RabbitMqMessagePublisher> logger)
-            : base(rmqSettings, jobsSettings, logger)
+        public RabbitMqMessagePublisher(RabbitMqOptions rmqOptions, MassiveJobsOptions jobsOptions, ILogger<RabbitMqMessagePublisher> logger)
+            : base(rmqOptions, jobsOptions, logger)
         {
         }
 

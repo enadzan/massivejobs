@@ -17,7 +17,7 @@ namespace MassiveJobs.Core.Tests
     {
         private readonly IServiceProviderFactory<IServiceCollection> _serviceProviderFactory = new DefaultServiceProviderFactory();
 
-        private readonly MassiveJobsSettings _settings = new MassiveJobsSettings
+        private readonly MassiveJobsOptions _options = new MassiveJobsOptions
         {
             ImmediateWorkersCount = 2,
             // TestPublishParallel publishes 100,000 jobs faster than two workers holding 200 each can take them
@@ -42,7 +42,7 @@ namespace MassiveJobs.Core.Tests
             serviceCollection.AddSingleton<TimeProvider>(_time);
             serviceCollection.AddLogging();
 
-            serviceCollection.AddMassiveJobs(o => o.CopyFrom(_settings))
+            serviceCollection.AddMassiveJobs(o => o.CopyFrom(_options))
                 .WithJobsFromAssembly(typeof(InMemoryPublisherTest).Assembly)
                 .UseInMemoryBroker(_messages);
                 
@@ -59,9 +59,9 @@ namespace MassiveJobs.Core.Tests
         private int DelayedCount()
         {
             var count = 0;
-            for (var i = 0; i < _settings.ImmediateWorkersCount; i++)
+            for (var i = 0; i < _options.ImmediateWorkersCount; i++)
             {
-                count += _messages.GetDelayedCount(string.Format(_settings.ImmediateQueueNameTemplate, i));
+                count += _messages.GetDelayedCount(string.Format(_options.ImmediateQueueNameTemplate, i));
             }
 
             return count;
@@ -223,10 +223,10 @@ namespace MassiveJobs.Core.Tests
             MockJobInc.Publish(true, 10_000);
 
             var totalLongRunning = 0;
-            for (var i = 0; i < _settings.LongRunningWorkersCount; i++)
+            for (var i = 0; i < _options.LongRunningWorkersCount; i++)
             {
                 totalLongRunning +=
-                    _messages.GetCount(string.Format(_settings.LongRunningQueueNameTemplate, i));
+                    _messages.GetCount(string.Format(_options.LongRunningQueueNameTemplate, i));
             }
 
             Assert.AreEqual(1, totalLongRunning);

@@ -17,11 +17,11 @@ namespace MassiveJobs.RabbitMqBroker
     {
         private readonly ILoggerFactory _loggerFactory;
 
-        public RabbitMqMessageConsumer(RabbitMqSettings rmqSettings,
-            MassiveJobsSettings jobsSettings,
+        public RabbitMqMessageConsumer(RabbitMqOptions rmqOptions,
+            MassiveJobsOptions jobsOptions,
             ILoggerFactory loggerFactory,
             ILogger<RabbitMqMessageConsumer> consumerLogger)
-            : base(rmqSettings, jobsSettings, consumerLogger)
+            : base(rmqOptions, jobsOptions, consumerLogger)
         {
             _loggerFactory = loggerFactory;
         }

@@ -79,7 +79,7 @@ docker run -d --name mj-rabbit --user 999:999 -p 5672:5672 -e RABBITMQ_DEFAULT_V
 dotnet test MassiveJobs.RabbitMqBroker.Tests
 docker rm -f mj-rabbit
 
-# Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsSettings.BatchSize
+# Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsOptions.BatchSize
 dotnet build MassiveJobs.Benchmarks -c Release
 dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll drain --jobs 20000 --runs 3 --rabbitmq
 ```
@@ -117,10 +117,10 @@ files; only `Description` and `TargetFrameworks` belong there.
 
 ## Architecture (async, since Phase 3)
 
-Setup: `services.AddMassiveJobs(o => …)` registers the options (`IOptions<MassiveJobsSettings>` + validator; the settings
+Setup: `services.AddMassiveJobs(o => …)` registers the options (`IOptions<MassiveJobsOptions>` + validator; the options
 singleton the library's classes take is its `Value`), the default services (`TryAdd`, so an app or test can replace them),
 and `MassiveJobsHostedService`. `MassiveJobsBuilder` registers jobs and the broker (`UseInMemoryBroker`, `UseRabbitMq`).
-`MassiveJobsMediator.Initialize(provider)` (the hosted service calls it at start) resolves the settings, both registries and
+`MassiveJobsMediator.Initialize(provider)` (the hosted service calls it at start) resolves the options, both registries and
 the broker, so every configuration error surfaces there; then it sets the static mediator. Without a host, tests and apps
 call it themselves (`TestUtilities.StartJobs`).
 
@@ -190,7 +190,7 @@ adds `x-single-active-consumer`. There is one periodic queue on purpose: every c
 
 Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`),
 `ReceiverOptions` (`IMessageBroker.cs`), `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `JobRegistry`/`JobRegistration`/`JobTagAttribute`, `IWorkerCoordinator`,
-`MassiveJobsSettings`, `PeriodicJobAttribute`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
+`MassiveJobsOptions`, `PeriodicJobAttribute`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
 `PeriodicJobRegistry` and `WorkerType` are internal.
 
 ## Rules for changes
@@ -213,7 +213,7 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
    build warning (an error in CI).
 6. **Logging:** use message templates (`LogError(ex, "Failed running job {JobType}", …)`), not string interpolation.
 7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` and `Microsoft.Extensions.Options`
-   (+ polyfills for .NET Framework). Configuration binding is the app's: settings are POCOs, no `Configuration.Binder` dependency.
+   (+ polyfills for .NET Framework). Configuration binding is the app's: options are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
    The last published version is 0.45.1 (July 2021). `master` contains unreleased breaking changes since then.
 9. License is **LGPL-3.0-only**. Don't paste in code under incompatible licenses.

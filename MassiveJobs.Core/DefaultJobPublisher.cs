@@ -25,12 +25,12 @@ namespace MassiveJobs.Core
         private int _nextLongRunningWorkerIndex;
 
         protected readonly ILogger<DefaultJobPublisher> Logger;
-        protected readonly MassiveJobsSettings Settings;
+        protected readonly MassiveJobsOptions Options;
         protected readonly IMessagePublisher MessagePublisher;
         protected readonly JobRegistry JobRegistry;
         protected readonly IJobSerializer JobSerializer;
 
-        public DefaultJobPublisher(MassiveJobsSettings settings,
+        public DefaultJobPublisher(MassiveJobsOptions options,
             IMessagePublisher messagePublisher,
             JobRegistry jobRegistry,
             IJobSerializer jobSerializer,
@@ -38,9 +38,9 @@ namespace MassiveJobs.Core
             ILogger<DefaultJobPublisher> logger)
         {
             TimeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-            _batchSize = settings.PublishBatchSize > 0 ? settings.PublishBatchSize : (ushort)100;
+            _batchSize = options.PublishBatchSize > 0 ? options.PublishBatchSize : (ushort)100;
 
-            Settings = settings;
+            Options = options;
             MessagePublisher = messagePublisher;
             JobRegistry = jobRegistry;
             JobSerializer = jobSerializer;
@@ -50,8 +50,8 @@ namespace MassiveJobs.Core
             // don't all publish to the first queue.
             var start = Environment.TickCount & int.MaxValue;
 
-            if (settings.ImmediateWorkersCount > 0) _nextImmediateWorkerIndex = start % settings.ImmediateWorkersCount;
-            if (settings.LongRunningWorkersCount > 0) _nextLongRunningWorkerIndex = start % settings.LongRunningWorkersCount;
+            if (options.ImmediateWorkersCount > 0) _nextImmediateWorkerIndex = start % options.ImmediateWorkersCount;
+            if (options.LongRunningWorkersCount > 0) _nextLongRunningWorkerIndex = start % options.LongRunningWorkersCount;
         }
 
         public TimeProvider TimeProvider { get; }
@@ -104,20 +104,20 @@ namespace MassiveJobs.Core
         {
             if (jobInfo.HasErrors && jobInfo.Retries >= MaxRetries)
             {
-                return Settings.FailedQueueName;
+                return Options.FailedQueueName;
             }
 
             if (jobInfo.PeriodicRunInfo != null)
             {
-                return Settings.PeriodicQueueName;
+                return Options.PeriodicQueueName;
             }
 
             if (jobInfo.TimeoutMs >= LongRunningThresholdMs)
             {
-                return FormatRoutingKey(Settings.LongRunningQueueNameTemplate, Settings.LongRunningWorkersCount, ref _nextLongRunningWorkerIndex);
+                return FormatRoutingKey(Options.LongRunningQueueNameTemplate, Options.LongRunningWorkersCount, ref _nextLongRunningWorkerIndex);
             }
 
-            return FormatRoutingKey(Settings.ImmediateQueueNameTemplate, Settings.ImmediateWorkersCount, ref _nextImmediateWorkerIndex);
+            return FormatRoutingKey(Options.ImmediateQueueNameTemplate, Options.ImmediateWorkersCount, ref _nextImmediateWorkerIndex);
         }
 
         protected string FormatRoutingKey(string template, int workersCount, ref int workerIndex)
