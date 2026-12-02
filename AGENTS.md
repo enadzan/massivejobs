@@ -116,7 +116,7 @@ is on NuGet.
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 129/129 on net10.0 and net11.0, about 10 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 133/133 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 85,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
@@ -156,7 +156,7 @@ Setup: `services.AddMassiveJobs(o => …)` registers the options (`IOptions<Mass
 singleton the library's classes take is its `Value`), the default services (`TryAdd`, so an app or test can replace them),
 and `MassiveJobsHostedService`. `MassiveJobsBuilder` registers jobs and the broker (`UseInMemoryBroker`, `UseRabbitMq`).
 `MassiveJobsMediator.Initialize(provider)` (the hosted service calls it in `StartingAsync`, before any hosted service
-starts, and clears it in `StoppedAsync`; in `StartAsync`/`StopAsync` on a host older than 8.0) resolves the options, both registries and
+starts, and clears it in `StoppedAsync` or when it's disposed; in `StartAsync`/`StopAsync` on a host older than 8.0) resolves the options, both registries and
 the broker, and checks that the serializer has metadata for every registered job's arguments, so every configuration error
 surfaces there; then it sets the static mediator. Without a host, tests and apps
 call it themselves (`TestUtilities.StartJobs`).
@@ -165,7 +165,7 @@ Publish path:
 
 ```
 Job<T,A>.PublishAsync(args)       static facade over MassiveJobsMediator.DefaultInstance (set by the host; last Initialize wins);
-                                  sync Publish blocks; both only add the job inside a JobBatch
+                                  sync Publish blocks; inside a JobBatch both only add the job (the batch's publisher sends it)
 IJobPublisher.PublishAsync(jobs)  the DI-first API; sync Publish() is a documented blocking wrapper
   -> DefaultJobPublisher (scoped)
        routing: failed more than MaxRetries times -> failed queue (not delayed); PeriodicRunInfo -> the periodic queue;

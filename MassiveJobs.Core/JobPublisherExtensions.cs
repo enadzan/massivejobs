@@ -8,7 +8,8 @@ namespace MassiveJobs.Core
 {
     /// <summary>
     /// Convenience overloads on <see cref="IJobPublisher"/>. Every sync method has an async counterpart;
-    /// prefer the async ones (the sync ones block until the broker has accepted the jobs).
+    /// prefer the async ones (the sync ones block until the broker has accepted the jobs). The async overloads that end
+    /// with a <see cref="CancellationToken"/> take it positionally: <c>publisher.PublishAsync&lt;MyJob, int&gt;(42, ct)</c>.
     /// </summary>
     public static class JobPublisherExtensions
     {
@@ -28,6 +29,17 @@ namespace MassiveJobs.Core
             CancellationToken cancellationToken = default)
             => publisher.PublishAsync(new[] { JobInfo.For<TJob, TArgs>(jobArgs, publisher.TimeProvider.UtcNow().Add(runIn), null, jobTimeoutMs) }, cancellationToken);
 
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, null, null, cancellationToken);
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, DateTime? runAtUtc, CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, runAtUtc, null, cancellationToken);
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, TArgs jobArgs, TimeSpan runIn, CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, runIn, null, cancellationToken);
+
+        // Many jobs of one type
+
         public static void Publish<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, DateTime? runAtUtc = null, int? jobTimeoutMs = null)
             => publisher.Publish(ForEach<TJob, TArgs>(jobArgs, runAtUtc, jobTimeoutMs));
 
@@ -41,6 +53,17 @@ namespace MassiveJobs.Core
         public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, TimeSpan runIn, int? jobTimeoutMs = null,
             CancellationToken cancellationToken = default)
             => publisher.PublishAsync<TJob, TArgs>(jobArgs, publisher.TimeProvider.UtcNow().Add(runIn), jobTimeoutMs, cancellationToken);
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, null, null, cancellationToken);
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, DateTime? runAtUtc,
+            CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, runAtUtc, null, cancellationToken);
+
+        public static Task PublishAsync<TJob, TArgs>(this IJobPublisher publisher, IEnumerable<TArgs> jobArgs, TimeSpan runIn,
+            CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob, TArgs>(jobArgs, runIn, null, cancellationToken);
 
         // Jobs without arguments
 
@@ -57,6 +80,15 @@ namespace MassiveJobs.Core
         public static Task PublishAsync<TJob>(this IJobPublisher publisher, TimeSpan runIn, int? jobTimeoutMs = null,
             CancellationToken cancellationToken = default)
             => publisher.PublishAsync(new[] { JobInfo.For<TJob, VoidArgs>(null, publisher.TimeProvider.UtcNow().Add(runIn), null, jobTimeoutMs) }, cancellationToken);
+
+        public static Task PublishAsync<TJob>(this IJobPublisher publisher, CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob>(null, null, cancellationToken);
+
+        public static Task PublishAsync<TJob>(this IJobPublisher publisher, DateTime? runAtUtc, CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob>(runAtUtc, null, cancellationToken);
+
+        public static Task PublishAsync<TJob>(this IJobPublisher publisher, TimeSpan runIn, CancellationToken cancellationToken)
+            => publisher.PublishAsync<TJob>(runIn, null, cancellationToken);
 
         public static void Publish(this IJobPublisher publisher, JobInfo jobInfo)
             => publisher.Publish(new[] { jobInfo });

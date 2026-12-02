@@ -13,8 +13,9 @@ namespace MassiveJobs.Core
         Task PublishAsync(IEnumerable<JobInfo> jobs, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Synchronous wrapper around <see cref="PublishAsync"/>, for .NET Framework and simple apps.
-        /// It blocks the calling thread until the broker has accepted the jobs. Prefer <see cref="PublishAsync"/>.
+        /// Synchronous wrapper around <see cref="PublishAsync"/>, for code that can't await (constructors, synchronous
+        /// interfaces, call chains that aren't async). It blocks the calling thread until the broker has accepted the jobs.
+        /// Prefer <see cref="PublishAsync"/>.
         /// </summary>
         void Publish(IEnumerable<JobInfo> jobs);
 

@@ -253,6 +253,25 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public async Task A_failed_host_start_leaves_no_static_API_behind_once_the_host_is_disposed()
+        {
+            var builder = CreateBuilder();
+            builder.Services.AddMassiveJobs(o => o.StartWorkers = false)
+                .WithJob<HostedJob>("hosted")
+                .UseInMemoryBroker(_messages);
+
+            // Starts after MassiveJobs has set up the static API, and fails: the host never stops.
+            builder.Services.AddHostedService<FailingService>();
+
+            using (var host = builder.Build())
+            {
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => host.StartAsync());
+            }
+
+            Assert.IsFalse(MassiveJobsMediator.IsInitialized, "disposing the host cleared it");
+        }
+
+        [TestMethod]
         public void AddMassiveJobs_can_be_called_by_several_modules()
         {
             var services = new ServiceCollection();
@@ -289,6 +308,13 @@ namespace MassiveJobs.Core.Tests
                 HostedJob.Publish();
                 return Task.CompletedTask;
             }
+        }
+
+        internal class FailingService : IHostedService
+        {
+            public Task StartAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("can't start");
+
+            public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         }
 
         // Not derived from Job: the other tests' assembly scans don't register them.
