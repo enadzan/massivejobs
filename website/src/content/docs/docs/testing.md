@@ -36,7 +36,7 @@ finally
 `MassiveJobsMediator` is an `IJobPublisher` too, so tests can publish without a scope. The jobs run on other threads:
 wait for their effect with a timeout (a loop that checks a condition), not a fixed sleep.
 
-`MassiveJobsMediator.Initialize` sets the static instance the static `Publish` methods use, so tests that start
+`MassiveJobsMediator.Initialize` sets the static instance the static `PublishAsync`/`Publish` methods use, so tests that start
 MassiveJobs this way can't run in parallel with each other.
 
 ## Fake time

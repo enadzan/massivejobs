@@ -12,8 +12,8 @@ await publisher.PublishAsync<RemindAbandonedCart, int>(cartId, TimeSpan.FromMinu
 // at a time (UTC)
 await publisher.PublishAsync<SendNewsletter, int>(issueId, issue.SendAtUtc);
 
-// static API
-RemindAbandonedCart.Publish(cartId, TimeSpan.FromMinutes(15));
+// or with the static API, without injecting a publisher (see Jobs)
+await RemindAbandonedCart.PublishAsync(cartId, TimeSpan.FromMinutes(15));
 ```
 
 A `TimeSpan` is counted from the publisher's clock (`IJobPublisher.TimeProvider`, the system clock unless you register

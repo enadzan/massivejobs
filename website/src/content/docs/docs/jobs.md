@@ -102,26 +102,37 @@ await publisher.PublishAsync<ResizeImage, ResizeArgs>(                 // many a
     paths.Select(p => new ResizeArgs(p, 320)));
 ```
 
-Every method has a synchronous twin, `Publish`, which blocks until the broker has confirmed: for .NET Framework code that
-can't be async. Prefer `PublishAsync`.
+Every method has a synchronous twin, `Publish`, which blocks a thread until the broker has confirmed: for code that can't
+`await` (constructors, synchronous interfaces, call chains that aren't async). Prefer `PublishAsync`.
 
 To run a job later, pass a `TimeSpan` or a UTC time: see [Scheduling](../scheduling/).
 
-### From static code
+### The static API
 
-Classes derived from `Job`/`JobAsync` have static `Publish` methods, for code that has no access to DI:
+Classes derived from `Job`/`JobAsync` also have static `PublishAsync` and `Publish` methods, with the same overloads, so
+any code can publish without injecting anything:
 
 ```csharp
-ResizeImage.Publish(new ResizeArgs(path, 320));
-ResizeImage.Publish(new ResizeArgs(path, 320), TimeSpan.FromMinutes(5));
+await ResizeImage.PublishAsync(new ResizeArgs(path, 320));
+await ResizeImage.PublishAsync(new ResizeArgs(path, 320), TimeSpan.FromMinutes(5));
+
+ResizeImage.Publish(new ResizeArgs(path, 320)); // blocks until the broker has confirmed
 ```
 
-They go through `MassiveJobsMediator.DefaultInstance`, which the host sets when it starts MassiveJobs, and they block until
-the broker has confirmed.
+They publish through `MassiveJobsMediator.DefaultInstance`, the same publisher you'd inject, which the host sets up before
+any hosted service starts and clears after all have stopped. What to keep in mind:
+
+- It's one instance per process: two hosts in one process (parallel integration tests, for example) share it, and the
+  last one started wins. Inject `IJobPublisher` there.
+- Code that publishes through it doesn't show the dependency, and a unit test can't swap it for a fake.
+- Plain job classes (registered with `WithJob`, not derived from `Job`/`JobAsync`) don't have these methods.
+
+Every static method also takes an `IJobPublisher` explicitly: `ResizeImage.PublishAsync(args, publisher)`.
 
 ### Several jobs together
 
-`JobBatch` collects the jobs published with the static methods and sends them in one go when the batch ends. It flows
+`JobBatch` collects the jobs published with the static methods and sends them in one go when the batch ends (inside a
+batch, `PublishAsync` returns at once). It flows
 across `await`, and a nested batch joins the outer one:
 
 ```csharp
@@ -129,7 +140,7 @@ await JobBatch.DoAsync(async () =>
 {
     foreach (var order in await LoadOrdersAsync())
     {
-        SendInvoice.Publish(order.Id);
+        await SendInvoice.PublishAsync(order.Id);
     }
 });
 ```

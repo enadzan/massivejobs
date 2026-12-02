@@ -12,12 +12,16 @@ namespace MassiveJobs.Core
     /// Starts MassiveJobs with the host: checks the options and the registrations, points the static API
     /// (<c>Job&lt;…&gt;.Publish</c>) at this host's services, and starts the workers unless
     /// <see cref="MassiveJobsOptions.StartWorkers"/> is false. Stops the workers (waiting for running jobs) when the host stops.
+    /// The static API is set up in <see cref="StartingAsync"/>, before any hosted service starts, and cleared in
+    /// <see cref="StoppedAsync"/>, after all have stopped: other hosted services can publish in their StartAsync and
+    /// StopAsync whatever their order. A host older than 8.0 doesn't call those two; then StartAsync and StopAsync do it.
     /// </summary>
-    internal sealed class MassiveJobsHostedService : IHostedService
+    internal sealed class MassiveJobsHostedService : IHostedLifecycleService
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<MassiveJobsHostedService> _logger;
         private MassiveJobsMediator? _mediator;
+        private bool _hostCallsLifecycle;
 
         public MassiveJobsHostedService(IServiceProvider serviceProvider, ILogger<MassiveJobsHostedService> logger)
         {
@@ -25,19 +29,27 @@ namespace MassiveJobs.Core
             _logger = logger;
         }
 
+        public Task StartingAsync(CancellationToken cancellationToken)
+        {
+            _hostCallsLifecycle = true;
+            Initialize();
+            return Task.CompletedTask;
+        }
+
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            Log.Starting(_logger);
-
-            // Throws on invalid options or registrations, which stops the host from starting.
-            _mediator = MassiveJobsMediator.Initialize(_serviceProvider);
+            var mediator = _mediator ?? Initialize();
 
             if (_serviceProvider.GetRequiredService<MassiveJobsOptions>().StartWorkers)
             {
                 // Returns quickly: workers connect to the broker in the background and retry with backoff.
-                await _mediator.StartAsync(cancellationToken).ConfigureAwait(false);
+                await mediator.StartAsync(cancellationToken).ConfigureAwait(false);
             }
         }
+
+        public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         public async Task StopAsync(CancellationToken cancellationToken)
         {
@@ -52,9 +64,30 @@ namespace MassiveJobs.Core
             }
             finally
             {
-                MassiveJobsMediator.Deinitialize(mediator);
-                _mediator = null;
+                if (!_hostCallsLifecycle) Deinitialize();
             }
+        }
+
+        public Task StoppedAsync(CancellationToken cancellationToken)
+        {
+            Deinitialize();
+            return Task.CompletedTask;
+        }
+
+        private MassiveJobsMediator Initialize()
+        {
+            Log.Starting(_logger);
+
+            // Throws on invalid options or registrations, which stops the host from starting.
+            _mediator = MassiveJobsMediator.Initialize(_serviceProvider);
+            return _mediator;
+        }
+
+        private void Deinitialize()
+        {
+            // Clears the static API only if it still points at this host, and stops the workers if they're still running.
+            MassiveJobsMediator.Deinitialize(_mediator);
+            _mediator = null;
         }
     }
 }
