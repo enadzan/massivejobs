@@ -24,7 +24,7 @@
     <!-- netstandard2.0 only; in-box on net10.0+ -->
     <PackageVersion Include="System.Text.Json" Version="10.0.15" />
     <!-- Last 6.x. Moving to 7.x (async-only API) is Phase 3. -->
-    <PackageVersion Include="RabbitMQ.Client" Version="6.8.1" />
+    <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>
 
   <ItemGroup Label="Tests">
