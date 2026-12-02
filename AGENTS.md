@@ -87,7 +87,7 @@ CI=true dotnet build MassiveJobs.slnx -c Release
 # --user 999:999: on this dev box the image otherwise crashes at startup (eacces on .erlang.cookie).
 docker run -d --name mj-rabbit --user 999:999 -p 5672:5672 -e RABBITMQ_DEFAULT_VHOST=massivejobs.tests rabbitmq:4-management
 dotnet test MassiveJobs.RabbitMqBroker.Tests
-docker rm -f mj-rabbit
+docker rm -fv mj-rabbit    # -v: also its anonymous data volume, or every run leaves one behind
 
 # Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsOptions.BatchSize
 dotnet build MassiveJobs.Benchmarks -c Release
@@ -101,7 +101,7 @@ dotnet publish MassiveJobs.AotSmoke -c Release -f net10.0 -p:SmokeTrimmedOnly=tr
 ```
 
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
-(`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
+(`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
 Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 123/123 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 12/12 per TFM, about 1 s.
