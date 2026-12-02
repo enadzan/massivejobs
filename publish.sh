@@ -26,8 +26,8 @@ packages=(
     "MassiveJobs.RabbitMqBroker/bin/Release/MassiveJobs.RabbitMqBroker.$version.nupkg"
 )
 
-# GeneratePackageOnBuild: the build creates the packages (dotnet pack wouldn't build). Old ones are removed first, so a failed
-# build can't leave a stale package to push
+# GeneratePackageOnBuild: the build creates the packages (no dotnet pack: it would pack again, and fails). Old ones are
+# removed first, so a failed build can't leave a stale package to push
 rm -f "${packages[@]}" "${packages[@]/%.nupkg/.snupkg}"
 
 dotnet build -c Release --disable-build-servers MassiveJobs.Core/MassiveJobs.Core.csproj

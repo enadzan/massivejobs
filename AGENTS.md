@@ -82,7 +82,7 @@ dotnet build MassiveJobs.slnx                     # no warnings expected (the li
 dotnet test MassiveJobs.Core.Tests                # net11.0 and net10.0 (plus net481 on Windows)
 dotnet test MassiveJobs.Core.Tests -f net10.0     # one TFM
 dotnet test MassiveJobs.Core.Generators.Tests     # the generator's diagnostics and output
-dotnet pack MassiveJobs.slnx -c Release -o artifacts   # the build also creates them, in bin/<Configuration> (GeneratePackageOnBuild)
+dotnet build MassiveJobs.slnx -c Release          # also the packages, in each package project's bin/Release (GeneratePackageOnBuild)
 
 # Same as CI: warnings become errors and ContinuousIntegrationBuild is on
 CI=true dotnet build MassiveJobs.slnx -c Release
