@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
 
   <!-- Central Package Management: every package version lives here. -->
 
@@ -15,18 +15,26 @@
   <PropertyGroup>
     <MicrosoftExtensionsVersion>10.0.15</MicrosoftExtensionsVersion>
     <MicrosoftExtensionsVersion Condition="'$(TargetFramework)' == 'net11.0'">11.0.0</MicrosoftExtensionsVersion>
+    <!-- dotnet/extensions packages (FakeTimeProvider) have their own version line. -->
+    <MicrosoftExtensionsLibrariesVersion>10.11.1</MicrosoftExtensionsLibrariesVersion>
+    <MicrosoftExtensionsLibrariesVersion Condition="'$(TargetFramework)' == 'net11.0'">11.0.1</MicrosoftExtensionsLibrariesVersion>
   </PropertyGroup>
 
   <ItemGroup Label="Libraries">
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="$(MicrosoftExtensionsVersion)" />
+    <!-- Comes with Hosting.Abstractions anyway (through Diagnostics.Abstractions); in-box on net11.0. -->
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="$(MicrosoftExtensionsVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions" Version="$(MicrosoftExtensionsVersion)" />
     <!-- netstandard2.0 only; in-box on net10.0+ -->
     <PackageVersion Include="System.Text.Json" Version="10.0.15" />
     <!-- netstandard2.0 polyfills (in-box on net10.0+) -->
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
     <PackageVersion Include="System.Threading.Channels" Version="10.0.15" />
-    <!-- Last 6.x. Moving to 7.x (async-only API) is Phase 3. -->
+    <PackageVersion Include="Microsoft.Bcl.TimeProvider" Version="10.0.15" />
+    <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="10.0.15" />
+    <!-- 7.x: the async IChannel API -->
     <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>
 
@@ -34,11 +42,14 @@
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="$(MicrosoftExtensionsVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="$(MicrosoftExtensionsVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="MSTest.TestAdapter" Version="4.5.3" />
     <PackageVersion Include="MSTest.TestFramework" Version="4.5.3" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="TimeZoneConverter" Version="8.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="$(MicrosoftExtensionsLibrariesVersion)" />
   </ItemGroup>
 
 </Project>

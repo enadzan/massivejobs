@@ -33,7 +33,7 @@ namespace MassiveJobs.Core
         {
             if (JobBatch.IsActive)
             {
-                JobBatch.Add(JobInfo.For<TJob, TArgs>(args, runIn, null, timeoutMs));
+                JobBatch.Add(JobInfo.For<TJob, TArgs>(args, publisher.TimeProvider.UtcNow().Add(runIn), null, timeoutMs));
                 return;
             }
 
@@ -56,12 +56,12 @@ namespace MassiveJobs.Core
             publisher.Publish<TJob, TArgs>(args, runAtUtc, timeoutMs);
         }
 
-        protected static void Publish(TArgs args, string groupKey, int? timeoutMs = null)
+        protected static void Publish(TArgs args, string? groupKey, int? timeoutMs = null)
         {
             Publish(args, groupKey, MassiveJobsMediator.DefaultInstance, timeoutMs);
         }
 
-        protected static void Publish(TArgs args, string groupKey, IJobPublisher publisher, int? timeoutMs = null)
+        protected static void Publish(TArgs args, string? groupKey, IJobPublisher publisher, int? timeoutMs = null)
         {
             var jobInfo = JobInfo.For<TJob, TArgs>(args, groupKey, timeoutMs);
 
@@ -81,17 +81,17 @@ namespace MassiveJobs.Core
 
         public static void Publish(int? timeoutMs = null)
         {
-            JobAsync<TJob, VoidArgs>.Publish(null, timeoutMs);
+            JobAsync<TJob, VoidArgs>.Publish(null!, timeoutMs);
         }
 
         public static void Publish(TimeSpan runIn, int? timeoutMs)
         {
-            JobAsync<TJob, VoidArgs>.Publish(null, runIn, timeoutMs);
+            JobAsync<TJob, VoidArgs>.Publish(null!, runIn, timeoutMs);
         }
 
         public static void Publish(DateTime runAtUtc, int? timeoutMs)
         {
-            JobAsync<TJob, VoidArgs>.Publish(null, runAtUtc, timeoutMs);
+            JobAsync<TJob, VoidArgs>.Publish(null!, runAtUtc, timeoutMs);
         }
     }
 

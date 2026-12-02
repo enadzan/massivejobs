@@ -20,20 +20,20 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         [TestMethod]
         public async Task Publishing_works_again_after_the_broker_closed_a_channel()
         {
-            var settings = new MassiveJobsSettings("c4.");
-            var rabbitMqSettings = new RabbitMqSettings { VirtualHost = "massivejobs.tests" };
+            var options = new MassiveJobsOptions { NamePrefix = "c4." };
+            var rabbitMqOptions = new RabbitMqOptions { VirtualHost = "massivejobs.tests" };
 
-            var publisher = new RabbitMqMessagePublisher(rabbitMqSettings, settings, NullLogger<RabbitMqMessagePublisher>.Instance);
+            var publisher = new RabbitMqMessagePublisher(rabbitMqOptions, options, NullLogger<RabbitMqMessagePublisher>.Instance);
             await using (publisher)
             {
-                var queue = string.Format(settings.ImmediateQueueNameTemplate, 0);
+                var queue = string.Format(options.ImmediateQueueNameTemplate, 0);
                 var message = new[] { new RawMessage { TypeTag = "t", Body = new byte[] { 1 }, IsPersistent = false } };
 
                 // Connects and declares the topology.
                 await publisher.PublishAsync(queue, message);
 
-                var exchange = settings.NamePrefix + "massivejobs.direct";
-                var factory = new ConnectionFactory { VirtualHost = rabbitMqSettings.VirtualHost };
+                var exchange = options.NamePrefix + "massivejobs.direct";
+                var factory = new ConnectionFactory { VirtualHost = rabbitMqOptions.VirtualHost };
                 var connection = await factory.CreateConnectionAsync();
                 await using (connection)
                 {

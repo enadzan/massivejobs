@@ -23,7 +23,7 @@ namespace MassiveJobs.Core.Cron
 
 		private bool _isIntervalBased;
 
-		public CronSequenceGenerator(string expression, string timeZoneInfoId = null)
+		public CronSequenceGenerator(string expression, string? timeZoneInfoId = null)
 			: this(expression, string.IsNullOrWhiteSpace(timeZoneInfoId) ? TimeZoneInfo.Local : TimeZoneInfo.FindSystemTimeZoneById(timeZoneInfoId))
 		{
 		}

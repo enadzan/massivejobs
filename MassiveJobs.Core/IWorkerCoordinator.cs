@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,8 +13,10 @@ namespace MassiveJobs.Core
         Task StartAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Stops the workers and waits for in-flight jobs to finish or observe cancellation.
-        /// Messages that weren't completed are redelivered.
+        /// Stops the workers gracefully: they take no new jobs, and the running jobs get to finish, for at most
+        /// <see cref="MassiveJobsOptions.ShutdownTimeout"/> or until <paramref name="cancellationToken"/> is cancelled
+        /// (the host's shutdown timeout). Then the jobs still running are cancelled, and it waits at most 5 s more for them.
+        /// Messages of jobs that didn't finish are redelivered, without counting a retry.
         /// </summary>
         Task StopAsync(CancellationToken cancellationToken = default);
 

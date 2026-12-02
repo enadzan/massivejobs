@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,38 +10,30 @@ namespace MassiveJobs.Core
 {
     public class DefaultJobPublisher : IJobPublisher
     {
-        /// <summary>
-        /// Jobs with a timeout at or above this go to the long-running queues.
-        /// </summary>
-        public const int LongRunningThresholdMs = 10_000;
-
-        /// <summary>
-        /// Failed jobs are retried this many times, then moved to the failed queue.
-        /// </summary>
-        public const int MaxRetries = 25;
-
         private readonly ushort _batchSize;
 
         private int _nextImmediateWorkerIndex;
         private int _nextLongRunningWorkerIndex;
 
         protected readonly ILogger<DefaultJobPublisher> Logger;
-        protected readonly MassiveJobsSettings Settings;
+        protected readonly MassiveJobsOptions Options;
         protected readonly IMessagePublisher MessagePublisher;
-        protected readonly IJobTypeProvider JobTypeProvider;
+        protected readonly JobRegistry JobRegistry;
         protected readonly IJobSerializer JobSerializer;
 
-        public DefaultJobPublisher(MassiveJobsSettings settings,
+        public DefaultJobPublisher(MassiveJobsOptions options,
             IMessagePublisher messagePublisher,
-            IJobTypeProvider jobTypeProvider,
+            JobRegistry jobRegistry,
             IJobSerializer jobSerializer,
+            TimeProvider timeProvider,
             ILogger<DefaultJobPublisher> logger)
         {
-            _batchSize = settings.PublishBatchSize > 0 ? settings.PublishBatchSize : (ushort)100;
+            TimeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+            _batchSize = options.PublishBatchSize > 0 ? options.PublishBatchSize : (ushort)100;
 
-            Settings = settings;
+            Options = options;
             MessagePublisher = messagePublisher;
-            JobTypeProvider = jobTypeProvider;
+            JobRegistry = jobRegistry;
             JobSerializer = jobSerializer;
             Logger = logger;
 
@@ -48,9 +41,11 @@ namespace MassiveJobs.Core
             // don't all publish to the first queue.
             var start = Environment.TickCount & int.MaxValue;
 
-            if (settings.ImmediateWorkersCount > 0) _nextImmediateWorkerIndex = start % settings.ImmediateWorkersCount;
-            if (settings.LongRunningWorkersCount > 0) _nextLongRunningWorkerIndex = start % settings.LongRunningWorkersCount;
+            if (options.ImmediateWorkersCount > 0) _nextImmediateWorkerIndex = start % options.ImmediateWorkersCount;
+            if (options.LongRunningWorkersCount > 0) _nextLongRunningWorkerIndex = start % options.LongRunningWorkersCount;
         }
+
+        public TimeProvider TimeProvider { get; }
 
         public virtual void Dispose()
         {
@@ -94,26 +89,28 @@ namespace MassiveJobs.Core
 
         /// <summary>
         /// The queue of a job. Scheduled jobs and retries go to the queue they run from, delayed by the broker until
-        /// <see cref="JobInfo.RunAtUtc"/>; runs of periodic jobs to the periodic queue.
+        /// <see cref="JobInfo.RunAtUtc"/>; runs of periodic jobs to the periodic queue; jobs that failed more than
+        /// <see cref="MassiveJobsOptions.MaxRetries"/> times to the failed queue, at once.
         /// </summary>
         protected virtual string GetRoutingKey(JobInfo jobInfo)
         {
-            if (jobInfo.HasErrors && jobInfo.Retries >= MaxRetries)
+            // Retries counts the failures: the job ran Retries times, and is retried while that's at most MaxRetries.
+            if (jobInfo.HasErrors && jobInfo.Retries > Options.MaxRetries)
             {
-                return Settings.FailedQueueName;
+                return Options.FailedQueueName;
             }
 
             if (jobInfo.PeriodicRunInfo != null)
             {
-                return Settings.PeriodicQueueName;
+                return Options.PeriodicQueueName;
             }
 
-            if (jobInfo.TimeoutMs >= LongRunningThresholdMs)
+            if (jobInfo.TimeoutMs.HasValue && TimeSpan.FromMilliseconds(jobInfo.TimeoutMs.Value) >= Options.LongRunningThreshold)
             {
-                return FormatRoutingKey(Settings.LongRunningQueueNameTemplate, Settings.LongRunningWorkersCount, ref _nextLongRunningWorkerIndex);
+                return FormatRoutingKey(Options.LongRunningQueueNameTemplate, Options.LongRunningWorkersCount, ref _nextLongRunningWorkerIndex);
             }
 
-            return FormatRoutingKey(Settings.ImmediateQueueNameTemplate, Settings.ImmediateWorkersCount, ref _nextImmediateWorkerIndex);
+            return FormatRoutingKey(Options.ImmediateQueueNameTemplate, Options.ImmediateWorkersCount, ref _nextImmediateWorkerIndex);
         }
 
         protected string FormatRoutingKey(string template, int workersCount, ref int workerIndex)
@@ -129,28 +126,47 @@ namespace MassiveJobs.Core
         {
             if (jobs.Count == 0) return;
 
+            // A job that ran out of retries has its next retry time set; in the failed queue it must be visible at once.
+            var isFailedQueue = routingKey == Options.FailedQueueName;
+
+            // The runs of the jobs link to the trace that publishes them.
+            var traceParent = MassiveJobsDiagnostics.GetCurrentTraceParent();
+
             var batch = new List<RawMessage>();
 
             foreach (var job in jobs)
             {
                 batch.Add(new RawMessage
                 {
-                    TypeTag = JobTypeProvider.TypeToTag(job.ArgsType),
-                    Body = JobSerializer.Serialize(job, JobTypeProvider),
+                    TypeTag = JobRegistry.GetForPublishing(job).Tag,
+                    Body = JobSerializer.Serialize(job),
                     IsPersistent = true,
-                    DeliverAtUtc = job.RunAtUtc
+                    DeliverAtUtc = isFailedQueue ? null : job.RunAtUtc,
+                    Headers = traceParent != null ? new Dictionary<string, object?> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent } : null
                 });
 
                 if (batch.Count >= _batchSize)
                 {
-                    await MessagePublisher.PublishAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+                    await PublishBatchAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
                     batch = new List<RawMessage>();
                 }
             }
 
             if (batch.Count > 0)
             {
-                await MessagePublisher.PublishAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+                await PublishBatchAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private async Task PublishBatchAsync(string routingKey, List<RawMessage> batch, CancellationToken cancellationToken)
+        {
+            await MessagePublisher.PublishAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
+
+            if (!MassiveJobsDiagnostics.PublishedEnabled) return;
+
+            foreach (var group in batch.GroupBy(m => m.TypeTag))
+            {
+                MassiveJobsDiagnostics.RecordPublished(routingKey, group.Key, group.Count());
             }
         }
     }

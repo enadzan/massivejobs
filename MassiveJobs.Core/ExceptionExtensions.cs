@@ -3,9 +3,9 @@ using System.Linq;
 
 namespace MassiveJobs.Core
 {
-    public static class ExceptionExtensions
+    internal static class ExceptionExtensions
     {
-        public static string GetSummary(this Exception ex)
+        public static string GetSummary(this Exception? ex)
         {
             if (ex is AggregateException aggEx)
             {

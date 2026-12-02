@@ -1,4 +1,4 @@
-# MassiveJobs modernization plan
+﻿# MassiveJobs modernization plan
 
 *Written 2026-12-01 against `master` @ `e77c2fc` (version 0.45.1, last change April 2023).*
 
@@ -195,30 +195,95 @@ RabbitMQ.Client 7 removed the sync `IModel` API, so the transport abstraction ha
 - Remove the static mediator from the core path (H4). `IJobPublisher` is the DI-first API. Keep `Job<T,A>.Publish(...)` statics as a thin facade over an ambient `MassiveJobs.Current` that the host sets, marked `[Obsolete]`-candidate in docs.
 - Add `PublishAsync` APIs. Keep sync `Publish` for .NET Framework and simple apps as a documented wrapper.
 
-### Phase 4: API and operational modernization (1.0)
+### Phase 4: API and operational modernization (1.0) 🚧 in progress
 
-- **Configuration:** `services.AddMassiveJobs(o => …).UseRabbitMq(o => …)` returning a builder, built on `IOptions<MassiveJobsOptions>` / `IOptions<RabbitMqOptions>` with `Bind(configuration.GetSection("MassiveJobs"))`, `ValidateDataAnnotations` and `ValidateOnStart`. RabbitMQ `Uri` or connection-string support (M8). Fold `Core.Hosting` into Core (Hosting.Abstractions is tiny), and keep the two Hosting packages as empty type-forwarding shims for one release.
-- `IHostedService` that starts and stops workers with the host's lifetime, gracefully drains in-flight jobs within `HostOptions.ShutdownTimeout`, and doesn't poll every 10 s.
-- **Job registry (H5):** `o.AddJob<MyJob>()` / `o.AddJobsFromAssembly(...)` with stable tags. The default type provider resolves only registered types, plus `o.AllowUnregisteredTypes = true` for legacy compatibility.
-- **Observability:** an `ActivitySource("MassiveJobs")` that propagates W3C trace context in message headers (publish → consume spans). A `Meter("MassiveJobs")` with jobs published, succeeded, failed and retried, duration, and queue depth. Source-generated `LoggerMessage` logging (L1). `IHealthCheck` for broker connectivity and worker state (`AddMassiveJobsHealthChecks()`).
-- **Time:** inject `TimeProvider` everywhere (`DateTime.UtcNow` is used in 13 places). Tests use `FakeTimeProvider`, which removes `Thread.Sleep` from the suite.
-- **Failed jobs:** a small `IFailedJobs` API (peek, requeue, purge) over the failed queue (M6). Configurable `MaxRetries` and long-running threshold (M5). Remove the unused stats queue.
-- Clean up: rename `WorkerType.Immedate` → `Immediate` (L2), seal classes that aren't designed for inheritance, nullable annotations complete, `IMessageReceiver` docs fixed.
-- **Trimming/AOT:** annotate the reflection paths with `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`. A source generator for job invokers is a post-1.0 option.
+Rewritten 2026-12-02 for the decisions of Phase 3: 1.0 breaks freely, RabbitMQ 4.4+, quorum queues, no 0.4x queues.
+Already done by Phase 3: stats queue removed, `WorkerType` internal and spelled `Immediate` (L2), quorum queues (M7);
+the connection handling of M3 was rewritten (verify and close). Order of work: registry, time, configuration and
+hosting, failed jobs, observability, trimming.
+
+- **Job registry (H5)** ✅. Jobs are registered in code at startup: `WithJob<TJob>(tag)`, `WithJobsFromAssembly(assembly)`,
+  `[JobTag("...")]`. The registry lives in each app's DI, built from its own code, like the periodic definitions; nothing is
+  stored in the broker. A message carries the job's tag (the AMQP `type` property); the args type follows from the job
+  (`JobAsync<TJob, TArgs>`), so the body no longer names .NET types. Only registered jobs run; there is no opt-out. Default
+  tag: the attribute, else the type's full name without the assembly (explicit tags are recommended: the tag is a contract
+  with the messages waiting in the queues). Duplicate tags, or one job under two tags, fail at startup. Publishing an
+  unregistered job throws. Periodic jobs are `[PeriodicJob]` attributes on the job class (like XactJobs), defined
+  wherever the class is registered; `WithPeriodicJob` was removed (maintainer decision 2026-12-02).
+  **Unknown tags during rolling deploys** (maintainer requirement): an app that receives a tag it doesn't know (a newer
+  version's job) doesn't fail it at once. It republishes the message unchanged, delayed (5 s, growing to 1 min), with a
+  `massivejobs-unknown-since` header, and acks the original; once the tag has been unknown longer than
+  `UnknownJobTimeout` (default 30 min) the message goes to the failed queue. Republish, not reject/requeue (a tight loop,
+  and the quorum delivery limit). Doesn't count as a retry. A body that can't be read still goes to the failed queue at
+  once (C3). The periodic worker drops runs with an unknown tag, like runs of undefined ids. Wire format changes on purpose:
+  the 0.45.1 fixtures are replaced by 1.0 fixtures.
+- **Time** ✅. Every clock read and wait in Core goes through the `TimeProvider` in DI (`TryAddSingleton(TimeProvider.System)`):
+  publisher (`runIn`, retry times; exposed as `IJobPublisher.TimeProvider`), job timeouts, `AckBatcher`, worker restart
+  backoff, unknown-tag delays, periodic worker and seeder, in-memory delayed delivery. The RabbitMQ broker had none.
+  `Microsoft.Bcl.TimeProvider` for netstandard2.0. The slow unit tests moved to `FakeTimeProvider` (core suite 39 s → 9 s
+  per TFM); the rest of Phase 5 builds on it.
+- **Configuration** ✅. `services.AddMassiveJobs(o => …)` (Core, namespace `Microsoft.Extensions.DependencyInjection`, like
+  XactJobs' `AddXactJobs`) returns a `MassiveJobsBuilder` (`WithJob…`, `UseInMemoryBroker`); `UseRabbitMq(o => …)` in the
+  RabbitMQ package. `MassiveJobsOptions` and `RabbitMqOptions` (renamed from `…Settings`) are `IOptions<T>`, bindable from configuration (POCOs; the app brings the binder),
+  with `IValidateOptions` validators that report every problem at once. `MassiveJobsMediator.Initialize` resolves the
+  options, the registries and the broker, so invalid options, a bad registration or a missing broker fail at start (the
+  hosted service calls it). `RabbitMqOptions.ConnectionString` (AMQP URI) or the properties, not both (M8; the guest
+  defaults stay: RabbitMQ accepts guest only from localhost). `Core.Hosting` and `RabbitMqBroker.Hosting` folded into Core
+  and RabbitMqBroker: 2 packages. `JobsBuilder` removed. Tests: a real host (`HostingTests`), configuration binding,
+  validation, connection strings.
+- **Graceful stop** ✅. Stopping takes no new jobs and lets the running ones finish, like XactJobs: for
+  `MassiveJobsOptions.ShutdownTimeout` (default 20 s, so that with the 5 s below it fits the host's default 30 s) or until
+  the host's stop token is cancelled. Then the jobs still running are cancelled and the workers wait at most 5 s more
+  (`Worker.JobCancellationTimeout`); a job that ignores cancellation is left behind with its message unacknowledged.
+  A job cancelled by the shutdown isn't a failure whatever it throws (no retry counted; the message is redelivered).
+  Received messages that weren't started are redelivered when the receiver closes. Dispose (coordinator, mediator)
+  cancels at once. Found on the way: the runner disposed a job with an explicit timeout while it was still running when
+  the worker stopped. Tests on the fake clock (`ShutdownTests`) plus a real host (`HostingTests`).
+- **Failed jobs** ✅. `IFailedJobs` (`CountAsync`, `PeekAsync`, `RequeueAsync(filter)`, `PurgeAsync(filter)`) over the failed
+  queue (M6), on a broker-side `IQueueBrowser` (in-memory; RabbitMQ with `basic.get` on its own connection). Requeue follows
+  XactJobs' retry from the history: the job starts over (fresh retry count, runs now), a periodic run runs once as an
+  ordinary job; a message the app can't read goes back unchanged to its original queue (`massivejobs-original-queue`, or the
+  broker's `x-first-death-queue`). The whole queue is taken before anything is published, so a requeued job that fails
+  again at once isn't picked up by the same call (and RabbitMQ's ready count lags after a browse, so it can't bound one).
+  The failed queue has `x-delivery-limit = -1`: measured, the default limit dropped a job after about 20 peeks.
+  `MaxRetries` and `LongRunningThreshold` are options (M5); `MaxRetries` now means retries (it was one short). Found on the
+  way: a job out of retries was published to the failed queue delayed until its next retry time.
+- **Observability:** `ActivitySource("MassiveJobs")` with W3C trace context in message headers; `Meter("MassiveJobs")`
+  (published, succeeded, failed, retried, unknown-tag delays, duration); source-generated `LoggerMessage` logging (L1);
+  health checks for the broker connection and the workers.
+  Traces and metrics ✅, following XactJobs (`XactJobsTracing`, `XactJobsMetrics`): one root Consumer activity per run,
+  linked to the publisher's `traceparent` header; metric names in `MassiveJobsTelemetry`'s docs. Drain benchmark unchanged
+  without listeners (42,000 jobs/s median).
+  Health check ✅: `MassiveJobsHealthCheck` over the workers' receivers (healthy, degraded while reconnecting, unhealthy
+  after 1 min). Only the HealthChecks abstractions (registering needs the app's `AddHealthChecks()`). The publisher's
+  connection isn't checked: it connects on demand.
+  Logging ✅ (L1): every message is a `[LoggerMessage]` method of an internal `Log` class per assembly, with stable event
+  ids; the last interpolated messages (`SafeDispose`) are gone.
+- **Cleanup ✅:** classes not designed for inheritance sealed, reflection and helper classes internal. Nullable reference
+  types enabled for both libraries (`Directory.Build.props`), 192 warnings resolved by annotating what can be null, not by
+  suppressing; `NotNullWhen` is defined internally for netstandard2.0 (`NullableAttributes.cs`). The four `Perform`
+  delegates became one. Drain benchmark unchanged (41,500 jobs/s median).
+- **Trimming/AOT:** `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` on the reflection paths. A source generator for job
+  invokers is a post-1.0 option.
 
 ### Phase 5: Test suite
 
-- Unit tests run on all TFMs with `FakeTimeProvider`. Target under 10 s total.
-- **Golden wire-format tests:** commit byte fixtures produced by 0.45.1 (JSON and SimpleBinary, every job kind including periodic, cron and retry) and assert that 1.0 deserializes them. Also assert that 1.0 output deserializes in 0.45 logic, for rolling upgrades with mixed versions.
-- RabbitMQ integration tests on **Testcontainers** (`Testcontainers.RabbitMq`), parameterized over a RabbitMQ 3.13 and a 4.x image, classic and quorum queues. Scenarios: broker restart, channel kill, consumer timeout, poison message, publisher confirm timeout.
+Rewritten 2026-12-02: no 0.4x compatibility to test, RabbitMQ 4.4+ quorum queues only.
+
+- Unit tests on `FakeTimeProvider` on all TFMs, no real-time waits. Target under 10 s total. Started in Phase 4: the
+  scheduling, timeout, unknown-tag and publisher tests run on it (`InMemoryTestBase.UseFakeTime`).
+- Golden wire-format fixtures for the 1.0 envelope (added with the registry in Phase 4).
+- RabbitMQ integration tests on **Testcontainers** (`Testcontainers.RabbitMq`) against RabbitMQ 4.4+. Scenarios: broker restart,
+  channel kill, consumer cancellation, poison message, unknown tag during a "rolling deploy" (two apps, different registries),
+  periodic failover between apps.
 - A hosting test with two hosts in one process (H4 regression).
 - Coverage gate in CI (start at the current level, ratchet up).
 
 ### Phase 6: Docs, samples, release
 
-- README rewritten for the 1.0 API: quick start with Worker Service, ASP.NET Core minimal API, and .NET Framework 4.8.1 console. Supported matrix (TFMs, RabbitMQ 3.12+ / 4.x).
+- README rewritten for the 1.0 API: quick start with Worker Service, ASP.NET Core minimal API, and .NET Framework 4.8.1 console. Supported matrix (TFMs, RabbitMQ 4.4+).
 - `samples/`: `WorkerService`, `AspNetCore`, `NetFramework481` (SDK-style project), and a `docker-compose.yml` for RabbitMQ.
-- `CHANGELOG.md` and `docs/MIGRATING-0.4x-to-1.0.md` (API changes, required RabbitMQ version, new queue arguments, and how to run 0.4x and 1.0 side by side during a rolling deploy).
+- `CHANGELOG.md` and `docs/MIGRATING-0.4x-to-1.0.md` (API changes, RabbitMQ 4.4, job registration, periodic jobs in code; 0.4x and 1.0 don't share queues: drain the old ones first).
 - Release workflow: tag → pack → push to NuGet with trusted publishing or an API key secret (needs the NuGet ownership decision D4).
 
 ## 5. Decisions needed from the maintainer

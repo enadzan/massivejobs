@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,19 +36,30 @@ namespace MassiveJobs.Core
         // Runs are handled one at a time (the de-duplication relies on it); a small prefetch keeps the next ones close.
         protected override ReceiverOptions ReceiverOptions { get; } = new ReceiverOptions { PrefetchCount = 20 };
 
-        protected override Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken)
+        protected override Task ProcessAsync(IMessageReceiver receiver, CancellationToken stoppingToken, CancellationToken jobsToken)
         {
-            return ReadAllAsync(receiver, msg => HandleAsync(receiver, msg, stoppingToken), stoppingToken);
+            return ReadAllAsync(receiver, msg => HandleAsync(receiver, msg, jobsToken), stoppingToken);
         }
 
-        private async Task HandleAsync(IMessageReceiver receiver, RawMessage message, CancellationToken stoppingToken)
+        private async Task HandleAsync(IMessageReceiver receiver, RawMessage message, CancellationToken jobsToken)
         {
-            JobInfo run;
+            // A run of a job this app doesn't register is a run of a periodic job it doesn't define (e.g. one of a newer
+            // version of the app): drop it, like a run of an undefined id. The seeders of the apps that define it put the
+            // chain back.
+            if (HasUnknownTag(message))
+            {
+                Log.PeriodicRunOfUnknownTag(Logger, message.TypeTag);
+                await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
+            JobInfo? run;
             using (var scope = ServiceProvider.CreateScope())
             {
                 if (!TryDeserializeJob(message, scope, out run, out var error))
                 {
-                    await MoveToFailedQueueAsync(receiver, message, error, stoppingToken).ConfigureAwait(false);
+                    await MoveToFailedQueueAsync(receiver, message, error, jobsToken).ConfigureAwait(false);
+                    MassiveJobsDiagnostics.RecordUnreadable(QueueName);
                     return;
                 }
             }
@@ -56,39 +67,41 @@ namespace MassiveJobs.Core
             var id = run.GroupKey;
             var runInfo = run.PeriodicRunInfo;
 
-            if (runInfo == null || string.IsNullOrEmpty(id))
+            if (runInfo == null || id == null || id.Length == 0)
             {
-                Logger.LogWarning("Dropping a message in {QueueName} that isn't a periodic run ({JobType})", QueueName, run.JobType);
+                Log.NotAPeriodicRun(Logger, QueueName, run.JobType);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
 
             if (!_registry.TryGet(id, out var entry))
             {
-                Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: it isn't defined in this app", id);
+                Log.PeriodicRunUndefined(Logger, id);
+                MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Undefined);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
 
             if (runInfo.Version != entry.Version)
             {
-                Logger.LogInformation("Dropping a run of periodic job {PeriodicJobId}: version {RunVersion}, this app has {Version}",
-                    id, runInfo.Version, entry.Version);
+                Log.PeriodicRunOfOtherVersion(Logger, id, runInfo.Version, entry.Version);
+                MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.OtherVersion);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
 
-            var runTime = runInfo.NextRunTime;
+            var runTime = runInfo.RunTimeUtc;
 
             if (_lastRunTimes.TryGetValue(id, out var lastRunTime) && runTime <= lastRunTime)
             {
-                Logger.LogDebug("Dropping a copy of the {RunTime} run of periodic job {PeriodicJobId}", runTime, id);
+                Log.PeriodicRunCopy(Logger, runTime, id);
+                MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Copy);
                 await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
 
             // A run that comes late (no worker was running at its time) runs once; the runs missed since are skipped.
-            var now = DateTime.UtcNow;
+            var now = TimeProvider.UtcNow();
             var nextRunTime = entry.Definition.Schedule.NextAfter(runTime > now ? runTime : now);
 
             using (var scope = ServiceProvider.CreateScope())
@@ -96,10 +109,11 @@ namespace MassiveJobs.Core
                 var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
 
                 // One call: if it fails, nothing is acknowledged and the run is redelivered.
-                await publisher.PublishAsync(new[] { entry.CreateJob(), entry.CreateRunMessage(nextRunTime) }, stoppingToken).ConfigureAwait(false);
+                await publisher.PublishAsync(new[] { entry.CreateJob(), entry.CreateRunMessage(nextRunTime) }, jobsToken).ConfigureAwait(false);
             }
 
             _lastRunTimes[id] = runTime;
+            MassiveJobsDiagnostics.RecordPeriodicRun(id, MassiveJobsDiagnostics.Started);
 
             await receiver.AckAsync(message.DeliveryTag, false, CancellationToken.None).ConfigureAwait(false);
         }
@@ -107,7 +121,7 @@ namespace MassiveJobs.Core
 
     /// <summary>
     /// Makes sure the next run of each periodic job defined in this app is in the broker: at start, and then every
-    /// <see cref="MassiveJobsSettings.PeriodicSeedInterval"/> for jobs whose next run time changed since the last time.
+    /// <see cref="MassiveJobsOptions.PeriodicSeedInterval"/> for jobs whose next run time changed since the last time.
     /// Normally the runs chain on their own and these copies are dropped as duplicates; they restore a chain that was
     /// lost, e.g. when an app with another version of the definition dropped a run.
     /// </summary>
@@ -115,18 +129,20 @@ namespace MassiveJobs.Core
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly PeriodicJobRegistry _registry;
-        private readonly MassiveJobsSettings _settings;
+        private readonly MassiveJobsOptions _options;
+        private readonly TimeProvider _timeProvider;
         private readonly ILogger<PeriodicSeeder> _logger;
         private readonly Dictionary<string, DateTime> _seeded = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
-        private CancellationTokenSource _stopSource;
-        private Task _runTask;
+        private CancellationTokenSource? _stopSource;
+        private Task? _runTask;
 
         public PeriodicSeeder(IServiceProvider serviceProvider)
         {
             _serviceProvider = serviceProvider;
             _registry = serviceProvider.GetRequiredService<PeriodicJobRegistry>();
-            _settings = serviceProvider.GetRequiredService<MassiveJobsSettings>();
+            _options = serviceProvider.GetRequiredService<MassiveJobsOptions>();
+            _timeProvider = serviceProvider.GetRequiredService<TimeProvider>();
             _logger = serviceProvider.GetRequiredService<ILogger<PeriodicSeeder>>();
         }
 
@@ -143,14 +159,14 @@ namespace MassiveJobs.Core
         {
             if (_runTask == null) return;
 
-            _stopSource.Cancel();
+            _stopSource!.Cancel();
             try
             {
                 await _runTask.ConfigureAwait(false);
             }
             finally
             {
-                _stopSource.Dispose();
+                _stopSource?.Dispose();
                 _stopSource = null;
                 _runTask = null;
             }
@@ -170,12 +186,12 @@ namespace MassiveJobs.Core
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed publishing the next runs of the periodic jobs");
+                    Log.PeriodicSeedFailed(_logger, ex);
                 }
 
                 try
                 {
-                    await Task.Delay(_settings.PeriodicSeedInterval, stoppingToken).ConfigureAwait(false);
+                    await _timeProvider.DelayAsync(_options.PeriodicSeedInterval, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -186,7 +202,7 @@ namespace MassiveJobs.Core
 
         private async Task SeedAsync(CancellationToken cancellationToken)
         {
-            var now = DateTime.UtcNow;
+            var now = _timeProvider.UtcNow();
             var runs = new List<(string Id, DateTime RunTime, JobInfo Message)>();
 
             foreach (var entry in _registry.Entries)
@@ -210,7 +226,7 @@ namespace MassiveJobs.Core
 
             foreach (var run in runs) _seeded[run.Id] = run.RunTime;
 
-            _logger.LogDebug("Published the next run of {Count} periodic jobs", runs.Count);
+            Log.PeriodicJobsSeeded(_logger, runs.Count);
         }
     }
 }

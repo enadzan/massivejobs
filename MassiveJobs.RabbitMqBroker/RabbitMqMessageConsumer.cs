@@ -13,15 +13,15 @@ using MassiveJobs.Core;
 
 namespace MassiveJobs.RabbitMqBroker
 {
-    public class RabbitMqMessageConsumer : RabbitMqMessageBroker, IMessageConsumer
+    public sealed class RabbitMqMessageConsumer : RabbitMqMessageBroker, IMessageConsumer
     {
         private readonly ILoggerFactory _loggerFactory;
 
-        public RabbitMqMessageConsumer(RabbitMqSettings rmqSettings,
-            MassiveJobsSettings jobsSettings,
+        public RabbitMqMessageConsumer(RabbitMqOptions rmqOptions,
+            MassiveJobsOptions jobsOptions,
             ILoggerFactory loggerFactory,
             ILogger<RabbitMqMessageConsumer> consumerLogger)
-            : base(rmqSettings, jobsSettings, consumerLogger)
+            : base(rmqOptions, jobsOptions, consumerLogger)
         {
             _loggerFactory = loggerFactory;
         }
@@ -49,6 +49,18 @@ namespace MassiveJobs.RabbitMqBroker
             return receiver;
         }
 
+        internal static RawMessage ToRawMessage(IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, ulong deliveryTag)
+        {
+            return new RawMessage
+            {
+                TypeTag = properties.Type,
+                IsPersistent = properties.Persistent,
+                Body = body.ToArray(), // the body's memory is only valid during the callback
+                DeliveryTag = deliveryTag,
+                Headers = properties.Headers != null ? new Dictionary<string, object?>(properties.Headers) : null
+            };
+        }
+
         private sealed class MessageReceiver : IMessageReceiver
         {
             private readonly string _queueName;
@@ -58,8 +70,9 @@ namespace MassiveJobs.RabbitMqBroker
             // Acks and nacks come from several worker tasks; one at a time on the channel.
             private readonly SemaphoreSlim _channelLock = new SemaphoreSlim(1, 1);
 
-            private IChannel _channel;
-            private AsyncEventingBasicConsumer _consumer;
+            // Set by StartAsync, before the receiver is returned.
+            private IChannel? _channel;
+            private AsyncEventingBasicConsumer? _consumer;
             private volatile bool _disposing;
 
             public MessageReceiver(string queueName, ILogger<MessageReceiver> logger)
@@ -92,16 +105,7 @@ namespace MassiveJobs.RabbitMqBroker
 
             private Task OnReceivedAsync(object sender, BasicDeliverEventArgs e)
             {
-                var message = new RawMessage
-                {
-                    TypeTag = e.BasicProperties.Type,
-                    IsPersistent = e.BasicProperties.Persistent,
-                    Body = e.Body.ToArray(), // the body's memory is only valid during this callback
-                    DeliveryTag = e.DeliveryTag,
-                    Headers = e.BasicProperties.Headers != null ? new Dictionary<string, object>(e.BasicProperties.Headers) : null
-                };
-
-                _messages.Writer.TryWrite(message);
+                _messages.Writer.TryWrite(ToRawMessage(e.BasicProperties, e.Body, e.DeliveryTag));
                 return Task.CompletedTask;
             }
 
@@ -131,7 +135,7 @@ namespace MassiveJobs.RabbitMqBroker
                 await _channelLock.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    await _channel.BasicAckAsync(deliveryTag, multiple, cancellationToken).ConfigureAwait(false);
+                    await _channel!.BasicAckAsync(deliveryTag, multiple, cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -144,7 +148,7 @@ namespace MassiveJobs.RabbitMqBroker
                 await _channelLock.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    await _channel.BasicNackAsync(deliveryTag, false, requeue, cancellationToken).ConfigureAwait(false);
+                    await _channel!.BasicNackAsync(deliveryTag, false, requeue, cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -178,7 +182,7 @@ namespace MassiveJobs.RabbitMqBroker
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex, "Failed closing the RabbitMQ channel for {QueueName}", _queueName);
+                    Log.ChannelCloseFailed(_logger, ex, _queueName);
                 }
             }
         }

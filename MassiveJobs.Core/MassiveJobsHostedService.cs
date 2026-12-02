@@ -1,40 +1,38 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace MassiveJobs.Core.Hosting
+namespace MassiveJobs.Core
 {
     /// <summary>
-    /// Starts the workers with the host and stops them (waiting for in-flight jobs) when the host stops.
-    /// Also points the static API (<c>Job&lt;…&gt;.Publish</c>) at this host's services.
+    /// Starts MassiveJobs with the host: checks the options and the registrations, points the static API
+    /// (<c>Job&lt;…&gt;.Publish</c>) at this host's services, and starts the workers unless
+    /// <see cref="MassiveJobsOptions.StartWorkers"/> is false. Stops the workers (waiting for running jobs) when the host stops.
     /// </summary>
-    public class MassiveJobsBackgroundService : IHostedService
+    internal sealed class MassiveJobsHostedService : IHostedService
     {
-        private readonly ILogger<MassiveJobsBackgroundService> _logger;
-        private readonly MassiveJobsHostingOptions _options;
         private readonly IServiceProvider _serviceProvider;
+        private readonly ILogger<MassiveJobsHostedService> _logger;
+        private MassiveJobsMediator? _mediator;
 
-        private MassiveJobsMediator _mediator;
-
-        public MassiveJobsBackgroundService(MassiveJobsHostingOptions options, IServiceProvider serviceProvider, ILogger<MassiveJobsBackgroundService> logger)
+        public MassiveJobsHostedService(IServiceProvider serviceProvider, ILogger<MassiveJobsHostedService> logger)
         {
-            _options = options;
             _serviceProvider = serviceProvider;
             _logger = logger;
         }
 
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            _logger.LogInformation("Initializing MassiveJobs");
+            Log.Starting(_logger);
 
+            // Throws on invalid options or registrations, which stops the host from starting.
             _mediator = MassiveJobsMediator.Initialize(_serviceProvider);
 
-            _options.OnInitAction?.Invoke();
-
-            if (_options.StartWorkers)
+            if (_serviceProvider.GetRequiredService<MassiveJobsOptions>().StartWorkers)
             {
                 // Returns quickly: workers connect to the broker in the background and retry with backoff.
                 await _mediator.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -46,7 +44,7 @@ namespace MassiveJobs.Core.Hosting
             var mediator = _mediator;
             if (mediator == null) return;
 
-            _logger.LogInformation("Stopping MassiveJobs");
+            Log.Stopping(_logger);
 
             try
             {

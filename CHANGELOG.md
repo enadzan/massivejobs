@@ -1,4 +1,4 @@
-# Changelog
+﻿# Changelog
 
 ## Unreleased: 1.0.0
 
@@ -11,14 +11,27 @@
 - **Start with empty queues.** 1.0 declares quorum queues, and drops the scheduled, error and stats queues. RabbitMQ refuses
   to redeclare an existing classic queue as a quorum queue, so drain and delete the 0.4x queues (or use a new `NamePrefix`
   or virtual host). Messages of 0.4x aren't migrated.
-- **Periodic jobs are defined in code**, at startup, with `WithPeriodicJob` (see below), instead of published at runtime.
+- **Periodic jobs are defined in code**, with `[PeriodicJob]` on the job class (see below), instead of published at runtime.
+- **Register your jobs.** Only registered jobs can be published and run: `WithJob<MyJob>("my-job")` or
+  `WithJobsFromAssembly(assembly)`, in every app that publishes or runs them (see below).
+- **Two packages, one way to configure.** `MassiveJobs.Core.Hosting` and `MassiveJobs.RabbitMqBroker.Hosting` are gone:
+  remove them and use `MassiveJobs.Core` and `MassiveJobs.RabbitMqBroker`. Every app configures MassiveJobs the same way:
+
+  ```csharp
+  services.AddMassiveJobs(o => o.NamePrefix = "shop.")
+      .WithJobsFromAssemblyOf<SendEmailJob>()
+      .UseRabbitMq(o => o.ConnectionString = "amqps://user:password@rabbit.example.com/shop");
+  ```
+
+  A host starts and stops MassiveJobs with it. Without a host, start it once the service provider is built:
+  `await MassiveJobsMediator.Initialize(provider).StartAsync()`, and stop it with `StopAsync`.
 
 ### Breaking changes
 
 Since 0.45.1, from the 2023 refactor (previously unreleased):
 
 - MassiveJobs' own DI and logging abstractions were replaced by `Microsoft.Extensions.DependencyInjection` and
-  `Microsoft.Extensions.Logging`. Configure with `JobsBuilder.Configure(services)` or `services.AddMassiveJobs()`.
+  `Microsoft.Extensions.Logging`.
 - The `MassiveJobs.Logging.Log4Net`, `.NLog` and `.Serilog` packages were removed: plug your logger into
   `Microsoft.Extensions.Logging` instead.
 - The SQL Server broker (`MassiveJobs.SqlServerBroker`) was removed.
@@ -26,40 +39,101 @@ Since 0.45.1, from the 2023 refactor (previously unreleased):
 In 1.0:
 
 - **Target frameworks:** `net11.0`, `net10.0`, `netstandard2.0` (which covers .NET Framework 4.6.2+ and .NET 8/9).
+- **Settings are options.** `MassiveJobsSettings` is now `MassiveJobsOptions`, and `RabbitMqSettings` is now
+  `RabbitMqOptions`, like other .NET libraries' `IOptions<T>` classes. Removed members below keep their old type name.
+- **Configuration.** `services.AddMassiveJobs(Action<MassiveJobsOptions>)` (in `Microsoft.Extensions.DependencyInjection`,
+  in Core) returns a `MassiveJobsBuilder` (`WithJob`, `WithJobsFromAssembly`, `WithJobsFromAssemblyOf<T>`,
+  `UseInMemoryBroker`); the RabbitMQ package adds `UseRabbitMq(Action<RabbitMqOptions>)`. Both are options
+  (`IOptions<MassiveJobsOptions>`, `IOptions<RabbitMqOptions>`), bindable from configuration
+  (`services.AddOptions<MassiveJobsOptions>().BindConfiguration("MassiveJobs")`), and validated when MassiveJobs starts:
+  invalid options, a bad job registration or a missing broker stop the host from starting (or make
+  `MassiveJobsMediator.Initialize` throw). `AddMassiveJobs` can be called more than once; the configure actions add up.
+  Removed: `JobsBuilder` (`Configure`, `WithDefaultImplementations`, `Build`, `DisposeJobs`: use `AddMassiveJobs`,
+  `MassiveJobsMediator.Initialize` and `MassiveJobsMediator.Deinitialize`), `WithInMemoryBroker`, `WithRabbitMqBroker`,
+  the `MassiveJobs.Core.Hosting` package (`MassiveJobsHostingBuilder`, `MassiveJobsHostingOptions` with `OnInitAction`,
+  `MassiveJobsBackgroundService`, now an internal hosted service) and `MassiveJobs.RabbitMqBroker.Hosting`
+  (`UseRabbitMqBroker`). `MassiveJobsOptions.NamePrefix` is settable (the constructor parameter is gone), the queue names
+  follow it, and `StartWorkers` (from the hosting options) moved there. Core depends on
+  `Microsoft.Extensions.Hosting.Abstractions` and `Microsoft.Extensions.Options` (both in-box on .NET 11).
+- **RabbitMQ connection (M8).** `RabbitMqOptions.ConnectionString` takes an AMQP URI
+  (`amqp://user:password@host:port/vhost`, `amqps://` for TLS) instead of the connection properties; setting both fails
+  validation. The properties default to null (`HostNames` localhost, `VirtualHost` `/`, `Username`/`Password` guest, which
+  RabbitMQ accepts only from localhost).
 - **RabbitMQ.Client 7, RabbitMQ 4.4, quorum queues.** `ModelPool`, `ModelPoolEntry` and `ConnectionExtensions` were removed;
   `RabbitMqMessageBroker` was rewritten. `RabbitMqSettings.PrefetchCount` was removed: the prefetch count is
-  `MassiveJobsSettings.BatchSize`.
+  `MassiveJobsOptions.BatchSize`.
 - **No scheduled or error queues.** A scheduled job or a retry waits, delayed by the broker, in the immediate or long-running
   queue it runs from. Removed: `MassiveJobsSettings.ScheduledWorkersCount`, `ScheduledQueueNameTemplate`, `ErrorQueueName`,
   `StatsQueueName` and the four `*WorkersBatchSize` settings.
-- **Periodic jobs** are defined in code: `JobsBuilder.WithPeriodicJob<TJob>(id, schedule)` (or
-  `MassiveJobsHostingBuilder.WithPeriodicJob`), with a `PeriodicSchedule` (`Cron(expression, timeZoneId)`, UTC by default, or
-  `Every(seconds)`, aligned to whole intervals). Removed: `PublishPeriodic`, `PublishPeriodicAsync`, `CancelPeriodic`,
-  `CancelPeriodicAsync` (static and extension methods), and periodic end times. To stop a periodic job, remove its definition;
-  to change it, change the definition (the old version's runs are dropped). Every app that defines periodic jobs must
+- **Periodic jobs** are defined with attributes on the job class, like XactJobs:
+  `[PeriodicJob("id", "0 0 3 * * ?", TimeZone = "Europe/Sarajevo")]` (cron with seconds, UTC by default) or
+  `[PeriodicJob("id", 30)]` (every 30 s, aligned to whole intervals), with optional `Config` (passed to the job's string
+  argument) and `TimeoutMs`. A class can have several. They're defined in every app that registers the class. Removed:
+  `PublishPeriodic`, `PublishPeriodicAsync`, `CancelPeriodic`, `CancelPeriodicAsync` (static and extension methods), and
+  periodic end times. To stop a periodic job, remove its attribute; to change it, change the attribute (the old version's
+  runs are dropped). Every app that defines periodic jobs must
   define the same ones. Runs go to one queue, `{prefix}massivejobs.periodic`, consumed by one app at a time among those that
   define periodic jobs. Removed: `MassiveJobsSettings.PeriodicWorkersCount`, `PeriodicQueueNameTemplate` (now
   `PeriodicQueueName`) and `JobInfo.GetGroupKeyHashCode`.
+- **Job registry (H5).** A message names its job by a registered tag instead of .NET type names, and workers run only
+  registered jobs. Register jobs with `WithJob<TJob>(tag)`, `WithJob<TJob, TArgs>(tag)`, `WithJobsFromAssembly(assembly)`
+  or `WithJobsFromAssemblyOf<T>()` on the builder `AddMassiveJobs` returns; the tag is the argument, else `[JobTag("...")]`,
+  else the class's full name. Publishing an unregistered job throws; a duplicate tag fails at startup. Removed:
+  `IJobTypeProvider`, `DefaultTypeProvider`, `CustomTypeProvider`. `IJobSerializer` is now `Serialize(JobInfo)` and
+  `Deserialize(data, jobType, argsType)`; `DefaultJobPublisher` takes a `JobRegistry` instead of an `IJobTypeProvider`.
+- **Wire format:** the message type (AMQP `type`) is the job's tag, not the arguments' type name; the envelope no longer has
+  `J` (the job type name). `PeriodicRunInfo` is `RunTimeUtc, Version, IntervalSeconds, CronExpression, TimeZoneId`
+  (`NextRunTime`, `RepeatSeconds`, `CronExp`, `TzId`, `EndAtUtc` and `LastRunTimeUtc` removed or renamed).
 - **Async transport contracts.** `IMessagePublisher` (`PublishAsync`, with `RawMessage.DeliverAtUtc` for delayed delivery),
   `IMessageConsumer` (`ConnectAsync`, `CreateReceiverAsync`) and `IMessageReceiver` (`ChannelReader<RawMessage> Messages`,
   `AckAsync(tag, multiple)`, `RejectAsync`, `IAsyncDisposable`) replace the sync ones. `IMessageConsumer.Disconnected` is gone: each worker recovers
   its own receiver.
 - **Broker transactions removed:** `IBrokerTransaction`, `IMessageReceiver.BeginTransaction` and the job `UseTransaction`
   property. They only existed for the SQL Server broker.
-- **`IJobPublisher`** gained `PublishAsync`. Custom implementations must add it.
+- **`IJobPublisher`** gained `PublishAsync` and a `TimeProvider` property (the clock relative run times and retries are
+  measured with). Custom implementations must add both.
+- **Time comes from `TimeProvider`.** The library reads the clock and waits only through the `TimeProvider` in DI
+  (`TimeProvider.System` unless the app registers one). `RetryTimeGenerator.GetNextRetryTime` takes the time to count
+  from. `JobInfo.For(args, TimeSpan runIn, …)` was removed: use the `DateTime runAtUtc` overload, or the publisher's
+  `runIn` extension methods (they use the publisher's clock). `InMemoryMessages` takes an optional `TimeProvider`.
+  RabbitMQ delivers delayed messages by its own clock.
+- **Retries and the long-running threshold are options (M5).** `DefaultJobPublisher.MaxRetries` and
+  `LongRunningThresholdMs` were removed: use `MassiveJobsOptions.MaxRetries` (25) and `LongRunningThreshold` (10 s).
+  `MaxRetries` now counts retries: a job runs at most `MaxRetries + 1` times (with 25 it used to run 25 times, 24 retries).
+- **Brokers implement `IQueueBrowser`** (count, browse, purge a queue), for `IFailedJobs`; a custom broker must register one.
+  The RabbitMQ failed queue is declared with `x-delivery-limit = -1`: delete an existing failed queue of a 1.0 pre-release.
+- **Sealed and internal types.** Classes not designed for inheritance are sealed: `MassiveJobsMediator` (its protected
+  members and public constructor are gone: use `Initialize`), `DefaultJobRunner`, `DefaultSerializer`, `JobInfo`,
+  `PeriodicRunInfo`, `RawMessage`, `ReceiverOptions`, `ReceiverLostException`, `VoidArgs`, `MassiveJobsOptions`,
+  `RabbitMqOptions`, the in-memory broker classes and the RabbitMQ consumer, publisher and browser. Only the RabbitMQ
+  package's own classes can derive from `RabbitMqMessageBroker`. Internal now: `ReflectionUtilities`
+  (`ReflectionCache`, `JobReflectionInfo`, `PerformMethodType`), `ExceptionExtensions`, `SafeDisposingExtensions`.
+  Still open for inheritance: `DefaultJobPublisher` (routing), `BaseSerializer` (custom serializers), the job base classes.
+- **Nullable annotations.** Both packages are annotated for nullable reference types; apps with nullable enabled may get
+  new warnings where they pass or read null. Null where it's allowed: `JobInfo.Args`, `Err`, `GroupKey`,
+  `PeriodicRunInfo`; `RawMessage.TypeTag` (a message from another publisher may have none); `FailedJob`'s `JobTag`, `Job`,
+  `ReadError`, `Error` and `OriginalQueue`; the `RabbitMqOptions` strings; the optional parameters. Header dictionaries
+  are `IDictionary<string, object?>` (`RawMessage.Headers`, itself nullable) and `IReadOnlyDictionary<string, object?>`
+  (`FailedJob.Headers`). `RawMessage.Body` defaults to an empty array. `BaseSerializer.DeserializeEnvelope` returns `object?`.
 - **`IJobRunner`** is now `Task RunJobAsync(JobInfo, IServiceScope, CancellationToken)`. It runs the job and throws on failure;
   rescheduling and acknowledging moved to the workers.
 - **`IWorkerCoordinator`** gained `StartAsync`/`StopAsync`. The workers (`Worker`, `WorkerImmediate`, `WorkerScheduled`,
   `BatchProcessor`), `IWorker`, `WorkerCoordinator` and `WorkerType` are internal now.
 - **`MassiveJobsMediator.Initialize`** replaces an existing instance instead of ignoring the call, and returns the new instance.
 - **`MassiveJobsBackgroundService`** is a plain `IHostedService`: it starts the workers in `StartAsync` and stops them
-  (waiting for in-flight jobs) in `StopAsync`, instead of polling every 10 s.
+  in `StopAsync`, instead of polling every 10 s.
+- **Stopping is graceful.** `IWorkerCoordinator.StopAsync` (and `StopJobWorkers`, the host's stop) no longer cancels running
+  jobs at once: the workers take no new jobs, and the running ones get `MassiveJobsOptions.ShutdownTimeout` (20 s) to
+  finish, or until the token passed to `StopAsync` is cancelled (the host's shutdown timeout). Then they're cancelled,
+  and the workers wait at most 5 s more. A job cancelled by the shutdown doesn't count as failed, whatever it throws: its
+  message is redelivered and no retry is counted. Disposing the coordinator or the mediator
+  (`MassiveJobsMediator.Deinitialize`) still cancels running jobs at once.
 - **Job construction** uses `ActivatorUtilities`: the constructor is chosen deterministically and every parameter is
   resolved from the job's scope (an `IJobPublisher` parameter gets the scoped publisher, as before).
-- **`ReflectionUtilities.JobReflectionInfo`** no longer exposes constructor or transaction information.
 
 ### Fixed
 
+- **Any loaded type with a `Perform` method could be run by a message naming it (H5, security).** Only registered jobs run.
 - **Scheduled jobs, retries and periodic jobs stopped on current RabbitMQ (C1, C2).** Workers held these messages
   unacknowledged until due, which RabbitMQ's consumer timeout (30 min by default) breaks, and a closed channel went
   unnoticed. Now the broker holds them (delayed delivery) and workers hold nothing. A lost channel or a consumer cancelled
@@ -70,6 +144,11 @@ In 1.0:
   once on a new channel.
 - **Jobs that had already succeeded ran again** when rescheduling a failed job in the same batch failed (H1). Only the
   failed message is redelivered; finished jobs are acknowledged before the worker restarts.
+- **A job with an explicit timeout was disposed while still running when the workers stopped**, and its message was
+  released before it ended. The workers now wait for it like for any other job.
+- **The failed queue had no tooling (M6).** `IFailedJobs` peeks at it, requeues and purges it.
+- **A job that ran out of retries reached the failed queue only at its next retry time** (days later for the last retries),
+  as a delayed message. It goes there at once now.
 - **Job timeouts weren't enforced (H2).** A job published with an explicit timeout that ignores cancellation is abandoned
   after the timeout (plus 1 s grace) and retried. Jobs without an explicit timeout keep the cooperative 5 s token.
 - **`JobBatch` threw on nesting and didn't flow across `await` (H3).** Nested batches join the outer batch; `JobBatch.DoAsync` added.
@@ -78,13 +157,36 @@ In 1.0:
 - **Periodic jobs with `PeriodicWorkersCount = 0` threw `DivideByZeroException`, and some group keys threw `OverflowException` (M4).**
   Fixed by removal: there is one periodic queue.
 - **`SimpleBinarySerializer` silently dropped `bool` (and other unsupported) properties and the error text (M9).** Fixed by removal.
-- **The in-memory receiver hung on dispose if never started (L3).** `UseInMemoryBroker` in Core.Hosting duplicated Core's (L4).
+- **The in-memory receiver hung on dispose if never started (L3).** `UseInMemoryBroker` was duplicated in Core and Core.Hosting
+  (L4); there's one now, on `MassiveJobsBuilder`.
 
 ### Added
 
 - Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync` extension methods, `JobBatch.DoAsync`.
-- `MassiveJobsSettings.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
+- `MassiveJobsOptions.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
   together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
-- Periodic jobs in code: `WithPeriodicJob`, `PeriodicJobDefinition`, `PeriodicSchedule`, `MassiveJobsSettings.PeriodicSeedInterval`.
+- Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsOptions.PeriodicSeedInterval`.
+- `MassiveJobsOptions.ShutdownTimeout`: how long running jobs get to finish when the workers stop (default 20 s).
+- `IFailedJobs` (inject it): `CountAsync`, `PeekAsync(maxCount)`, `RequeueAsync(filter)`, `PurgeAsync(filter)` over the failed
+  queue. A requeued job starts over (runs now, fresh retry count; a periodic run runs once as an ordinary job); a message the
+  app can't read goes back unchanged to the queue it came from. `FailedJob` has the job, the error and the original queue.
+- `MassiveJobsOptions.MaxRetries` and `LongRunningThreshold`.
+- Traces and metrics, on the activity source and meter `MassiveJobs` (`MassiveJobsTelemetry.ActivitySourceName`,
+  `MeterName`), for OpenTelemetry: an activity per run of a job, linked to the trace that published it (a `traceparent`
+  message header); counters and histograms of runs by outcome, their duration, running and published jobs, unknown tags,
+  unreadable messages and periodic runs. Nothing is recorded while nothing listens.
+  Linking a run to its publisher needs W3C activity ids: the .NET default, and what OpenTelemetry sets. On .NET
+  Framework without OpenTelemetry, set `Activity.DefaultIdFormat = ActivityIdFormat.W3C` (and `ForceDefaultIdFormat`).
+- `MassiveJobsHealthCheck`: `services.AddHealthChecks().AddCheck<MassiveJobsHealthCheck>("massivejobs")`. Degraded while a
+  worker reconnects to the broker, unhealthy after a minute without consuming. Core depends on
+  `Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions`.
+- Log messages have stable event ids (Core 1–34, RabbitMQ 1001–1012), source-generated (L1: no string interpolation left).
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
+- `JobRegistry`, `JobRegistration`, `JobTagAttribute`.
+- `TimeProvider` support: register a `FakeTimeProvider` (Microsoft.Extensions.TimeProvider.Testing) to test scheduled
+  jobs, retries, periodic jobs and timeouts without waiting, on the in-memory broker. netstandard2.0 gets it from
+  `Microsoft.Bcl.TimeProvider`.
+- Rolling deploys with new jobs: a worker that receives a job tag it doesn't know delays the message (5 s, growing to
+  1 min) for an app that knows it, and moves it to the failed queue after `MassiveJobsOptions.UnknownJobTimeout`
+  (default 30 min). A periodic run with an unknown tag is dropped, like a run of an undefined periodic job.

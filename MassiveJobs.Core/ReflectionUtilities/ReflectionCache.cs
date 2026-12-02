@@ -7,7 +7,7 @@ namespace MassiveJobs.Core.ReflectionUtilities
 {
     using InfoPerArgType = Dictionary<Type, JobReflectionInfo>;
 
-    public static class ReflectionCache
+    internal static class ReflectionCache
     {
         private static readonly Dictionary<string, Dictionary<Type, InfoPerArgType>> CachePerMethod = new Dictionary<string, Dictionary<Type, InfoPerArgType>>();
 
@@ -18,7 +18,7 @@ namespace MassiveJobs.Core.ReflectionUtilities
 
         public static JobReflectionInfo GetReflectionInfo(Type jobType, Type argsType, string methodName)
         {
-            Dictionary<Type, InfoPerArgType> cache;
+            Dictionary<Type, InfoPerArgType>? cache;
 
             lock (CachePerMethod)
             {
@@ -31,9 +31,9 @@ namespace MassiveJobs.Core.ReflectionUtilities
 
             lock (cache) 
             { 
-                JobReflectionInfo reflectionInfo = null;
+                JobReflectionInfo? reflectionInfo;
 
-                if (cache.TryGetValue(jobType, out var argTypeToInfoMap))
+                if (cache.TryGetValue(jobType, out InfoPerArgType? argTypeToInfoMap))
                 {
                     if (argTypeToInfoMap.TryGetValue(argsType, out reflectionInfo))
                     {
@@ -46,7 +46,7 @@ namespace MassiveJobs.Core.ReflectionUtilities
                     cache.Add(jobType, argTypeToInfoMap);
                 }
 
-                MethodInfo m;
+                MethodInfo? m;
                 PerformMethodType mType;
 
                 if (argsType == typeof(VoidArgs))

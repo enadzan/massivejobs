@@ -23,29 +23,30 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         {
             _performCount = 0;
 
-            var settings = new MassiveJobsSettings
-            {
-                PublishBatchSize = 300,
-                MaxDegreeOfParallelismPerWorker = 2,
-                ImmediateWorkersCount = 2,
-                BatchSize = 1000
-            };
-
             var serviceCollection = new ServiceCollection();
 
             serviceCollection.AddLogging();
-            serviceCollection.AddSingleton<IJobTypeProvider>(new TypeProvider());
 
-            JobsBuilder.Configure(serviceCollection)
-                .WithDefaultImplementations(settings)
-                .WithRabbitMqBroker(s => s.VirtualHost = "massivejobs.tests")
-                .Build(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
+            serviceCollection
+                .AddMassiveJobs(o =>
+                {
+                    o.PublishBatchSize = 300;
+                    o.MaxDegreeOfParallelismPerWorker = 2;
+                    o.ImmediateWorkersCount = 2;
+                    o.BatchSize = 1000;
+                })
+                .WithJob<DummyJob>("dj")
+                .WithJob<DummyJobWithArgs>("djwa")
+                .WithJob<DummyJobWithArgs2>("djwa2")
+                .UseRabbitMq(s => s.ConnectionString = "amqp://guest:guest@localhost/massivejobs.tests");
+
+            MassiveJobsMediator.Initialize(_serviceProviderFactory.CreateServiceProvider(serviceCollection)).StartJobWorkers();
         }
 
         [TestCleanup]
         public void TestCleanup()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
         }
 
         [TestMethod]
@@ -140,20 +141,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             public int SomeId2 { get; set; }
 
             public string SomeName2 { get; set; }
-        }
-
-        private class TypeProvider : CustomTypeProvider
-        {
-            public TypeProvider() : base(new[]
-            {
-                new KeyValuePair<string, Type>("dja", typeof(DummyJobArgs)),
-                new KeyValuePair<string, Type>("dja2", typeof(DummyJobArgs2)),
-                new KeyValuePair<string, Type>("dj", typeof(DummyJob)),
-                new KeyValuePair<string, Type>("djwa", typeof(DummyJobWithArgs)),
-                new KeyValuePair<string, Type>("djwa2", typeof(DummyJobWithArgs2)),
-            })
-            {
-            }
         }
     }
 }

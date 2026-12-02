@@ -8,7 +8,11 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Deterministic>true</Deterministic>
     <AnalysisLevel>latest</AnalysisLevel>
-    <!-- Nullable reference types are enabled per project in Phase 4 of docs/MODERNIZATION_PLAN.md. -->
+  </PropertyGroup>
+
+  <!-- The published libraries are annotated for nullable reference types (the tests and the benchmark aren't). -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker'">
+    <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <!-- Target frameworks. netstandard2.0 is the asset .NET Framework 4.6.2+ and net8/net9 apps consume. -->

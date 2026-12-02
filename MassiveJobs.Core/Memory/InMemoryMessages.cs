@@ -9,33 +9,40 @@ namespace MassiveJobs.Core.Memory
     /// <summary>
     /// The queues of the in-memory broker. Single process only; used by tests and simple apps.
     /// </summary>
-    public class InMemoryMessages : IDisposable
+    public sealed class InMemoryMessages : IDisposable
     {
         private readonly Dictionary<string, InMemoryQueue> _queues = new Dictionary<string, InMemoryQueue>();
         private readonly CancellationTokenSource _disposedSource = new CancellationTokenSource();
+        private readonly TimeProvider _timeProvider;
 
         // Like RabbitMQ: a message keeps its place in the queue when it's requeued, but each delivery gets a new tag. A
         // redelivered message must not reuse its old tag: a receiver's multiple ack would cover it before it was read.
         private ulong _lastPosition;
         private ulong _lastDeliveryTag;
 
-        internal void EnsureQueues(MassiveJobsSettings settings)
+        /// <param name="timeProvider">The clock of the delayed deliveries; the system clock if null. Tests pass a fake one.</param>
+        public InMemoryMessages(TimeProvider? timeProvider = null)
+        {
+            _timeProvider = timeProvider ?? TimeProvider.System;
+        }
+
+        internal void EnsureQueues(MassiveJobsOptions options)
         {
             lock (_queues)
             {
-                for (var i = 0; i < settings.ImmediateWorkersCount; i++)
+                for (var i = 0; i < options.ImmediateWorkersCount; i++)
                 {
-                    EnsureQueue(string.Format(settings.ImmediateQueueNameTemplate, i));
+                    EnsureQueue(string.Format(options.ImmediateQueueNameTemplate, i));
                 }
 
-                EnsureQueue(settings.PeriodicQueueName);
+                EnsureQueue(options.PeriodicQueueName);
 
-                for (var i = 0; i < settings.LongRunningWorkersCount; i++)
+                for (var i = 0; i < options.LongRunningWorkersCount; i++)
                 {
-                    EnsureQueue(string.Format(settings.LongRunningQueueNameTemplate, i));
+                    EnsureQueue(string.Format(options.LongRunningQueueNameTemplate, i));
                 }
 
-                EnsureQueue(settings.FailedQueueName);
+                EnsureQueue(options.FailedQueueName);
             }
         }
 
@@ -50,7 +57,7 @@ namespace MassiveJobs.Core.Memory
                 var queue = GetQueue(routingKey);
                 if (maxQueueLength > 0 && queue.Ready.Count + queue.Delayed >= maxQueueLength) throw new InvalidOperationException($"Queue {routingKey} is full!");
 
-                var delay = rawMessage.DeliverAtUtc.HasValue ? rawMessage.DeliverAtUtc.Value - DateTime.UtcNow : TimeSpan.Zero;
+                var delay = rawMessage.DeliverAtUtc.HasValue ? rawMessage.DeliverAtUtc.Value - _timeProvider.UtcNow() : TimeSpan.Zero;
                 if (delay > TimeSpan.Zero)
                 {
                     queue.Delayed++;
@@ -59,7 +66,7 @@ namespace MassiveJobs.Core.Memory
                         TypeTag = rawMessage.TypeTag,
                         Body = rawMessage.Body,
                         IsPersistent = rawMessage.IsPersistent,
-                        Headers = rawMessage.Headers != null ? new Dictionary<string, object>(rawMessage.Headers) : null
+                        Headers = rawMessage.Headers != null ? new Dictionary<string, object?>(rawMessage.Headers) : null
                     };
 
                     _ = DeliverLaterAsync(routingKey, delayed, delay);
@@ -79,7 +86,7 @@ namespace MassiveJobs.Core.Memory
                 while (delay > TimeSpan.Zero)
                 {
                     var step = delay < maxStep ? delay : maxStep;
-                    await Task.Delay(step, _disposedSource.Token).ConfigureAwait(false);
+                    await _timeProvider.DelayAsync(step, _disposedSource.Token).ConfigureAwait(false);
                     delay -= step;
                 }
             }
@@ -104,7 +111,7 @@ namespace MassiveJobs.Core.Memory
                 TypeTag = rawMessage.TypeTag,
                 Body = rawMessage.Body,
                 IsPersistent = rawMessage.IsPersistent,
-                Headers = rawMessage.Headers != null ? new Dictionary<string, object>(rawMessage.Headers) : null,
+                Headers = rawMessage.Headers != null ? new Dictionary<string, object?>(rawMessage.Headers) : null,
             };
 
             queue.Ready.Add(++_lastPosition, copy);
@@ -119,6 +126,36 @@ namespace MassiveJobs.Core.Memory
             lock (_queues)
             {
                 return GetQueue(queueName).Count;
+            }
+        }
+
+        internal int GetReadyCount(string queueName)
+        {
+            lock (_queues)
+            {
+                return GetQueue(queueName).Ready.Count;
+            }
+        }
+
+        internal int PurgeReady(string queueName)
+        {
+            lock (_queues)
+            {
+                var queue = GetQueue(queueName);
+                var count = queue.Ready.Count;
+                queue.Ready.Clear();
+                return count;
+            }
+        }
+
+        /// <summary>
+        /// Messages of a queue that wait for their delivery time.
+        /// </summary>
+        internal int GetDelayedCount(string queueName)
+        {
+            lock (_queues)
+            {
+                return GetQueue(queueName).Delayed;
             }
         }
 

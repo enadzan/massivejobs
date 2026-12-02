@@ -1,6 +1,5 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,6 +21,7 @@ namespace MassiveJobs.Core
         internal static readonly TimeSpan MaxDelay = TimeSpan.FromMilliseconds(100);
 
         private readonly IMessageReceiver _receiver;
+        private readonly TimeProvider _timeProvider;
         private readonly object _lock = new object();
 
         // Acks are computed and sent under this lock, in order: a multiple ack that reached the broker after a later one
@@ -36,9 +36,10 @@ namespace MassiveJobs.Core
 
         private long _oldestFinishedAt;
 
-        public AckBatcher(IMessageReceiver receiver, int threshold)
+        public AckBatcher(IMessageReceiver receiver, int threshold, TimeProvider timeProvider)
         {
             _receiver = receiver;
+            _timeProvider = timeProvider;
             Threshold = Math.Max(1, threshold);
         }
 
@@ -48,7 +49,7 @@ namespace MassiveJobs.Core
         /// Reads the next message and registers it as in flight, in one step: a message read but not registered yet
         /// could otherwise be covered by another loop's multiple ack before its job ran.
         /// </summary>
-        public bool TryTake(System.Threading.Channels.ChannelReader<RawMessage> reader, out RawMessage message)
+        public bool TryTake(System.Threading.Channels.ChannelReader<RawMessage> reader, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out RawMessage? message)
         {
             lock (_lock)
             {
@@ -74,7 +75,7 @@ namespace MassiveJobs.Core
             lock (_lock)
             {
                 _inFlight.Remove(deliveryTag);
-                if (_finished.Count == 0) _oldestFinishedAt = Stopwatch.GetTimestamp();
+                if (_finished.Count == 0) _oldestFinishedAt = _timeProvider.GetTimestamp();
                 _finished.Add(deliveryTag);
 
                 if (!IsDue()) return Task.CompletedTask;
@@ -99,7 +100,7 @@ namespace MassiveJobs.Core
         private bool IsDue()
         {
             if (_finished.Count >= Threshold) return true;
-            return Stopwatch.GetTimestamp() - _oldestFinishedAt >= MaxDelay.TotalSeconds * Stopwatch.Frequency;
+            return _timeProvider.HasElapsed(_oldestFinishedAt, MaxDelay);
         }
 
         private List<(ulong Tag, bool Multiple)> TakeAcks(bool all)
@@ -132,7 +133,7 @@ namespace MassiveJobs.Core
                 _finished.Clear();
             }
 
-            if (_finished.Count > 0) _oldestFinishedAt = Stopwatch.GetTimestamp();
+            if (_finished.Count > 0) _oldestFinishedAt = _timeProvider.GetTimestamp();
 
             return acks;
         }

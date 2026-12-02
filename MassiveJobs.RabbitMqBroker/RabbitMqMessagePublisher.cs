@@ -12,7 +12,7 @@ using MassiveJobs.Core;
 
 namespace MassiveJobs.RabbitMqBroker
 {
-    public class RabbitMqMessagePublisher : RabbitMqMessageBroker, IMessagePublisher
+    public sealed class RabbitMqMessagePublisher : RabbitMqMessageBroker, IMessagePublisher
     {
         private const int MaxPooledChannels = 4;
 
@@ -21,8 +21,8 @@ namespace MassiveJobs.RabbitMqBroker
 
         private readonly ConcurrentBag<IChannel> _channels = new ConcurrentBag<IChannel>();
 
-        public RabbitMqMessagePublisher(RabbitMqSettings rmqSettings, MassiveJobsSettings jobsSettings, ILogger<RabbitMqMessagePublisher> logger)
-            : base(rmqSettings, jobsSettings, logger)
+        public RabbitMqMessagePublisher(RabbitMqOptions rmqOptions, MassiveJobsOptions jobsOptions, ILogger<RabbitMqMessagePublisher> logger)
+            : base(rmqOptions, jobsOptions, logger)
         {
         }
 
@@ -68,7 +68,7 @@ namespace MassiveJobs.RabbitMqBroker
                     // C4: the channel was closed (by the broker after an error, or with the connection). It's discarded,
                     // never pooled again, and the publish is retried once on a fresh channel. Messages confirmed before
                     // the close may be published twice; delivery is at-least-once anyway.
-                    Logger.LogWarning(ex, "Publishing to {Exchange}/{RoutingKey} failed on a closed channel; retrying on a new channel", exchange, routingKey);
+                    Log.PublishRetrying(Logger, ex, exchange, routingKey);
                     await DisposeChannelAsync(channel).ConfigureAwait(false);
                 }
                 catch
@@ -79,12 +79,12 @@ namespace MassiveJobs.RabbitMqBroker
             }
         }
 
-        private static IDictionary<string, object> GetHeaders(RawMessage message)
+        private static IDictionary<string, object?>? GetHeaders(RawMessage message)
         {
             if (!message.DeliverAtUtc.HasValue) return message.Headers;
 
             // A copy: the caller's dictionary isn't changed.
-            var headers = message.Headers != null ? new Dictionary<string, object>(message.Headers) : new Dictionary<string, object>();
+            var headers = message.Headers != null ? new Dictionary<string, object?>(message.Headers) : new Dictionary<string, object?>();
 
             var deliverAt = message.DeliverAtUtc.Value;
             if (deliverAt.Kind != DateTimeKind.Utc) deliverAt = DateTime.SpecifyKind(deliverAt, DateTimeKind.Utc);
@@ -124,11 +124,11 @@ namespace MassiveJobs.RabbitMqBroker
             }
             catch (Exception ex)
             {
-                Logger.LogDebug(ex, "Failed disposing a publisher channel");
+                Log.PublisherChannelDisposeFailed(Logger, ex);
             }
         }
 
-        protected override async Task OnDisposingAsync()
+        private protected override async Task OnDisposingAsync()
         {
             while (_channels.TryTake(out var channel))
             {

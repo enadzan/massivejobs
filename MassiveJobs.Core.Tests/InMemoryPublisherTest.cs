@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using MassiveJobs.Core.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 using static MassiveJobs.Core.Tests.TestUtilities;
 
@@ -16,7 +17,7 @@ namespace MassiveJobs.Core.Tests
     {
         private readonly IServiceProviderFactory<IServiceCollection> _serviceProviderFactory = new DefaultServiceProviderFactory();
 
-        private readonly MassiveJobsSettings _settings = new MassiveJobsSettings
+        private readonly MassiveJobsOptions _options = new MassiveJobsOptions
         {
             ImmediateWorkersCount = 2,
             // TestPublishParallel publishes 100,000 jobs faster than two workers holding 200 each can take them
@@ -25,34 +26,51 @@ namespace MassiveJobs.Core.Tests
 
         private InMemoryMessages _messages;
         private Counter _counter;
+        private FakeTimeProvider _time;
 
         [TestInitialize]
         public void TestInit()
         {
             _counter = new Counter();
-            _messages = new InMemoryMessages();
+            LongRunningJobAsync.Started = 0;
+            _time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero));
+            _messages = new InMemoryMessages(_time);
 
             var serviceCollection = new ServiceCollection();
 
             serviceCollection.AddSingleton(_counter);
+            serviceCollection.AddSingleton<TimeProvider>(_time);
             serviceCollection.AddLogging();
 
-            JobsBuilder.Configure(serviceCollection)
-                .WithDefaultImplementations(_settings)
-                .WithInMemoryBroker(_messages)
-                .Build(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
+            serviceCollection.AddMassiveJobs(o => o.CopyFrom(_options))
+                .WithJobsFromAssembly(typeof(InMemoryPublisherTest).Assembly)
+                .UseInMemoryBroker(_messages);
+                
+            StartJobs(_serviceProviderFactory.CreateServiceProvider(serviceCollection));
         }
 
         [TestCleanup]
         public void TestCleanup()
         {
-            JobsBuilder.DisposeJobs();
+            MassiveJobsMediator.Deinitialize();
             _messages.Dispose();
+        }
+
+        private int DelayedCount()
+        {
+            var count = 0;
+            for (var i = 0; i < _options.ImmediateWorkersCount; i++)
+            {
+                count += _messages.GetDelayedCount(string.Format(_options.ImmediateQueueNameTemplate, i));
+            }
+
+            return count;
         }
 
         private void CancelWorkers()
         {
-            MassiveJobsMediator.DefaultInstance.StopJobWorkers();
+            // Without waiting for running jobs (a graceful stop would wait on the fake clock).
+            MassiveJobsMediator.DefaultInstance.StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
         }
 
         [TestMethod]
@@ -71,9 +89,11 @@ namespace MassiveJobs.Core.Tests
             MockJobInc.Publish(true, TimeSpan.FromSeconds(2));
             MockJobInc.Publish(true, TimeSpan.FromSeconds(2));
 
-            Thread.Sleep(1000);
+            _time.Advance(TimeSpan.FromMilliseconds(1999));
+            Assert.AreEqual(2, DelayedCount(), "not delivered before they're due");
             Assert.AreEqual(0, _counter.Value);
 
+            _time.Advance(TimeSpan.FromMilliseconds(1));
             WaitFor(() => _counter.Value == 2, 3000);
             Assert.AreEqual(2, _counter.Value);
         }
@@ -129,7 +149,9 @@ namespace MassiveJobs.Core.Tests
         {
             Parallel.For(0, 100000, _ => MockJob.Publish());
 
-            WaitFor(() => _counter.Value == 100000, 10000);
+            // A deadline for "every job ran", not a throughput limit: on a loaded CI runner (Windows runs the TFMs in
+            // parallel) 100,000 jobs took over 10 s. WaitFor returns as soon as they're done.
+            WaitFor(() => _counter.Value == 100000, 60000);
 
             Assert.AreEqual(100000, _counter.Value);
         }
@@ -145,7 +167,9 @@ namespace MassiveJobs.Core.Tests
                 }
             });
 
-            WaitFor(() => _counter.Value == 100000, 10000);
+            // A deadline for "every job ran", not a throughput limit: on a loaded CI runner (Windows runs the TFMs in
+            // parallel) 100,000 jobs took over 10 s. WaitFor returns as soon as they're done.
+            WaitFor(() => _counter.Value == 100000, 60000);
 
             Assert.AreEqual(100000, _counter.Value);
         }
@@ -154,10 +178,14 @@ namespace MassiveJobs.Core.Tests
         public void TestPublishWithTimeoutDefault()
         {
             LongRunningJobAsync.Publish(6000);
+            WaitFor(() => LongRunningJobAsync.Started == 1, 2000);
 
-            Thread.Sleep(7000);
+            // The default timeout (5 s) cancels the job's token; the job stops and is retried later.
+            _time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(() => DelayedCount() == 1 && _messages.GetCount() == 1, 2000);
 
             Assert.AreEqual(0, _counter.Value);
+            Assert.AreEqual(1, DelayedCount(), "the retry waits");
             Assert.AreEqual(1, _messages.GetCount());
         }
 
@@ -165,10 +193,18 @@ namespace MassiveJobs.Core.Tests
         public void TestPublishWithTimeoutCustom()
         {
             LongRunningJobAsync.Publish(2000, 1000);
+            WaitFor(() => LongRunningJobAsync.Started == 1, 2000);
 
-            Thread.Sleep(3000);
+            // The fake clock cancels the token inside Advance.
+            _time.Advance(TimeSpan.FromMilliseconds(999));
+            Assert.IsFalse(LongRunningJobAsync.Token.IsCancellationRequested, "not timed out yet");
+
+            _time.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.IsTrue(LongRunningJobAsync.Token.IsCancellationRequested, "timed out after 1000 ms");
+            WaitFor(() => DelayedCount() == 1 && _messages.GetCount() == 1, 2000);
 
             Assert.AreEqual(0, _counter.Value);
+            Assert.AreEqual(1, DelayedCount(), "the retry waits");
             Assert.AreEqual(1, _messages.GetCount());
         }
         
@@ -176,11 +212,14 @@ namespace MassiveJobs.Core.Tests
         public void TestPublishWithCancelledJobs()
         {
             LongRunningJobAsync.Publish(2000);
+            WaitFor(() => LongRunningJobAsync.Started == 1, 2000);
 
             CancelWorkers();
 
+            Assert.IsTrue(LongRunningJobAsync.Token.IsCancellationRequested);
             Assert.AreEqual(0, _counter.Value);
-            Assert.AreEqual(1, _messages.GetCount());
+            Assert.AreEqual(1, _messages.GetCount(), "redelivered");
+            Assert.AreEqual(0, DelayedCount(), "not a failure: no retry");
         }
 
         [TestMethod]
@@ -192,10 +231,10 @@ namespace MassiveJobs.Core.Tests
             MockJobInc.Publish(true, 10_000);
 
             var totalLongRunning = 0;
-            for (var i = 0; i < _settings.LongRunningWorkersCount; i++)
+            for (var i = 0; i < _options.LongRunningWorkersCount; i++)
             {
                 totalLongRunning +=
-                    _messages.GetCount(string.Format(_settings.LongRunningQueueNameTemplate, i));
+                    _messages.GetCount(string.Format(_options.LongRunningQueueNameTemplate, i));
             }
 
             Assert.AreEqual(1, totalLongRunning);
@@ -268,16 +307,23 @@ namespace MassiveJobs.Core.Tests
 
         private class LongRunningJobAsync: JobAsync<LongRunningJobAsync, int>
         {
-            private readonly Counter _counter;
+            public static int Started;
+            public static CancellationToken Token;
 
-            public LongRunningJobAsync(Counter counter)
+            private readonly Counter _counter;
+            private readonly TimeProvider _time;
+
+            public LongRunningJobAsync(Counter counter, TimeProvider time)
             {
                 _counter = counter;
+                _time = time;
             }
 
             public override async Task Perform(int delayMs, CancellationToken cancellationToken)
             {
-                await Task.Delay(delayMs, cancellationToken);
+                Token = cancellationToken;
+                Interlocked.Increment(ref Started);
+                await _time.DelayAsync(TimeSpan.FromMilliseconds(delayMs), cancellationToken);
                 Interlocked.Increment(ref _counter.Value);
             }
         }

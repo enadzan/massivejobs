@@ -8,24 +8,24 @@ using Microsoft.Extensions.Logging;
 
 namespace MassiveJobs.Core.Memory
 {
-    public class InMemoryMessagePublisher : IMessagePublisher
+    public sealed class InMemoryMessagePublisher : IMessagePublisher
     {
-        private readonly MassiveJobsSettings _settings;
+        private readonly MassiveJobsOptions _options;
         private readonly InMemoryMessages _messages;
 
-        public InMemoryMessagePublisher(MassiveJobsSettings settings, InMemoryMessages messages)
+        public InMemoryMessagePublisher(MassiveJobsOptions options, InMemoryMessages messages)
         {
             _messages = messages;
-            _messages.EnsureQueues(settings);
+            _messages.EnsureQueues(options);
 
-            _settings = settings;
+            _options = options;
         }
 
         public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
             foreach (var msg in messages)
             {
-                _messages.EnqueueMessage(routingKey, msg, _settings.MaxQueueLength);
+                _messages.EnqueueMessage(routingKey, msg, _options.MaxQueueLength);
             }
 
             return Task.CompletedTask;
@@ -41,15 +41,15 @@ namespace MassiveJobs.Core.Memory
         }
     }
 
-    public class InMemoryMessageConsumer : IMessageConsumer
+    public sealed class InMemoryMessageConsumer : IMessageConsumer
     {
         private readonly InMemoryMessages _messages;
         private readonly ILoggerFactory _loggerFactory;
 
-        public InMemoryMessageConsumer(MassiveJobsSettings settings, InMemoryMessages messages, ILoggerFactory loggerFactory)
+        public InMemoryMessageConsumer(MassiveJobsOptions options, InMemoryMessages messages, ILoggerFactory loggerFactory)
         {
             _messages = messages;
-            _messages.EnsureQueues(settings);
+            _messages.EnsureQueues(options);
 
             _loggerFactory = loggerFactory;
         }
@@ -69,6 +69,52 @@ namespace MassiveJobs.Core.Memory
 
             return Task.FromResult(receiver);
         }
+    }
+
+    public sealed class InMemoryQueueBrowser : IQueueBrowser
+    {
+        private readonly InMemoryMessages _messages;
+
+        public InMemoryQueueBrowser(MassiveJobsOptions options, InMemoryMessages messages)
+        {
+            _messages = messages;
+            _messages.EnsureQueues(options);
+        }
+
+        public Task<long> GetReadyCountAsync(string queueName, CancellationToken cancellationToken = default)
+            => Task.FromResult((long)_messages.GetReadyCount(queueName));
+
+        public async Task BrowseAsync(string queueName, int maxCount, Func<IReadOnlyList<RawMessage>, Func<RawMessage, Task>, Task> handle,
+            CancellationToken cancellationToken = default)
+        {
+            if (handle == null) throw new ArgumentNullException(nameof(handle));
+
+            var held = _messages.Take(queueName, maxCount);
+            var removed = new HashSet<ulong>();
+
+            try
+            {
+                await handle(held, message =>
+                {
+                    if (removed.Add(message.DeliveryTag)) _messages.Ack(queueName, new[] { message.DeliveryTag });
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Like a closed RabbitMQ channel: the held messages go back to their places.
+                var kept = new List<ulong>();
+                foreach (var message in held)
+                {
+                    if (!removed.Contains(message.DeliveryTag)) kept.Add(message.DeliveryTag);
+                }
+
+                _messages.Requeue(queueName, kept);
+            }
+        }
+
+        public Task<long> PurgeAsync(string queueName, CancellationToken cancellationToken = default)
+            => Task.FromResult((long)_messages.PurgeReady(queueName));
     }
 
     internal sealed class InMemoryMessageReceiver : IMessageReceiver
@@ -145,7 +191,7 @@ namespace MassiveJobs.Core.Memory
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "In-memory receiver for {QueueName} failed", _queueName);
+                Log.InMemoryReceiverFailed(_logger, ex, _queueName);
                 _channel.Writer.TryComplete(new ReceiverLostException($"In-memory receiver for {_queueName} failed", ex));
             }
         }

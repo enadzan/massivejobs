@@ -9,10 +9,11 @@ namespace MassiveJobs.Core
     /// <summary>
     /// A message as the broker carries it: the serialized job plus the args type tag.
     /// </summary>
-    public class RawMessage
+    public sealed class RawMessage
     {
-        public string TypeTag;
-        public byte[] Body;
+        /// <summary>The job's tag (on RabbitMQ the message type). Null in a message that some other publisher sent.</summary>
+        public string? TypeTag;
+        public byte[] Body = Array.Empty<byte>();
         public bool IsPersistent;
 
         /// <summary>
@@ -29,7 +30,26 @@ namespace MassiveJobs.Core
         /// <summary>
         /// Optional broker message headers. Null when there are none.
         /// </summary>
-        public IDictionary<string, object> Headers;
+        public IDictionary<string, object?>? Headers;
+    }
+
+    internal static class RawMessageExtensions
+    {
+        /// <summary>A header's text: RabbitMQ delivers text headers as UTF-8 bytes.</summary>
+        public static string? GetHeaderString(this RawMessage message, string name)
+        {
+            if (message.Headers == null || !message.Headers.TryGetValue(name, out var value)) return null;
+
+            switch (value)
+            {
+                case string s:
+                    return s;
+                case byte[] bytes:
+                    return System.Text.Encoding.UTF8.GetString(bytes);
+                default:
+                    return value?.ToString();
+            }
+        }
     }
 
     /// <summary>
@@ -61,7 +81,35 @@ namespace MassiveJobs.Core
         Task<IMessageReceiver> CreateReceiverAsync(string queueName, ReceiverOptions options, CancellationToken cancellationToken = default);
     }
 
-    public class ReceiverOptions
+    /// <summary>
+    /// Direct access to the messages of a queue, for tools such as <see cref="IFailedJobs"/>. Each broker implements it.
+    /// Implementations are singletons and must be thread-safe.
+    /// </summary>
+    public interface IQueueBrowser
+    {
+        /// <summary>
+        /// The messages ready in the queue: not delayed, and not held by a consumer. Approximate: on RabbitMQ, messages
+        /// a browse has just returned are counted a moment later.
+        /// </summary>
+        Task<long> GetReadyCountAsync(string queueName, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Takes messages from the head of the queue until it has <paramref name="maxCount"/> or the queue has no more
+        /// ready, holding them; then calls <paramref name="handle"/> with them, and a function that removes one of them
+        /// from the queue at once. The others go back to the queue, to their places, when the browse ends. Nobody else
+        /// gets the held messages meanwhile, and a message published while <paramref name="handle"/> runs (e.g. a
+        /// requeued job that failed again) isn't in this browse.
+        /// </summary>
+        Task BrowseAsync(string queueName, int maxCount, Func<IReadOnlyList<RawMessage>, Func<RawMessage, Task>, Task> handle,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Removes every ready message of the queue. Returns how many.
+        /// </summary>
+        Task<long> PurgeAsync(string queueName, CancellationToken cancellationToken = default);
+    }
+
+    public sealed class ReceiverOptions
     {
         /// <summary>
         /// Maximum number of unacknowledged messages the broker delivers to this receiver. 0 means unlimited.
@@ -94,9 +142,9 @@ namespace MassiveJobs.Core
     /// <summary>
     /// Thrown through <see cref="IMessageReceiver.Messages"/> when a receiver stops delivering.
     /// </summary>
-    public class ReceiverLostException : Exception
+    public sealed class ReceiverLostException : Exception
     {
-        public ReceiverLostException(string message, Exception innerException = null)
+        public ReceiverLostException(string message, Exception? innerException = null)
             : base(message, innerException)
         {
         }

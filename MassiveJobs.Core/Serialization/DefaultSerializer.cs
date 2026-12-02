@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace MassiveJobs.Core.Serialization
 {
-    public class DefaultSerializer : BaseSerializer
+    public sealed class DefaultSerializer : BaseSerializer
     {
         private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
         {
@@ -19,7 +19,7 @@ namespace MassiveJobs.Core.Serialization
             return Encoding.UTF8.GetBytes(json);
         }
 
-        protected override object DeserializeEnvelope(ReadOnlySpan<byte> data, Type envelopeType)
+        protected override object? DeserializeEnvelope(ReadOnlySpan<byte> data, Type envelopeType)
         {
             return JsonSerializer.Deserialize(data, envelopeType, Options);
         }

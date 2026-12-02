@@ -6,7 +6,10 @@ namespace MassiveJobs.Core
     {
         private static readonly Random Rnd = new Random();
 
-        public static DateTime GetNextRetryTime(int retryCount)
+        /// <summary>
+        /// When to retry a job that failed <paramref name="retryCount"/> times before, counted from <paramref name="fromUtc"/>.
+        /// </summary>
+        public static DateTime GetNextRetryTime(int retryCount, DateTime fromUtc)
         {
             int randomNum;
             lock (Rnd) { randomNum = Rnd.Next(30); }
@@ -14,7 +17,7 @@ namespace MassiveJobs.Core
             // stolen from Sidekiq :/
             var seconds = Math.Pow(retryCount, 4) + 15 + (randomNum * (retryCount + 1));
 
-            return DateTime.UtcNow.AddSeconds(seconds);
+            return fromUtc.AddSeconds(seconds);
         }
     }
 }

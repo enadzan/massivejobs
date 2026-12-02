@@ -15,9 +15,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="MassiveJobs.Core/MassiveJobs.Core.csproj" />
-    <Project Path="MassiveJobs.Core.Hosting/MassiveJobs.Core.Hosting.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker/MassiveJobs.RabbitMqBroker.csproj" />
-    <Project Path="MassiveJobs.RabbitMqBroker.Hosting/MassiveJobs.RabbitMqBroker.Hosting.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="MassiveJobs.Benchmarks/MassiveJobs.Benchmarks.csproj" />

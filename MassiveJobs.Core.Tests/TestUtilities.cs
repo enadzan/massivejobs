@@ -9,6 +9,25 @@ namespace MassiveJobs.Core.Tests
     internal static class TestUtilities
     {
         /// <summary>
+        /// Copies the settable properties: tests keep an options object to change before they build the app, and the app
+        /// gets its own through the options pipeline (<c>AddMassiveJobs(o => o.CopyFrom(options))</c>).
+        /// </summary>
+        public static void CopyFrom(this MassiveJobsOptions target, MassiveJobsOptions source)
+        {
+            foreach (var property in typeof(MassiveJobsOptions).GetProperties())
+            {
+                if (property.CanWrite) property.SetValue(target, property.GetValue(source));
+            }
+        }
+
+        /// <summary>What the hosted service does at start, without a host.</summary>
+        public static void StartJobs(IServiceProvider services, bool startWorkers = true)
+        {
+            var mediator = MassiveJobsMediator.Initialize(services);
+            if (startWorkers) mediator.StartJobWorkers();
+        }
+
+        /// <summary>
         /// Polls until the condition holds or the timeout elapses. Use for "eventually" assertions:
         /// worst-case pipeline latency (250 ms scheduler check + 100 ms receiver poll + thread wake-ups)
         /// is larger than fixed sleeps allow for.
@@ -39,8 +58,11 @@ namespace MassiveJobs.Core.Tests
         private readonly string _failingRoutingKey;
         private readonly bool _failDelayedOnly;
 
-        public FailingRoutePublisher(IMessagePublisher inner, string failingRoutingKey, bool failDelayedOnly = false)
+        private readonly TimeProvider _timeProvider;
+
+        public FailingRoutePublisher(IMessagePublisher inner, string failingRoutingKey, bool failDelayedOnly = false, TimeProvider timeProvider = null)
         {
+            _timeProvider = timeProvider ?? TimeProvider.System;
             _inner = inner;
             _failingRoutingKey = failingRoutingKey;
             _failDelayedOnly = failDelayedOnly;
@@ -56,7 +78,7 @@ namespace MassiveJobs.Core.Tests
             var delayed = 0;
             foreach (var message in messages)
             {
-                if (message.DeliverAtUtc > DateTime.UtcNow) delayed++;
+                if (message.DeliverAtUtc > _timeProvider.GetUtcNow().UtcDateTime) delayed++;
             }
 
             if (routingKey == _failingRoutingKey && (!_failDelayedOnly || delayed > 0) && Interlocked.Decrement(ref FailuresLeft) >= 0)

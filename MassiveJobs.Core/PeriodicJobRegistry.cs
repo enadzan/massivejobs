@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,30 +14,31 @@ namespace MassiveJobs.Core
     {
         private readonly Dictionary<string, Entry> _entries;
 
-        public PeriodicJobRegistry(IEnumerable<PeriodicJobDefinition> definitions, IJobSerializer serializer, IJobTypeProvider typeProvider)
+        /// <param name="definitions">Definitions besides those of the registered jobs' attributes (tests).</param>
+        public PeriodicJobRegistry(IEnumerable<PeriodicJobDefinition> definitions, IJobSerializer serializer, JobRegistry jobs)
         {
             _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
 
-            foreach (var definition in definitions)
+            foreach (var definition in definitions.Concat(jobs.Registrations.SelectMany(r => r.PeriodicJobs)))
             {
                 if (_entries.ContainsKey(definition.Id))
                 {
                     throw new InvalidOperationException($"Periodic job id '{definition.Id}' is defined more than once");
                 }
 
-                _entries.Add(definition.Id, new Entry(definition, ComputeVersion(definition, serializer, typeProvider)));
+                _entries.Add(definition.Id, new Entry(definition, ComputeVersion(definition, serializer, jobs)));
             }
         }
 
         public IReadOnlyCollection<Entry> Entries => _entries.Values;
 
-        public bool TryGet(string id, out Entry entry) => _entries.TryGetValue(id, out entry);
+        public bool TryGet(string id, [NotNullWhen(true)] out Entry? entry) => _entries.TryGetValue(id, out entry);
 
         /// <summary>
-        /// A hash of everything that makes the definition: the job, its arguments as serialized, the schedule and the timeout.
+        /// A hash of everything that makes the definition: the job's tag, its arguments as serialized, the schedule and the timeout.
         /// The same on every app with the same definition.
         /// </summary>
-        private static string ComputeVersion(PeriodicJobDefinition definition, IJobSerializer serializer, IJobTypeProvider typeProvider)
+        private static string ComputeVersion(PeriodicJobDefinition definition, IJobSerializer serializer, JobRegistry jobs)
         {
             var template = new JobInfo
             {
@@ -46,8 +48,8 @@ namespace MassiveJobs.Core
                 TimeoutMs = definition.TimeoutMs
             };
 
-            var body = serializer.Serialize(template, typeProvider);
-            var text = typeProvider.TypeToTag(definition.ArgsType) + "\n" + definition.Schedule + "\n";
+            var body = serializer.Serialize(template);
+            var text = jobs.GetForPublishing(template).Tag + "\n" + definition.Schedule + "\n";
 
             using (var sha = SHA256.Create())
             {
@@ -85,11 +87,11 @@ namespace MassiveJobs.Core
                     RunAtUtc = runTimeUtc,
                     PeriodicRunInfo = new PeriodicRunInfo
                     {
-                        NextRunTime = runTimeUtc,
+                        RunTimeUtc = runTimeUtc,
                         Version = Version,
-                        RepeatSeconds = schedule.IntervalSeconds,
-                        CronExp = schedule.CronExpression,
-                        TzId = schedule.TimeZoneId
+                        IntervalSeconds = schedule.IntervalSeconds,
+                        CronExpression = schedule.CronExpression,
+                        TimeZoneId = schedule.TimeZoneId
                     }
                 };
             }

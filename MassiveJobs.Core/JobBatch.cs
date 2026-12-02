@@ -12,7 +12,7 @@ namespace MassiveJobs.Core
     /// </summary>
     public static class JobBatch
     {
-        private static readonly AsyncLocal<List<JobInfo>> ActiveBatch = new AsyncLocal<List<JobInfo>>();
+        private static readonly AsyncLocal<List<JobInfo>?> ActiveBatch = new AsyncLocal<List<JobInfo>?>();
 
         internal static bool IsActive => ActiveBatch.Value != null;
 

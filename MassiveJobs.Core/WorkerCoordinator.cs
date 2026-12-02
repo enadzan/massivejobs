@@ -17,16 +17,18 @@ namespace MassiveJobs.Core
     {
         private readonly ILogger<WorkerCoordinator> _logger;
         private readonly IServiceProvider _serviceProvider;
-        private readonly MassiveJobsSettings _settings;
+        private readonly MassiveJobsOptions _options;
+        private readonly TimeProvider _timeProvider;
         private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
 
-        private List<Worker> _workers;
-        private PeriodicSeeder _seeder;
+        private List<Worker>? _workers;
+        private PeriodicSeeder? _seeder;
         private int _disposed;
 
-        public WorkerCoordinator(MassiveJobsSettings settings, IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
+        public WorkerCoordinator(MassiveJobsOptions options, TimeProvider timeProvider, IServiceProvider serviceProvider, ILogger<WorkerCoordinator> logger)
         {
-            _settings = settings;
+            _options = options;
+            _timeProvider = timeProvider;
             _serviceProvider = serviceProvider;
             _logger = logger;
         }
@@ -38,11 +40,13 @@ namespace MassiveJobs.Core
             {
                 if (_workers != null) return;
 
-                _workers = CreateWorkers();
-                foreach (var worker in _workers)
+                var workers = CreateWorkers();
+                foreach (var worker in workers)
                 {
                     worker.Start();
                 }
+
+                Volatile.Write(ref _workers, workers);
 
                 if (DefinesPeriodicJobs)
                 {
@@ -50,7 +54,7 @@ namespace MassiveJobs.Core
                     _seeder.Start();
                 }
 
-                _logger.LogInformation("Started {WorkerCount} workers", _workers.Count);
+                Log.WorkersStarted(_logger, workers.Count);
             }
             finally
             {
@@ -60,25 +64,33 @@ namespace MassiveJobs.Core
 
         public async Task StopAsync(CancellationToken cancellationToken = default)
         {
-            await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            // Created before anything is awaited, so the shutdown timeout counts from the call.
+            using (var timeoutSource = CreateShutdownTimeoutSource())
+            using (var abortSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token))
             {
-                if (_workers == null) return;
-
-                if (_seeder != null)
+                // Not cancellable: a stop that comes with an already cancelled token must still stop the workers.
+                await _lock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                try
                 {
-                    await _seeder.StopAsync().ConfigureAwait(false);
-                    _seeder = null;
+                    if (_workers == null) return;
+
+                    if (_seeder != null)
+                    {
+                        await _seeder.StopAsync().ConfigureAwait(false);
+                        _seeder = null;
+                    }
+
+                    Log.WorkersStopping(_logger, _options.ShutdownTimeout);
+
+                    await Task.WhenAll(_workers.Select(w => w.StopAsync(abortSource.Token))).ConfigureAwait(false);
+                    _workers = null;
+
+                    Log.WorkersStopped(_logger);
                 }
-
-                await Task.WhenAll(_workers.Select(w => w.StopAsync())).ConfigureAwait(false);
-                _workers = null;
-
-                _logger.LogInformation("Stopped workers");
-            }
-            finally
-            {
-                _lock.Release();
+                finally
+                {
+                    _lock.Release();
+                }
             }
         }
 
@@ -88,13 +100,28 @@ namespace MassiveJobs.Core
         // Sync-over-async by design: callers expect the workers to be stopped when this returns.
         public void StopJobWorkers() => StopAsync().GetAwaiter().GetResult();
 
+        /// <summary>
+        /// Stops the workers without waiting for running jobs: they're cancelled at once (and redelivered).
+        /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
             // The semaphore isn't disposed: a late Stop from another owner (e.g. the static mediator) must still work.
-            StopJobWorkers();
+            StopAsync(new CancellationToken(canceled: true)).GetAwaiter().GetResult();
         }
+
+        private CancellationTokenSource CreateShutdownTimeoutSource()
+        {
+            if (_options.ShutdownTimeout > TimeSpan.Zero) return _timeProvider.CreateTimeoutSource(_options.ShutdownTimeout);
+
+            var source = new CancellationTokenSource();
+            source.Cancel();
+            return source;
+        }
+
+        /// <summary>The started workers; null while they aren't started.</summary>
+        internal IReadOnlyList<Worker>? Workers => Volatile.Read(ref _workers);
 
         private bool DefinesPeriodicJobs => _serviceProvider.GetRequiredService<PeriodicJobRegistry>().Entries.Count > 0;
 
@@ -109,12 +136,12 @@ namespace MassiveJobs.Core
                 workers.Add(new PeriodicWorker(_serviceProvider));
             }
 
-            for (var i = 0; i < _settings.ImmediateWorkersCount; i++)
+            for (var i = 0; i < _options.ImmediateWorkersCount; i++)
             {
                 workers.Add(new ImmediateWorker(WorkerType.Immediate, i, _serviceProvider));
             }
 
-            for (var i = 0; i < _settings.LongRunningWorkersCount; i++)
+            for (var i = 0; i < _options.LongRunningWorkersCount; i++)
             {
                 workers.Add(new ImmediateWorker(WorkerType.LongRunning, i, _serviceProvider));
             }

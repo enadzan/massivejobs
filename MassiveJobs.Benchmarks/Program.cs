@@ -53,35 +53,36 @@ namespace MassiveJobs.Benchmarks
 
         private static async Task<Result> DrainAsync(Options options)
         {
-            var settings = new MassiveJobsSettings("bench.")
-            {
-                ImmediateWorkersCount = options.Workers,
-                LongRunningWorkersCount = 1,
-                MaxDegreeOfParallelismPerWorker = options.Parallelism,
-                MaxQueueLength = QueueLength.NoLimit
-            };
-            BenchmarkSettings.Apply(settings, options);
-
             var services = new ServiceCollection();
             services.AddLogging(b => b.AddFilter(level => level >= LogLevel.Warning).AddSimpleConsole());
             services.AddSingleton(new DrainCounter());
 
-            var builder = JobsBuilder.Configure(services).WithDefaultImplementations(settings);
+            var builder = services
+                .AddMassiveJobs(jobs =>
+                {
+                    jobs.NamePrefix = "bench.";
+                    jobs.ImmediateWorkersCount = options.Workers;
+                    jobs.LongRunningWorkersCount = 1;
+                    jobs.MaxDegreeOfParallelismPerWorker = options.Parallelism;
+                    jobs.MaxQueueLength = QueueLength.NoLimit;
+                    BenchmarkOptions.Apply(jobs, options);
+                })
+                .WithJob<NoopJob>("noop");
 
             var messages = new InMemoryMessages();
             if (options.RabbitMq)
             {
-                builder.WithRabbitMqBroker(s => s.VirtualHost = options.VirtualHost);
+                builder.UseRabbitMq(s => s.VirtualHost = options.VirtualHost);
             }
             else
             {
-                builder.WithInMemoryBroker(messages);
+                builder.UseInMemoryBroker(messages);
             }
 
             var provider = services.BuildServiceProvider();
             try
             {
-                builder.Build(provider, startWorkers: false);
+                MassiveJobsMediator.Initialize(provider);
 
                 var counter = provider.GetRequiredService<DrainCounter>();
                 counter.Reset(options.Jobs);
@@ -253,11 +254,11 @@ namespace MassiveJobs.Benchmarks
         }
     }
 
-    internal static class BenchmarkSettings
+    internal static class BenchmarkOptions
     {
-        public static void Apply(MassiveJobsSettings settings, Options options)
+        public static void Apply(MassiveJobsOptions jobs, Options options)
         {
-            if (options.BatchSize.HasValue) settings.BatchSize = (ushort)options.BatchSize.Value;
+            if (options.BatchSize.HasValue) jobs.BatchSize = (ushort)options.BatchSize.Value;
         }
     }
 }
