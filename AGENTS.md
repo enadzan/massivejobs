@@ -4,7 +4,8 @@ Guidance for coding agents (and humans) working in this repository.
 
 > **Status:** legacy codebase being revived. The last functional change was April 2023
 > (`e77c2fc`, "Major refactor - using Microsoft.Extensions.DependencyInjection and Logging").
-> Phases 0 (tooling) and 1 (target frameworks, dependencies) are done. The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
+> Phases 0 (tooling) and 1 (target frameworks, dependencies) are done. Phase 2 was cut short after C3/H1; its other items
+> moved into Phase 3 (async core, RabbitMQ.Client 7, scheduling redesign), which is in progress. The modernization roadmap lives in [`docs/MODERNIZATION_PLAN.md`](docs/MODERNIZATION_PLAN.md).
 > When a plan phase changes something described here (TFMs, commands, architecture), update this file in the same change.
 
 ## What this is
@@ -40,13 +41,13 @@ and the net11.0 package groups list no Microsoft.Extensions dependencies. That's
 |---|---|
 | `MassiveJobs.Core/` | Core package: job API (`Job<TJob,TArgs>`, `JobAsync<…>`, `JobBatch`), publisher, workers, serializers, cron, in-memory broker |
 | `MassiveJobs.Core/Cron/` | Self-contained cron parser (`CronSequenceGenerator`, Spring-style 6-field with seconds) |
-| `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementations: `DefaultSerializer` (System.Text.Json), `SimpleBinarySerializer` (custom binary); type providers |
+| `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementation `DefaultSerializer` (System.Text.Json, the only wire format since 1.0); type providers |
 | `MassiveJobs.Core/Memory/` | In-memory broker (`InMemoryMessages`, publisher/consumer/receiver) |
 | `MassiveJobs.Core/ReflectionUtilities/` | Cached reflection for job constructors and `Perform` methods |
 | `MassiveJobs.Core.Hosting/` | `AddMassiveJobs()` + `MassiveJobsBackgroundService` for Generic Host / ASP.NET Core |
 | `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport (RabbitMQ.Client 6.8.1, sync `IModel` API; 7.x is Phase 3) |
 | `MassiveJobs.RabbitMqBroker.Hosting/` | `UseRabbitMqBroker()` for the hosting builder |
-| `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, binary serializer, in-memory end-to-end) |
+| `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages produced by published releases |
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues |
 | `Examples/` | Separate solution. **Stale**: uses the pre-2023 API and NuGet 0.44.2 packages, does not compile against current source. Opted out of the root `Directory.*.props` |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
@@ -70,7 +71,8 @@ dotnet pack MassiveJobs.slnx -c Release -o artifacts
 CI=true dotnet build MassiveJobs.slnx -c Release
 
 # RabbitMQ integration tests (optional, need Docker). Don't reuse the name while an old --rm container is still being removed.
-docker run -d --name mj-rabbit -p 5672:5672 -e RABBITMQ_DEFAULT_VHOST=massivejobs.tests rabbitmq:4-management
+# --user 999:999: on this dev box the image otherwise crashes at startup (eacces on .erlang.cookie).
+docker run -d --name mj-rabbit --user 999:999 -p 5672:5672 -e RABBITMQ_DEFAULT_VHOST=massivejobs.tests rabbitmq:4-management
 dotnet test MassiveJobs.RabbitMqBroker.Tests
 docker rm -f mj-rabbit
 ```
@@ -80,7 +82,7 @@ Baseline (2026-12-01): build has 0 warnings. `MassiveJobs.Core.Tests` 41/41 on n
 
 Testing notes:
 - The tests use real time. For "eventually" checks use the `WaitFor(condition, timeoutMs)` helper in
-  `InMemoryPublisherTest` instead of a fixed `Thread.Sleep` followed by an assert. Worst-case pipeline latency
+  `TestUtilities` instead of a fixed `Thread.Sleep` followed by an assert. Worst-case pipeline latency
   (250 ms scheduler check + 100 ms receiver poll + thread wake-ups) is larger than the old fixed sleeps allowed for.
   Fixed sleeps are fine only for "must not have happened yet" checks.
 - Don't add new sleep-based tests; Phase 5 moves the suite to `FakeTimeProvider`.
@@ -127,8 +129,10 @@ so only one process holds the periodic jobs.
 
 1. **Wire compatibility is a hard constraint.** Messages already sitting in users' queues were produced by 0.4x.
    Don't change the JSON envelope property names (`J, A, At, R, E, T, G, P`), the `PeriodicRunInfo` property names,
-   the `SimpleBinarySerializer` byte layout, the type-tag format (`FullName, AssemblyName`), or queue and exchange names
-   without a versioned migration path and a golden-bytes test proving old messages still deserialize.
+   the type-tag format (`FullName, AssemblyName`), or queue and exchange names without a versioned migration path.
+   `MassiveJobs.Core.Tests/WireFormat/` holds golden messages from published releases (generated with the real NuGet
+   package); `WireFormatTests` proves they still deserialize and re-serialize to identical bytes. Never edit a fixture;
+   add a new file per release. The custom binary serializer was removed in 1.0 (maintainer decision 2026-12-02).
 2. **Public API is shipped on NuGet.** Treat every `public`/`protected` member as API. Breaking changes are allowed only
    where the plan says so, and they must be listed in the changelog. Note the existing typo `WorkerType.Immedate` is public.
 3. **Tests first for bug fixes.** Reproduce with a failing test (use the in-memory broker where possible), then fix.

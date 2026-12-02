@@ -37,7 +37,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
 
             serviceCollection.AddLogging();
             serviceCollection.AddSingleton<IJobTypeProvider>(new TypeProvider());
-            serviceCollection.AddSingleton<IJobSerializer>(new SimpleBinarySerializer());
 
             JobsBuilder.Configure(serviceCollection)
                 .WithDefaultImplementations(settings)
@@ -172,19 +171,15 @@ namespace MassiveJobs.RabbitMqBroker.Tests
 
         private class DummyJobArgs
         {
-            [PropertyOrder(0)]
             public int SomeId { get; set; }
 
-            [PropertyOrder(1)]
             public string SomeName { get; set; }
         }
 
         private class DummyJobArgs2
         {
-            [PropertyOrder(0)]
             public int SomeId2 { get; set; }
 
-            [PropertyOrder(1)]
             public string SomeName2 { get; set; }
         }
 
