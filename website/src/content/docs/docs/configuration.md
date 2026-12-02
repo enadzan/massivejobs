@@ -50,7 +50,7 @@ Options marked **shared** must be the same in every app that shares the jobs.
 | `StartWorkers` | `true` | Whether this app runs workers. `false` for an app that only publishes. |
 | `ImmediateWorkersCount` | `4` | Immediate queues, each with a worker in every app that runs workers. **Shared.** |
 | `LongRunningWorkersCount` | `2` | Long-running queues. **Shared.** |
-| `MaxDegreeOfParallelismPerWorker` | `1` | Jobs a worker runs at once. |
+| `MaxDegreeOfParallelismPerWorker` | `1` | Jobs a worker runs at once (at most 65,535). |
 | `BatchSize` | `0` (250) | Messages an immediate worker holds unacknowledged (the prefetch). |
 | `PublishBatchSize` | `100` | The most messages sent in one call when publishing many jobs. |
 | `MaxQueueLength` | `50,000` | The most messages a queue holds; publishing to a full queue fails. `QueueLength.NoLimit` (-1) for none. |

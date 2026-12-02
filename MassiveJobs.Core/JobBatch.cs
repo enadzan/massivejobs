@@ -14,19 +14,24 @@ namespace MassiveJobs.Core
     {
         private static readonly AsyncLocal<Batch?> ActiveBatch = new AsyncLocal<Batch?>();
 
-        internal static bool IsActive => ActiveBatch.Value != null;
-
-        /// <summary>The publisher the active batch publishes through; null outside a batch.</summary>
-        internal static IJobPublisher? CurrentPublisher => ActiveBatch.Value?.Publisher;
-
-        internal static void Add(JobInfo jobInfo)
+        /// <summary>The publisher the active batch publishes through; null outside a batch (or after it ended).</summary>
+        internal static IJobPublisher? CurrentPublisher
         {
-            var batch = ActiveBatch.Value ?? throw new InvalidOperationException("Batch is not active");
-
-            lock (batch.Jobs)
+            get
             {
-                batch.Jobs.Add(jobInfo);
+                var batch = ActiveBatch.Value;
+                return batch != null && !batch.IsEnded ? batch.Publisher : null;
             }
+        }
+
+        /// <summary>
+        /// Adds the job to the active batch. False outside a batch, and after the batch ended: a task started inside the
+        /// batch keeps it in its execution context, and may publish after the batch was published.
+        /// </summary>
+        internal static bool TryAdd(JobInfo jobInfo)
+        {
+            var batch = ActiveBatch.Value;
+            return batch != null && batch.TryAdd(jobInfo);
         }
 
         public static void Do(Action action)
@@ -53,6 +58,7 @@ namespace MassiveJobs.Core
             finally
             {
                 ActiveBatch.Value = null;
+                batch.End();
             }
 
             if (batch.Jobs.Count > 0)
@@ -87,6 +93,7 @@ namespace MassiveJobs.Core
             finally
             {
                 ActiveBatch.Value = null;
+                batch.End();
             }
 
             if (batch.Jobs.Count > 0)
@@ -97,6 +104,8 @@ namespace MassiveJobs.Core
 
         private sealed class Batch
         {
+            private bool _ended;
+
             public Batch(IJobPublisher publisher)
             {
                 Publisher = publisher;
@@ -104,7 +113,32 @@ namespace MassiveJobs.Core
 
             public IJobPublisher Publisher { get; }
 
+            /// <summary>The jobs; read only after <see cref="End"/>, when nothing can be added anymore.</summary>
             public List<JobInfo> Jobs { get; } = new List<JobInfo>();
+
+            public bool IsEnded
+            {
+                get
+                {
+                    lock (Jobs) return _ended;
+                }
+            }
+
+            public bool TryAdd(JobInfo jobInfo)
+            {
+                lock (Jobs)
+                {
+                    if (_ended) return false;
+
+                    Jobs.Add(jobInfo);
+                    return true;
+                }
+            }
+
+            public void End()
+            {
+                lock (Jobs) _ended = true;
+            }
         }
     }
 }

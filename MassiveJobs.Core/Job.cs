@@ -161,22 +161,14 @@ namespace MassiveJobs.Core
 
         private static void PublishOrAdd(JobInfo jobInfo, IJobPublisher? publisher)
         {
-            if (JobBatch.IsActive)
-            {
-                JobBatch.Add(jobInfo);
-                return;
-            }
+            if (JobBatch.TryAdd(jobInfo)) return;
 
             (publisher ?? MassiveJobsMediator.DefaultInstance).Publish(jobInfo);
         }
 
         private static Task PublishOrAddAsync(JobInfo jobInfo, IJobPublisher? publisher, CancellationToken cancellationToken)
         {
-            if (JobBatch.IsActive)
-            {
-                JobBatch.Add(jobInfo);
-                return Task.CompletedTask;
-            }
+            if (JobBatch.TryAdd(jobInfo)) return Task.CompletedTask;
 
             return (publisher ?? MassiveJobsMediator.DefaultInstance).PublishAsync(jobInfo, cancellationToken);
         }

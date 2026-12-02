@@ -272,6 +272,16 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public void Parallelism_above_the_prefetch_limit_is_invalid()
+        {
+            // The prefetch count is a ushort: a larger parallelism wrapped around (70,000 became 4,464).
+            var result = new MassiveJobsOptionsValidator().Validate(null, new MassiveJobsOptions { MaxDegreeOfParallelismPerWorker = 70_000 });
+
+            Assert.IsTrue(result.Failed);
+            StringAssert.Contains(result.FailureMessage, "MaxDegreeOfParallelismPerWorker");
+        }
+
+        [TestMethod]
         public void AddMassiveJobs_can_be_called_by_several_modules()
         {
             var services = new ServiceCollection();

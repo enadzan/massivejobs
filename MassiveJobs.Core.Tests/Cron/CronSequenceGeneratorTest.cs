@@ -20,6 +20,27 @@ namespace MassiveJobs.Core.Tests.Cron
         }
 
         [TestMethod]
+        public void Day_names_parse_in_any_culture()
+        {
+            var culture = CultureInfo.CurrentCulture;
+            try
+            {
+                // In Turkish, "fri".ToUpper() is "FRİ" (dotted capital I), not "FRI".
+                CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+
+                var cronGen = new CronSequenceGenerator("0 0 8 * * mon-fri", TimeZoneInfo.Utc);
+
+                // Thursday 9:00 -> Friday 8:00
+                var next = cronGen.NextUtc(new DateTime(2026, 12, 3, 9, 0, 0, DateTimeKind.Utc));
+                Assert.AreEqual(new DateTime(2026, 12, 4, 8, 0, 0, DateTimeKind.Utc), next);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
+        }
+
+        [TestMethod]
         public void Expression_should_run_every_second()
         {
             var cronGen = new CronSequenceGenerator("* * * ? * *", SarajevoTimeZone);
