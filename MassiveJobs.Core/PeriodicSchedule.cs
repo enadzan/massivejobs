@@ -39,6 +39,11 @@ namespace MassiveJobs.Core
         /// A cron expression with seconds, e.g. <c>0 0/5 * ? * *</c> (every 5 minutes), in <paramref name="timeZoneId"/>
         /// (a system time zone id; null is UTC).
         /// </summary>
+        /// <remarks>
+        /// .NET 6+ accepts IANA (<c>Europe/Sarajevo</c>) and Windows (<c>Central European Standard Time</c>) ids on every OS;
+        /// .NET Framework only Windows ids. The id is part of the definition's version, so apps sharing a periodic job must
+        /// use the same id string: a fleet that mixes .NET Framework and Linux apps needs the Windows id everywhere.
+        /// </remarks>
         public static PeriodicSchedule Cron(string cronExpression, string timeZoneId = null)
         {
             if (!CronSequenceGenerator.IsValidExpression(cronExpression))

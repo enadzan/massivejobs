@@ -18,6 +18,14 @@ namespace MassiveJobs.Core.Tests
     [TestClass]
     public class SchedulingTests : InMemoryTestBase
     {
+        // .NET Framework knows only Windows time zone ids; .NET 6+ accepts both kinds on every OS.
+        private const string SarajevoTimeZoneId =
+#if NETFRAMEWORK
+            "Central European Standard Time";
+#else
+            "Europe/Sarajevo";
+#endif
+
         private FailingRoutePublisher _publisher;
 
         private void BuildCountingDelays(Action<IServiceCollection> configure = null)
@@ -198,7 +206,7 @@ namespace MassiveJobs.Core.Tests
             Assert.AreNotEqual(Version(PeriodicJobDefinition.For<ArgsJob, int>("a", cron, 1)), Version(PeriodicJobDefinition.For<ArgsJob, int>("a", cron, 1, 20_000)),
                 "the timeout is part of the definition");
             Assert.AreNotEqual(Version(PeriodicJobDefinition.For<ArgsJob, int>("a", cron, 1)),
-                Version(PeriodicJobDefinition.For<ArgsJob, int>("a", PeriodicSchedule.Cron("0 0/5 * ? * *", "Europe/Sarajevo"), 1)),
+                Version(PeriodicJobDefinition.For<ArgsJob, int>("a", PeriodicSchedule.Cron("0 0/5 * ? * *", SarajevoTimeZoneId), 1)),
                 "the time zone is part of the definition");
         }
 
@@ -233,7 +241,7 @@ namespace MassiveJobs.Core.Tests
             Assert.AreEqual(new DateTime(2026, 12, 3, 8, 0, 0, DateTimeKind.Utc), PeriodicSchedule.Cron("0 0 8 * * ?").NextAfter(after));
 
             // 08:00 in Sarajevo is 07:00 UTC in winter
-            Assert.AreEqual(new DateTime(2026, 12, 3, 7, 0, 0, DateTimeKind.Utc), PeriodicSchedule.Cron("0 0 8 * * ?", "Europe/Sarajevo").NextAfter(after));
+            Assert.AreEqual(new DateTime(2026, 12, 3, 7, 0, 0, DateTimeKind.Utc), PeriodicSchedule.Cron("0 0 8 * * ?", SarajevoTimeZoneId).NextAfter(after));
         }
 
         // ReSharper disable ClassNeverInstantiated.Local
