@@ -306,7 +306,8 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
    (+ polyfills for .NET Framework). Configuration binding is the app's: options are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
    The last published version is 0.45.1 (July 2021). `master` contains unreleased breaking changes since then.
-9. License is **LGPL-3.0-only**. Don't paste in code under incompatible licenses.
+9. License is **MIT** (LGPL-3.0-only until 1.0). The cron parser is modeled on the Spring Framework's (Apache 2.0, noted in
+   its header and `LICENSE-APACHE-2.0.txt`). Don't paste in code under licenses incompatible with MIT (GPL, LGPL).
 10. **No reflection over job types, no trim or AOT warnings.** Jobs are found and invoked by generated code; don't add
    `GetTypes`, `GetMethod`, `MakeGenericType`, `Activator.CreateInstance(type)` or similar in the libraries. A generic
    parameter that ends up in `ActivatorUtilities.CreateInstance<T>` carries `[DynamicallyAccessedMembers(PublicConstructors)]`;

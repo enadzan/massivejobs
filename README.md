@@ -44,7 +44,7 @@ in code. See [CHANGELOG.md](CHANGELOG.md) and [Upgrading from 0.45](https://mass
 | Packages | `MassiveJobs.Core`, `MassiveJobs.RabbitMqBroker` |
 | Runtimes | .NET 10 and 11, and `netstandard2.0` (.NET 8 and 9, .NET Framework 4.6.2+) |
 | Broker | RabbitMQ 4.4 or later |
-| License | [LGPL-3.0](LICENSE) |
+| License | [MIT](LICENSE); the cron parser is modeled on the Spring Framework's ([Apache 2.0](LICENSE-APACHE-2.0.txt)) |
 
 ## Building
 
