@@ -1,0 +1,76 @@
+---
+// The hero illustration: a publisher, the direct exchange, the four immediate queues (round robin) with their workers, and
+// the periodic queue. Messages move along the queues; they stand still with prefers-reduced-motion. Colors come from the
+// page's theme variables (landing.css).
+const lanes = [0, 1, 2, 3].map((i) => ({ i, y: 74 + i * 62 }));
+const periodicY = 342;
+const exchange = { x: 196, y: 186, w: 72, h: 76 };
+const ex = exchange.x + exchange.w;
+const ey = exchange.y + exchange.h / 2;
+---
+
+<div class="pipeline" role="img" aria-label="An app publishes jobs to RabbitMQ's direct exchange, which spreads them round robin over four immediate queues, each consumed by a worker in every app that runs workers. Periodic runs go to one more queue, consumed by one app at a time.">
+  <svg viewBox="0 0 600 392" aria-hidden="true">
+    <defs>
+      <pattern id="pl-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+        <path d="M16 0H0V16" class="pl-grid" />
+      </pattern>
+    </defs>
+    <rect width="600" height="392" fill="url(#pl-grid)" />
+
+    {/* publisher */}
+    <g>
+      <rect class="pl-box" x="14" y="166" width="140" height="116" />
+      <text class="pl-tag" x="26" y="188">PUBLISHER</text>
+      <text class="pl-title" x="26" y="214">your app</text>
+      <rect class="pl-code-bg" x="26" y="228" width="116" height="38" />
+      <text class="pl-code" x="32" y="243">await publisher</text>
+      <text class="pl-code" x="32" y="258"><tspan class="pl-code-accent">.PublishAsync</tspan>(…)</text>
+    </g>
+    <path class="pl-link pl-flow" d={`M154 ${ey}H${exchange.x}`} />
+
+    {/* exchange */}
+    <g>
+      <rect class="pl-exchange" x={exchange.x} y={exchange.y} width={exchange.w} height={exchange.h} />
+      <text class="pl-tag pl-on-accent" x={exchange.x + exchange.w / 2} y={exchange.y + 30} text-anchor="middle">DIRECT</text>
+      <text class="pl-tag pl-on-accent" x={exchange.x + exchange.w / 2} y={exchange.y + 46} text-anchor="middle">EXCHANGE</text>
+      <path class="pl-on-accent-line" d={`M${exchange.x + 22} ${exchange.y + 58}h28m-6 -4 6 4 -6 4`} />
+    </g>
+
+    {/* the immediate queues: round robin */}
+    {lanes.map(({ i, y }) => (
+      <g>
+        <path class="pl-link" d={`M${ex} ${ey}C${ex + 22} ${ey} ${ex + 8} ${y} ${ex + 30} ${y}`} />
+        <text class="pl-qname" x="298" y={y - 20}>{`immediate.0${i}`}</text>
+        <rect class="pl-queue" x="298" y={y - 14} width="168" height="28" />
+        {[0, 1, 2].map((k) => (
+          <rect class="pl-msg" x="304" y={y - 7} width="14" height="14" style={`animation-delay:${-(i * 0.55 + k * 1.1).toFixed(2)}s`} />
+        ))}
+        <path class="pl-link" d={`M466 ${y}H482`} />
+        <rect class="pl-worker" x="482" y={y - 16} width="104" height="32" />
+        <circle class="pl-led" cx="496" cy={y} r="3.5" style={`animation-delay:${-(i * 0.55).toFixed(2)}s`} />
+        <text class="pl-wname" x="507" y={y + 4}>worker × 1</text>
+      </g>
+    ))}
+
+    {/* the periodic queue: one active consumer */}
+    <g>
+      <path class="pl-link pl-dashed" d={`M${ex - 36} ${exchange.y + exchange.h}V${periodicY}H298`} />
+      <text class="pl-qname" x="298" y={periodicY - 20}>periodic · single active consumer</text>
+      <rect class="pl-queue pl-queue-periodic" x="298" y={periodicY - 14} width="168" height="28" />
+      <rect class="pl-msg pl-msg-slow" x="304" y={periodicY - 7} width="14" height="14" />
+      <g class="pl-clock" transform={`translate(452 ${periodicY})`}>
+        <circle r="7" />
+        <path d="M0-4V0l3 2" />
+      </g>
+      <path class="pl-link" d={`M466 ${periodicY}H482`} />
+      <rect class="pl-worker" x="482" y={periodicY - 16} width="104" height="32" />
+      <text class="pl-wname" x="496" y={periodicY + 4}>one app</text>
+    </g>
+
+    <text class="pl-tag pl-muted" x="482" y="20">WORKERS</text>
+    <text class="pl-note" x="482" y="33">in every app</text>
+    <text class="pl-tag pl-muted" x="298" y="20">QUORUM QUEUES</text>
+    <text class="pl-note" x="298" y="33">RabbitMQ 4.4+</text>
+  </svg>
+</div>

@@ -1,0 +1,17 @@
+---
+import { Code } from 'astro:components';
+
+interface Props {
+  code: string;
+  lang: 'csharp' | 'bash' | 'json';
+  label: string;
+  file?: string;
+}
+
+const { code, lang, label, file } = Astro.props;
+---
+
+<figure class="code" aria-label={label}>
+  {file && <figcaption class="code-file">{file}</figcaption>}
+  <Code code={code.trim()} lang={lang} themes={{ light: 'vitesse-light', dark: 'vitesse-dark' }} defaultColor={false} />
+</figure>

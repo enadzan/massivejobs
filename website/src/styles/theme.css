@@ -1,0 +1,162 @@
+/*
+ * The logo's red as the one accent, on warm graphite neutrals, shared by the docs (Starlight's variables), the landing page
+ * and the illustrations. Square edges and hairlines rather than rounded cards and shadows.
+ * Starlight's dark theme is the default, :root[data-theme='light'] the light one.
+ */
+:root {
+  /* 600 is the logo's red */
+  --mj-red-50: #fef3f2;
+  --mj-red-100: #fde4e1;
+  --mj-red-200: #fbcbc6;
+  --mj-red-300: #f6a39b;
+  --mj-red-400: #ee6e64;
+  --mj-red-500: #e2463c;
+  --mj-red-600: #d32f2f;
+  --mj-red-700: #ab2421;
+  --mj-red-800: #8b211f;
+  --mj-red-900: #721f1d;
+  --mj-red-950: #3e0c0b;
+
+  /* --font-display, --font-body and --font-mono come from the fonts in astro.config.mjs, with their fallbacks */
+  --mj-font-display: var(--font-display);
+  --mj-font-sans: var(--font-body);
+  --mj-font-mono: var(--font-mono);
+
+  --sl-font: var(--mj-font-sans);
+  --sl-font-mono: var(--mj-font-mono);
+
+  /* dark */
+  --sl-color-accent-low: #3a1513;
+  --sl-color-accent: var(--mj-red-500);
+  --sl-color-accent-high: var(--mj-red-200);
+  --sl-color-white: #faf8f5;
+  --sl-color-gray-1: #ece8e2;
+  --sl-color-gray-2: #d4cec6;
+  --sl-color-gray-3: #a39c93;
+  --sl-color-gray-4: #6f6961;
+  --sl-color-gray-5: #3a3632;
+  --sl-color-gray-6: #1e1c1a;
+  --sl-color-black: #131211;
+  --sl-color-hairline: #2e2b28;
+  --sl-color-hairline-light: #2e2b28;
+  --sl-color-hairline-shade: #2e2b28;
+
+  /* asides: tip in graphite and red rather than Starlight's purple; note in a muted steel blue */
+  --sl-color-purple-low: #22201d;
+  --sl-color-purple: var(--mj-red-400);
+  --sl-color-purple-high: #ece8e2;
+  --sl-color-blue-low: #1a2128;
+  --sl-color-blue: #7d9bb5;
+  --sl-color-blue-high: #d5e0ea;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: var(--mj-red-100);
+  --sl-color-accent: var(--mj-red-600);
+  --sl-color-accent-high: var(--mj-red-800);
+  --sl-color-white: #1a1816;
+  --sl-color-gray-1: #2b2825;
+  --sl-color-gray-2: #45403b;
+  --sl-color-gray-3: #5f5952;
+  --sl-color-gray-4: #8a8279;
+  --sl-color-gray-5: #d9d3ca;
+  --sl-color-gray-6: #ede8e0;
+  --sl-color-gray-7: #f6f3ee;
+  --sl-color-black: #fcfbf8;
+  --sl-color-hairline: #e2dcd3;
+  --sl-color-hairline-light: #e2dcd3;
+  --sl-color-hairline-shade: #e2dcd3;
+
+  --sl-color-purple-low: #f1ede6;
+  --sl-color-purple: var(--mj-red-600);
+  --sl-color-purple-high: #2b2825;
+  --sl-color-blue-low: #eaf0f5;
+  --sl-color-blue: #4b6d8a;
+  --sl-color-blue-high: #243746;
+}
+
+/* no ligatures in code: => and != stay as typed */
+code, pre, kbd, .expressive-code {
+  font-variant-ligatures: none;
+  font-feature-settings: 'liga' 0, 'calt' 0;
+}
+
+/* headings in the display face, tight */
+.sl-markdown-content :is(h1, h2, h3, h4),
+h1#_top,
+.site-title {
+  font-family: var(--mj-font-display);
+  letter-spacing: -0.02em;
+}
+h1#_top { font-weight: 700; }
+.sl-markdown-content h2 { font-weight: 650; }
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--sl-color-hairline);
+}
+.sl-markdown-content h3 { font-weight: 600; }
+.site-title { font-weight: 700; font-size: 1.2rem; color: var(--sl-color-white); }
+.site-title img { height: 1.7rem; width: auto; }
+
+/* sidebar: the current page marked by a red bar, not a filled pill */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+  background: transparent;
+  color: var(--sl-color-white);
+  font-weight: 600;
+  border-radius: 0;
+  box-shadow: inset 3px 0 0 var(--sl-color-accent);
+}
+.sidebar-content .group-label .large {
+  font-family: var(--mj-font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--sl-color-gray-3);
+}
+
+/* square edges */
+.sl-markdown-content :not(pre) > code {
+  border-radius: 0;
+  background: var(--sl-color-gray-6);
+  border: 1px solid var(--sl-color-hairline);
+  padding: 0.05em 0.3em;
+}
+.starlight-aside { border-radius: 0; }
+.sl-markdown-content table { border-collapse: collapse; }
+.sl-markdown-content :is(th, td) { border-color: var(--sl-color-hairline); }
+.sl-markdown-content th {
+  font-family: var(--mj-font-mono);
+  font-size: 0.78rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sl-color-gray-3);
+}
+.pagination-links a { border-radius: 0; box-shadow: none; }
+.pagination-links a:hover { border-color: var(--sl-color-accent); }
+starlight-tabs [role='tab'] { font-family: var(--mj-font-mono); font-size: 0.85rem; }
+
+/* the 1.0 notice (src/components/StarlightBanner.astro) */
+.mj-banner {
+  padding: 0.55rem 1rem;
+  font-size: 0.88rem;
+  text-align: center;
+  color: var(--sl-color-gray-2);
+  background: var(--sl-color-gray-6);
+  border-bottom: 1px solid var(--sl-color-hairline);
+}
+.mj-banner a { color: var(--sl-color-accent-high); font-weight: 600; }
+.mj-banner-tag {
+  display: inline-block;
+  margin-right: 0.5rem;
+  padding: 0.05rem 0.45rem;
+  font-family: var(--mj-font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+  background: var(--mj-red-600);
+}

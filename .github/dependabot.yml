@@ -23,6 +23,14 @@ updates:
       # The source generator builds against the oldest Roslyn it supports (Directory.Packages.props).
       - dependency-name: "Microsoft.CodeAnalysis.*"
 
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: monthly
+    groups:
+      website:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
