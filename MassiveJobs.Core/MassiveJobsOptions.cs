@@ -97,6 +97,19 @@ namespace MassiveJobs.Core
         /// </summary>
         public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(20);
 
+        /// <summary>
+        /// How many times a failed job is retried (with growing delays, Sidekiq's: the 25th retry comes about three weeks
+        /// after the first failure) before it goes to the failed queue (<see cref="IFailedJobs"/>). 0: failed jobs aren't
+        /// retried. The app that runs the job decides. Default 25.
+        /// </summary>
+        public int MaxRetries { get; set; } = 25;
+
+        /// <summary>
+        /// Jobs published with a timeout of at least this go to the long-running queues, so they don't hold up short
+        /// jobs. The app that publishes the job decides. Default 10 s.
+        /// </summary>
+        public TimeSpan LongRunningThreshold { get; set; } = TimeSpan.FromSeconds(10);
+
         internal const int DefaultBatchSize = 200;
 
         internal int GetBatchSize(bool longRunning)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -42,6 +42,7 @@ namespace Microsoft.Extensions.DependencyInjection
             services.TryAddSingleton<IJobRunner, DefaultJobRunner>();
             services.TryAddSingleton<IJobSerializer, DefaultSerializer>();
             services.TryAddScoped<IJobPublisher, DefaultJobPublisher>();
+            services.TryAddSingleton<IFailedJobs, FailedJobs>();
             services.TryAddSingleton<PeriodicJobRegistry>();
             services.TryAddSingleton(sp => new JobRegistry(sp.GetServices<JobRegistration>(), sp.GetServices<PeriodicJobDefinition>()));
 

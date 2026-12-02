@@ -97,6 +97,11 @@ In 1.0:
   from. `JobInfo.For(args, TimeSpan runIn, …)` was removed: use the `DateTime runAtUtc` overload, or the publisher's
   `runIn` extension methods (they use the publisher's clock). `InMemoryMessages` takes an optional `TimeProvider`.
   RabbitMQ delivers delayed messages by its own clock.
+- **Retries and the long-running threshold are options (M5).** `DefaultJobPublisher.MaxRetries` and
+  `LongRunningThresholdMs` were removed: use `MassiveJobsOptions.MaxRetries` (25) and `LongRunningThreshold` (10 s).
+  `MaxRetries` now counts retries: a job runs at most `MaxRetries + 1` times (with 25 it used to run 25 times, 24 retries).
+- **Brokers implement `IQueueBrowser`** (count, browse, purge a queue), for `IFailedJobs`; a custom broker must register one.
+  The RabbitMQ failed queue is declared with `x-delivery-limit = -1`: delete an existing failed queue of a 1.0 pre-release.
 - **`IJobRunner`** is now `Task RunJobAsync(JobInfo, IServiceScope, CancellationToken)`. It runs the job and throws on failure;
   rescheduling and acknowledging moved to the workers.
 - **`IWorkerCoordinator`** gained `StartAsync`/`StopAsync`. The workers (`Worker`, `WorkerImmediate`, `WorkerScheduled`,
@@ -129,6 +134,9 @@ In 1.0:
   failed message is redelivered; finished jobs are acknowledged before the worker restarts.
 - **A job with an explicit timeout was disposed while still running when the workers stopped**, and its message was
   released before it ended. The workers now wait for it like for any other job.
+- **The failed queue had no tooling (M6).** `IFailedJobs` peeks at it, requeues and purges it.
+- **A job that ran out of retries reached the failed queue only at its next retry time** (days later for the last retries),
+  as a delayed message. It goes there at once now.
 - **Job timeouts weren't enforced (H2).** A job published with an explicit timeout that ignores cancellation is abandoned
   after the timeout (plus 1 s grace) and retried. Jobs without an explicit timeout keep the cooperative 5 s token.
 - **`JobBatch` threw on nesting and didn't flow across `await` (H3).** Nested batches join the outer batch; `JobBatch.DoAsync` added.
@@ -147,6 +155,10 @@ In 1.0:
   together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
 - Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsOptions.PeriodicSeedInterval`.
 - `MassiveJobsOptions.ShutdownTimeout`: how long running jobs get to finish when the workers stop (default 20 s).
+- `IFailedJobs` (inject it): `CountAsync`, `PeekAsync(maxCount)`, `RequeueAsync(filter)`, `PurgeAsync(filter)` over the failed
+  queue. A requeued job starts over (runs now, fresh retry count; a periodic run runs once as an ordinary job); a message the
+  app can't read goes back unchanged to the queue it came from. `FailedJob` has the job, the error and the original queue.
+- `MassiveJobsOptions.MaxRetries` and `LongRunningThreshold`.
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.

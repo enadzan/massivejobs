@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -91,6 +92,8 @@ namespace MassiveJobs.RabbitMqBroker.Tests
 
             public IMessagePublisher MessagePublisher => _services.GetRequiredService<IMessagePublisher>();
 
+            public IFailedJobs FailedJobs => _services.GetRequiredService<IFailedJobs>();
+
             public Task StartAsync() => _services.GetRequiredService<IWorkerCoordinator>().StartAsync();
 
             public async ValueTask DisposeAsync()
@@ -119,6 +122,44 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             Assert.AreEqual(1u, await CountAsync(app.Options.FailedQueueName), "in the failed queue after the timeout");
             Assert.IsTrue(stopwatch.Elapsed >= TimeSpan.FromSeconds(1.5), $"not failed at once: {stopwatch.Elapsed}");
             Assert.AreEqual(0u, await CountAsync(immediateQueue));
+
+            // The headers come back from RabbitMQ as bytes.
+            var failed = (await app.FailedJobs.PeekAsync()).Single();
+            Assert.AreEqual("no-such-job", failed.JobTag);
+            Assert.AreEqual(immediateQueue, failed.OriginalQueue);
+            StringAssert.Contains(failed.Error, "isn't registered");
+        }
+
+        [TestMethod]
+        public async Task Failed_jobs_can_be_peeked_many_times_and_requeued()
+        {
+            FlakyJob.Succeed = false;
+
+            await using var app = new App(_prefix, configureOptions: o => o.MaxRetries = 0);
+            await app.StartAsync();
+
+            await app.Publisher.PublishAsync<FlakyJob>();
+
+            var stopwatch = Stopwatch.StartNew();
+            while (await app.FailedJobs.CountAsync() == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(100);
+            Assert.AreEqual(1L, await app.FailedJobs.CountAsync());
+
+            // More than the quorum queues' default delivery limit (20): the failed queue has none, so nothing is dropped.
+            for (var i = 0; i < 25; i++)
+            {
+                var failed = (await app.FailedJobs.PeekAsync()).Single();
+                Assert.AreEqual(typeof(FlakyJob), failed.Job.JobType);
+                StringAssert.Contains(failed.Error, "flaky");
+            }
+
+            // Right after a peek, without waiting for the count (it lags while the broker puts the message back).
+            FlakyJob.Succeed = true;
+            Assert.AreEqual(1, await app.FailedJobs.RequeueAsync());
+
+            stopwatch.Restart();
+            while (_performCount == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(100);
+            Assert.AreEqual(1, _performCount);
+            Assert.AreEqual(0L, await app.FailedJobs.CountAsync());
         }
 
         [TestMethod]
@@ -305,6 +346,17 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             public void Perform(int args)
             {
                 Interlocked.Add(ref _performCount, args);
+            }
+        }
+
+        private class FlakyJob : Job<FlakyJob>
+        {
+            public static volatile bool Succeed;
+
+            public override void Perform()
+            {
+                if (!Succeed) throw new InvalidOperationException("flaky");
+                Interlocked.Increment(ref _performCount);
             }
         }
 

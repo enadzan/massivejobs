@@ -239,8 +239,15 @@ hosting, failed jobs, observability, trimming.
   Received messages that weren't started are redelivered when the receiver closes. Dispose (coordinator, mediator)
   cancels at once. Found on the way: the runner disposed a job with an explicit timeout while it was still running when
   the worker stopped. Tests on the fake clock (`ShutdownTests`) plus a real host (`HostingTests`).
-- **Failed jobs:** `IFailedJobs` (peek, requeue, purge) over the failed queue (M6). `MaxRetries` and the long-running threshold
-  become options (M5).
+- **Failed jobs** ✅. `IFailedJobs` (`CountAsync`, `PeekAsync`, `RequeueAsync(filter)`, `PurgeAsync(filter)`) over the failed
+  queue (M6), on a broker-side `IQueueBrowser` (in-memory; RabbitMQ with `basic.get` on its own connection). Requeue follows
+  XactJobs' retry from the history: the job starts over (fresh retry count, runs now), a periodic run runs once as an
+  ordinary job; a message the app can't read goes back unchanged to its original queue (`massivejobs-original-queue`, or the
+  broker's `x-first-death-queue`). The whole queue is taken before anything is published, so a requeued job that fails
+  again at once isn't picked up by the same call (and RabbitMQ's ready count lags after a browse, so it can't bound one).
+  The failed queue has `x-delivery-limit = -1`: measured, the default limit dropped a job after about 20 peeks.
+  `MaxRetries` and `LongRunningThreshold` are options (M5); `MaxRetries` now means retries (it was one short). Found on the
+  way: a job out of retries was published to the failed queue delayed until its next retry time.
 - **Observability:** `ActivitySource("MassiveJobs")` with W3C trace context in message headers; `Meter("MassiveJobs")`
   (published, succeeded, failed, retried, unknown-tag delays, duration); source-generated `LoggerMessage` logging (L1);
   health checks for the broker connection and the workers.

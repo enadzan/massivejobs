@@ -21,8 +21,9 @@ and executed by in-process workers. Supported brokers:
 A SQL Server broker existed but was **deleted** in `e77c2fc`. Its last version is in git history
 (`git show ff212e9 --stat`) if it is ever revived.
 
-Job kinds: immediate, long-running (timeout >= 10 s), scheduled (run at/in), periodic (defined in code at startup: an interval
-or cron + time zone), plus automatic retries with Sidekiq-style backoff (25 retries max, then the "failed" queue).
+Job kinds: immediate, long-running (timeout >= `LongRunningThreshold`, 10 s), scheduled (run at/in), periodic (defined in code at
+startup: an interval or cron + time zone), plus automatic retries with Sidekiq-style backoff (`MaxRetries`, 25, then the
+"failed" queue, which `IFailedJobs` peeks, requeues and purges).
 The sibling library `../XactJobs` (database-backed, same maintainer) is the reference for designs: periodic chains, batching,
 the drain benchmark.
 
@@ -87,8 +88,8 @@ dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll dra
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 96/96 on net10.0 and net11.0, about 9 s per TFM.
-`MassiveJobs.RabbitMqBroker.Tests` 15/15 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 104/104 on net10.0 and net11.0, about 9 s per TFM.
+`MassiveJobs.RabbitMqBroker.Tests` 16/16 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
@@ -130,8 +131,8 @@ Publish path:
 Job<T,A>.Publish(args)            static facade over MassiveJobsMediator.DefaultInstance (set by the host; last Initialize wins)
 IJobPublisher.PublishAsync(jobs)  the DI-first API; sync Publish() is a documented blocking wrapper
   -> DefaultJobPublisher (scoped)
-       routing: retries exhausted -> failed queue; PeriodicRunInfo -> the periodic queue;
-                TimeoutMs >= 10000 -> long-running[round robin]; else immediate[round robin]
+       routing: failed more than MaxRetries times -> failed queue (not delayed); PeriodicRunInfo -> the periodic queue;
+                TimeoutMs >= LongRunningThreshold -> long-running[round robin]; else immediate[round robin]
        RunAtUtc (scheduled jobs, retries, periodic runs) -> RawMessage.DeliverAtUtc
   -> JobRegistry (tag of the job; unregistered -> throws) + IJobSerializer (JSON, no type names)
   -> RawMessage { TypeTag = job tag (AMQP type), Body, Headers, DeliverAtUtc }
@@ -190,11 +191,13 @@ RabbitMQ topology: one direct exchange `{prefix}massivejobs.direct`, routing key
 immediate/long-running/periodic with `x-dead-letter-exchange` + `x-dead-letter-routing-key` = failed queue,
 `x-dead-letter-strategy = at-least-once`, `x-overflow = reject-publish`, optional `x-max-length` (a message over the quorum
 delivery limit, 20, goes to the failed queue instead of being dropped); the periodic queue `{prefix}massivejobs.periodic`
-adds `x-single-active-consumer`. There is one periodic queue on purpose: every copy of a run must reach the same consumer
+adds `x-single-active-consumer`. The failed queue has `x-delivery-limit = -1`: `IFailedJobs` reads it with `basic.get`
+and returns what it keeps by closing its channel, and returns count as deliveries (measured: with the default limit the
+broker dropped a failed job after about 20 peeks). There is one periodic queue on purpose: every copy of a run must reach the same consumer
 (it was sharded by a hash of the id, and apps with different shard counts ran every run twice).
 
 Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`),
-`ReceiverOptions` (`IMessageBroker.cs`), `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `JobRegistry`/`JobRegistration`/`JobTagAttribute`, `IWorkerCoordinator`,
+`ReceiverOptions`, `IQueueBrowser` (`IMessageBroker.cs`), `IFailedJobs`/`FailedJob`, `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `JobRegistry`/`JobRegistration`/`JobTagAttribute`, `IWorkerCoordinator`,
 `MassiveJobsOptions`, `PeriodicJobAttribute`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
 `PeriodicJobRegistry` and `WorkerType` are internal.
 
@@ -225,7 +228,7 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 
 ## Known hazards (read before touching these areas)
 
-Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4, H1–H5, M1, M2, M4, M9, L3, L4. Still open:
+Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4, H1–H5, M1, M2, M4–M6, M9, L3, L4. Still open:
 
 - Only registered jobs run (H5, closed in Phase 4): never resolve a type named in a message. Apps that publish a job and apps
   that run it must register it under the same tag; a tag unknown to an app is delayed, then failed after `UnknownJobTimeout`.
@@ -236,6 +239,11 @@ Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4,
   `HostOptions.ShutdownTimeout`, which cancels the jobs earlier. A job that ignores cancellation outlives the stop; its
   message is redelivered when the connection closes, so it can run twice. Never let a shutdown cancellation count as a
   failed attempt (no retry, no failed queue).
+- Messages returned to a quorum queue (a receiver closed with messages it hadn't started: graceful stops, restarts) count
+  toward the delivery limit (20). A message held that way 20 times goes to the failed queue. Requeue it from there.
+- `IFailedJobs` holds the messages it browses (the whole queue for requeue and purge with a filter) until the call returns;
+  concurrent calls don't see them. Requeue takes the whole queue first and publishes afterwards, so a requeued job that fails
+  again at once isn't requeued again in the same call. Don't change that into publish-as-you-read.
 - Delayed delivery needs **quorum queues on RabbitMQ 4.4+**. A classic queue, or a quorum queue on an older RabbitMQ, ignores
   `x-opt-delivery-time` silently and delivers at once; the broker checks the server version at connect and refuses < 4.4.
 - Periodic de-duplication lives in the active periodic consumer's memory (last run time per id). After a failover or worker

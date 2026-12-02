@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -35,6 +35,7 @@ namespace Microsoft.Extensions.DependencyInjection
 
             services.AddSingleton<IMessagePublisher, RabbitMqMessagePublisher>();
             services.AddSingleton<IMessageConsumer, RabbitMqMessageConsumer>();
+            services.AddSingleton<IQueueBrowser, RabbitMqQueueBrowser>();
 
             return builder;
         }

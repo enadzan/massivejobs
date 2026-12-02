@@ -31,6 +31,8 @@ namespace MassiveJobs.Core
             if (options.PeriodicSeedInterval <= TimeSpan.Zero) errors.Add($"PeriodicSeedInterval is {options.PeriodicSeedInterval}: it must be positive");
             if (options.UnknownJobTimeout < TimeSpan.Zero) errors.Add($"UnknownJobTimeout is {options.UnknownJobTimeout}: it must not be negative");
             if (options.ShutdownTimeout < TimeSpan.Zero) errors.Add($"ShutdownTimeout is {options.ShutdownTimeout}: it must not be negative");
+            if (options.MaxRetries < 0) errors.Add($"MaxRetries is {options.MaxRetries}: it must not be negative");
+            if (options.LongRunningThreshold <= TimeSpan.Zero) errors.Add($"LongRunningThreshold is {options.LongRunningThreshold}: it must be positive");
 
             return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
         }

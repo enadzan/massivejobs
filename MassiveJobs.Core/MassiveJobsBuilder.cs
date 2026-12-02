@@ -65,6 +65,7 @@ namespace MassiveJobs.Core
 
             Services.AddSingleton<IMessagePublisher, InMemoryMessagePublisher>();
             Services.AddSingleton<IMessageConsumer, InMemoryMessageConsumer>();
+            Services.AddSingleton<IQueueBrowser, InMemoryQueueBrowser>();
 
             return this;
         }

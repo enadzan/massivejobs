@@ -129,6 +129,25 @@ namespace MassiveJobs.Core.Memory
             }
         }
 
+        internal int GetReadyCount(string queueName)
+        {
+            lock (_queues)
+            {
+                return GetQueue(queueName).Ready.Count;
+            }
+        }
+
+        internal int PurgeReady(string queueName)
+        {
+            lock (_queues)
+            {
+                var queue = GetQueue(queueName);
+                var count = queue.Ready.Count;
+                queue.Ready.Clear();
+                return count;
+            }
+        }
+
         /// <summary>
         /// Messages of a queue that wait for their delivery time.
         /// </summary>

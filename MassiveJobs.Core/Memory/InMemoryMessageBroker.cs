@@ -71,6 +71,52 @@ namespace MassiveJobs.Core.Memory
         }
     }
 
+    public class InMemoryQueueBrowser : IQueueBrowser
+    {
+        private readonly InMemoryMessages _messages;
+
+        public InMemoryQueueBrowser(MassiveJobsOptions options, InMemoryMessages messages)
+        {
+            _messages = messages;
+            _messages.EnsureQueues(options);
+        }
+
+        public Task<long> GetReadyCountAsync(string queueName, CancellationToken cancellationToken = default)
+            => Task.FromResult((long)_messages.GetReadyCount(queueName));
+
+        public async Task BrowseAsync(string queueName, int maxCount, Func<IReadOnlyList<RawMessage>, Func<RawMessage, Task>, Task> handle,
+            CancellationToken cancellationToken = default)
+        {
+            if (handle == null) throw new ArgumentNullException(nameof(handle));
+
+            var held = _messages.Take(queueName, maxCount);
+            var removed = new HashSet<ulong>();
+
+            try
+            {
+                await handle(held, message =>
+                {
+                    if (removed.Add(message.DeliveryTag)) _messages.Ack(queueName, new[] { message.DeliveryTag });
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Like a closed RabbitMQ channel: the held messages go back to their places.
+                var kept = new List<ulong>();
+                foreach (var message in held)
+                {
+                    if (!removed.Contains(message.DeliveryTag)) kept.Add(message.DeliveryTag);
+                }
+
+                _messages.Requeue(queueName, kept);
+            }
+        }
+
+        public Task<long> PurgeAsync(string queueName, CancellationToken cancellationToken = default)
+            => Task.FromResult((long)_messages.PurgeReady(queueName));
+    }
+
     internal sealed class InMemoryMessageReceiver : IMessageReceiver
     {
         private readonly InMemoryMessages _messages;

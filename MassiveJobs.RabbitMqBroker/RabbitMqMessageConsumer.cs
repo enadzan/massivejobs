@@ -49,6 +49,18 @@ namespace MassiveJobs.RabbitMqBroker
             return receiver;
         }
 
+        internal static RawMessage ToRawMessage(IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, ulong deliveryTag)
+        {
+            return new RawMessage
+            {
+                TypeTag = properties.Type,
+                IsPersistent = properties.Persistent,
+                Body = body.ToArray(), // the body's memory is only valid during the callback
+                DeliveryTag = deliveryTag,
+                Headers = properties.Headers != null ? new Dictionary<string, object>(properties.Headers) : null
+            };
+        }
+
         private sealed class MessageReceiver : IMessageReceiver
         {
             private readonly string _queueName;
@@ -92,16 +104,7 @@ namespace MassiveJobs.RabbitMqBroker
 
             private Task OnReceivedAsync(object sender, BasicDeliverEventArgs e)
             {
-                var message = new RawMessage
-                {
-                    TypeTag = e.BasicProperties.Type,
-                    IsPersistent = e.BasicProperties.Persistent,
-                    Body = e.Body.ToArray(), // the body's memory is only valid during this callback
-                    DeliveryTag = e.DeliveryTag,
-                    Headers = e.BasicProperties.Headers != null ? new Dictionary<string, object>(e.BasicProperties.Headers) : null
-                };
-
-                _messages.Writer.TryWrite(message);
+                _messages.Writer.TryWrite(ToRawMessage(e.BasicProperties, e.Body, e.DeliveryTag));
                 return Task.CompletedTask;
             }
 

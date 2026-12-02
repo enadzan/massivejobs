@@ -61,6 +61,34 @@ namespace MassiveJobs.Core
         Task<IMessageReceiver> CreateReceiverAsync(string queueName, ReceiverOptions options, CancellationToken cancellationToken = default);
     }
 
+    /// <summary>
+    /// Direct access to the messages of a queue, for tools such as <see cref="IFailedJobs"/>. Each broker implements it.
+    /// Implementations are singletons and must be thread-safe.
+    /// </summary>
+    public interface IQueueBrowser
+    {
+        /// <summary>
+        /// The messages ready in the queue: not delayed, and not held by a consumer. Approximate: on RabbitMQ, messages
+        /// a browse has just returned are counted a moment later.
+        /// </summary>
+        Task<long> GetReadyCountAsync(string queueName, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Takes messages from the head of the queue until it has <paramref name="maxCount"/> or the queue has no more
+        /// ready, holding them; then calls <paramref name="handle"/> with them, and a function that removes one of them
+        /// from the queue at once. The others go back to the queue, to their places, when the browse ends. Nobody else
+        /// gets the held messages meanwhile, and a message published while <paramref name="handle"/> runs (e.g. a
+        /// requeued job that failed again) isn't in this browse.
+        /// </summary>
+        Task BrowseAsync(string queueName, int maxCount, Func<IReadOnlyList<RawMessage>, Func<RawMessage, Task>, Task> handle,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Removes every ready message of the queue. Returns how many.
+        /// </summary>
+        Task<long> PurgeAsync(string queueName, CancellationToken cancellationToken = default);
+    }
+
     public class ReceiverOptions
     {
         /// <summary>

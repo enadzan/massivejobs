@@ -325,7 +325,7 @@ namespace MassiveJobs.Core
         /// A copy of a received message for publishing again: same type tag and body, persistent, delivered at once,
         /// with the application headers but without the broker's (<c>x-</c>: delivery time, dead-lettering history).
         /// </summary>
-        protected static RawMessage CopyForRepublish(RawMessage rawMessage)
+        internal static RawMessage CopyForRepublish(RawMessage rawMessage)
         {
             var headers = new Dictionary<string, object>();
 

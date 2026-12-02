@@ -291,8 +291,10 @@ namespace MassiveJobs.RabbitMqBroker
             periodicArguments["x-single-active-consumer"] = true;
             await DeclareAndBindQueueAsync(channel, options.PeriodicQueueName, periodicArguments, cancellationToken).ConfigureAwait(false);
 
-            await DeclareAndBindQueueAsync(channel, options.FailedQueueName, new Dictionary<string, object> { ["x-queue-type"] = "quorum" },
-                cancellationToken).ConfigureAwait(false);
+            // No delivery limit: browsing the failed jobs (IFailedJobs) returns the messages it looks at to the queue, and
+            // over the default limit (20) the broker would drop them.
+            var failedArguments = new Dictionary<string, object> { ["x-queue-type"] = "quorum", ["x-delivery-limit"] = -1 };
+            await DeclareAndBindQueueAsync(channel, options.FailedQueueName, failedArguments, cancellationToken).ConfigureAwait(false);
         }
 
         private Task DeclareJobQueueAsync(IChannel channel, string queueName, CancellationToken cancellationToken)

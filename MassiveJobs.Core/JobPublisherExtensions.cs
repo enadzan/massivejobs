@@ -67,8 +67,8 @@ namespace MassiveJobs.Core
         // Retries
 
         /// <summary>
-        /// Publishes a failed job for a retry (Sidekiq-style backoff, delayed by the broker), or to the failed queue after
-        /// <see cref="DefaultJobPublisher.MaxRetries"/> attempts. A run message of a periodic job isn't retried (the job a
+        /// Publishes a failed job for a retry (Sidekiq-style backoff, delayed by the broker), or to the failed queue once
+        /// it has been retried <see cref="MassiveJobsOptions.MaxRetries"/> times. A run message of a periodic job isn't retried (the job a
         /// run publishes is an ordinary job, and is).
         /// </summary>
         public static Task RescheduleJobAsync(this IJobPublisher publisher, JobInfo jobInfo, Exception ex, CancellationToken cancellationToken = default)
