@@ -18,6 +18,7 @@ namespace MassiveJobs.Core
             JobType = jobType;
             ArgsType = argsType;
             Tag = tag;
+            PeriodicJobs = ReadPeriodicJobs(jobType, argsType);
         }
 
         public Type JobType { get; }
@@ -26,6 +27,9 @@ namespace MassiveJobs.Core
         public Type ArgsType { get; }
 
         public string Tag { get; }
+
+        /// <summary>The periodic jobs of the job's <see cref="PeriodicJobAttribute"/>s.</summary>
+        internal IReadOnlyList<PeriodicJobDefinition> PeriodicJobs { get; }
 
         /// <summary>
         /// Registers <paramref name="jobType"/>. <paramref name="argsType"/> is needed only for a class that isn't a
@@ -111,6 +115,65 @@ namespace MassiveJobs.Core
                 default:
                     return null;
             }
+        }
+
+        private static IReadOnlyList<PeriodicJobDefinition> ReadPeriodicJobs(Type jobType, Type argsType)
+        {
+            var attributes = jobType.GetCustomAttributes<PeriodicJobAttribute>(false).ToList();
+            if (attributes.Count == 0) return Array.Empty<PeriodicJobDefinition>();
+
+            var definitions = new List<PeriodicJobDefinition>();
+            var errors = new List<string>();
+
+            foreach (var attribute in attributes)
+            {
+                try
+                {
+                    definitions.Add(ToDefinition(jobType, argsType, attribute));
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is TimeZoneNotFoundException || ex is InvalidTimeZoneException)
+                {
+                    errors.Add($"periodic job '{attribute.Id}': {ex.Message}");
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                throw new ArgumentException($"Invalid [PeriodicJob] attributes on {jobType}:\n- {string.Join("\n- ", errors)}");
+            }
+
+            return definitions;
+        }
+
+        private static PeriodicJobDefinition ToDefinition(Type jobType, Type argsType, PeriodicJobAttribute attribute)
+        {
+            if (string.IsNullOrWhiteSpace(attribute.Id)) throw new ArgumentException("the id is empty");
+
+            if (argsType != typeof(VoidArgs) && argsType != typeof(string))
+            {
+                throw new ArgumentException($"the job takes {argsType.Name}: a periodic job takes no arguments, or a string (its Config)");
+            }
+
+            if (attribute.Config != null && argsType != typeof(string))
+            {
+                throw new ArgumentException("it has a Config, but the job takes no string argument for it");
+            }
+
+            if (attribute.TimeoutMs < 0) throw new ArgumentException("the timeout is negative");
+
+            PeriodicSchedule schedule;
+            if (attribute.CronExpression != null)
+            {
+                schedule = PeriodicSchedule.Cron(attribute.CronExpression, attribute.TimeZone);
+            }
+            else
+            {
+                if (attribute.TimeZone != null) throw new ArgumentException("a time zone applies to cron expressions only");
+                schedule = PeriodicSchedule.Every(attribute.IntervalSeconds);
+            }
+
+            return new PeriodicJobDefinition(attribute.Id, jobType, argsType, attribute.Config, schedule,
+                attribute.TimeoutMs > 0 ? attribute.TimeoutMs : (int?)null);
         }
 
         public override string ToString() => $"{Tag} ({JobType})";

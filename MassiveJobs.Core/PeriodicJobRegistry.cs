@@ -13,11 +13,12 @@ namespace MassiveJobs.Core
     {
         private readonly Dictionary<string, Entry> _entries;
 
+        /// <param name="definitions">Definitions besides those of the registered jobs' attributes (tests).</param>
         public PeriodicJobRegistry(IEnumerable<PeriodicJobDefinition> definitions, IJobSerializer serializer, JobRegistry jobs)
         {
             _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
 
-            foreach (var definition in definitions)
+            foreach (var definition in definitions.Concat(jobs.Registrations.SelectMany(r => r.PeriodicJobs)))
             {
                 if (_entries.ContainsKey(definition.Id))
                 {

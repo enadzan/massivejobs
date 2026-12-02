@@ -11,7 +11,7 @@
 - **Start with empty queues.** 1.0 declares quorum queues, and drops the scheduled, error and stats queues. RabbitMQ refuses
   to redeclare an existing classic queue as a quorum queue, so drain and delete the 0.4x queues (or use a new `NamePrefix`
   or virtual host). Messages of 0.4x aren't migrated.
-- **Periodic jobs are defined in code**, at startup, with `WithPeriodicJob` (see below), instead of published at runtime.
+- **Periodic jobs are defined in code**, with `[PeriodicJob]` on the job class (see below), instead of published at runtime.
 - **Register your jobs.** Only registered jobs can be published and run: `WithJob<MyJob>("my-job")` or
   `WithJobsFromAssembly(assembly)`, in every app that publishes or runs them (see below).
 
@@ -34,11 +34,13 @@ In 1.0:
 - **No scheduled or error queues.** A scheduled job or a retry waits, delayed by the broker, in the immediate or long-running
   queue it runs from. Removed: `MassiveJobsSettings.ScheduledWorkersCount`, `ScheduledQueueNameTemplate`, `ErrorQueueName`,
   `StatsQueueName` and the four `*WorkersBatchSize` settings.
-- **Periodic jobs** are defined in code: `JobsBuilder.WithPeriodicJob<TJob>(id, schedule)` (or
-  `MassiveJobsHostingBuilder.WithPeriodicJob`), with a `PeriodicSchedule` (`Cron(expression, timeZoneId)`, UTC by default, or
-  `Every(seconds)`, aligned to whole intervals). Removed: `PublishPeriodic`, `PublishPeriodicAsync`, `CancelPeriodic`,
-  `CancelPeriodicAsync` (static and extension methods), and periodic end times. To stop a periodic job, remove its definition;
-  to change it, change the definition (the old version's runs are dropped). Every app that defines periodic jobs must
+- **Periodic jobs** are defined with attributes on the job class, like XactJobs:
+  `[PeriodicJob("id", "0 0 3 * * ?", TimeZone = "Europe/Sarajevo")]` (cron with seconds, UTC by default) or
+  `[PeriodicJob("id", 30)]` (every 30 s, aligned to whole intervals), with optional `Config` (passed to the job's string
+  argument) and `TimeoutMs`. A class can have several. They're defined in every app that registers the class. Removed:
+  `PublishPeriodic`, `PublishPeriodicAsync`, `CancelPeriodic`, `CancelPeriodicAsync` (static and extension methods), and
+  periodic end times. To stop a periodic job, remove its attribute; to change it, change the attribute (the old version's
+  runs are dropped). Every app that defines periodic jobs must
   define the same ones. Runs go to one queue, `{prefix}massivejobs.periodic`, consumed by one app at a time among those that
   define periodic jobs. Removed: `MassiveJobsSettings.PeriodicWorkersCount`, `PeriodicQueueNameTemplate` (now
   `PeriodicQueueName`) and `JobInfo.GetGroupKeyHashCode`.
@@ -97,7 +99,7 @@ In 1.0:
 - Async publishing everywhere: `IJobPublisher.PublishAsync`, `PublishAsync` extension methods, `JobBatch.DoAsync`.
 - `MassiveJobsSettings.BatchSize`: how many jobs an immediate worker holds (default 200). Finished jobs are acknowledged
   together, half a batch at a time; on RabbitMQ that drains a backlog about a third faster at the same prefetch.
-- Periodic jobs in code: `WithPeriodicJob`, `PeriodicJobDefinition`, `PeriodicSchedule`, `MassiveJobsSettings.PeriodicSeedInterval`.
+- Periodic jobs in code: `PeriodicJobAttribute`, `MassiveJobsSettings.PeriodicSeedInterval`.
 - Messages delivered too many times without being settled (a job that crashes the process) go to the failed queue.
 - `RawMessage.Headers`, `RawMessage.DeliverAtUtc`.
 - `JobRegistry`, `JobRegistration`, `JobTagAttribute`.

@@ -3,12 +3,12 @@ using System;
 namespace MassiveJobs.Core
 {
     /// <summary>
-    /// A periodic job, defined in code when the app starts (<see cref="JobsBuilder.WithPeriodicJob{TJob}"/>). Every app
-    /// that runs workers keeps the next run of each of its periodic jobs in the broker; a run publishes the job and the
-    /// run after it. To stop a periodic job, remove its definition: its pending run is dropped when it comes due.
-    /// Changing the definition (job, arguments, schedule or timeout) makes a new version, which replaces the old one.
+    /// A periodic job: one <see cref="PeriodicJobAttribute"/> of a registered job. Every app that runs workers keeps the
+    /// next run of each of its periodic jobs in the broker; a run publishes the job and the run after it. To stop a
+    /// periodic job, remove its attribute: its pending run is dropped when it comes due. Changing the definition (job,
+    /// arguments, schedule or timeout) makes a new version, which replaces the old one.
     /// </summary>
-    public sealed class PeriodicJobDefinition
+    internal sealed class PeriodicJobDefinition
     {
         public PeriodicJobDefinition(string id, Type jobType, Type argsType, object args, PeriodicSchedule schedule, int? timeoutMs = null)
         {

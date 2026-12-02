@@ -208,7 +208,8 @@ hosting, failed jobs, observability, trimming.
   (`JobAsync<TJob, TArgs>`), so the body no longer names .NET types. Only registered jobs run; there is no opt-out. Default
   tag: the attribute, else the type's full name without the assembly (explicit tags are recommended: the tag is a contract
   with the messages waiting in the queues). Duplicate tags, or one job under two tags, fail at startup. Publishing an
-  unregistered job throws. Periodic definitions register their job.
+  unregistered job throws. Periodic jobs are `[PeriodicJob]` attributes on the job class (like XactJobs), defined
+  wherever the class is registered; `WithPeriodicJob` was removed (maintainer decision 2026-12-02).
   **Unknown tags during rolling deploys** (maintainer requirement): an app that receives a tag it doesn't know (a newer
   version's job) doesn't fail it at once. It republishes the message unchanged, delayed (5 s, growing to 1 min), with a
   `massivejobs-unknown-since` header, and acks the original; once the tag has been unknown longer than

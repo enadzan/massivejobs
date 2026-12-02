@@ -96,7 +96,7 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Periodic_job_runs_on_its_schedule()
         {
-            BuildWithPeriodic(b => b.WithPeriodicJob<CountingJob>("every-second", PeriodicSchedule.Every(1)));
+            BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("every-second", PeriodicSchedule.Every(1))));
 
             Thread.Sleep(3600);
             var runs = Counter.Value;
@@ -109,7 +109,7 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Copies_of_a_run_from_several_apps_run_once()
         {
-            BuildWithPeriodic(b => b.WithPeriodicJob<CountingJob>("copies", PeriodicSchedule.Every(1)));
+            BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("copies", PeriodicSchedule.Every(1))));
 
             // What other apps' seeders do: publish the next run again. Three extra copies of each of the next runs.
             var registry = Services.GetRequiredService<PeriodicJobRegistry>();
@@ -135,7 +135,7 @@ namespace MassiveJobs.Core.Tests
         public void Run_of_a_periodic_job_this_app_does_not_define_is_dropped()
         {
             // The app knows "kept"; a run of "removed" (e.g. left by an older deployment) comes due.
-            BuildWithPeriodic(b => b.WithPeriodicJob<CountingJob>("kept", PeriodicSchedule.Cron("0 0 0 1 1 ?")));
+            BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("kept", PeriodicSchedule.Cron("0 0 0 1 1 ?"))));
 
             var removed = new PeriodicJobRegistry(new[] { PeriodicJobDefinition.For<CountingJob>("removed", PeriodicSchedule.Every(1)) },
                 Services.GetRequiredService<IJobSerializer>(), Services.GetRequiredService<JobRegistry>());
@@ -152,7 +152,7 @@ namespace MassiveJobs.Core.Tests
         [TestMethod]
         public void Run_of_another_version_of_a_definition_is_dropped()
         {
-            BuildWithPeriodic(b => b.WithPeriodicJob<CountingJob>("changed", PeriodicSchedule.Cron("0 0 0 1 1 ?")));
+            BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("changed", PeriodicSchedule.Cron("0 0 0 1 1 ?"))));
 
             // The same id with another schedule: another version.
             var old = new PeriodicJobRegistry(new[] { PeriodicJobDefinition.For<CountingJob>("changed", PeriodicSchedule.Every(1)) },
@@ -172,7 +172,7 @@ namespace MassiveJobs.Core.Tests
         public void Late_run_runs_once_and_the_missed_runs_are_skipped()
         {
             // Every hour, so the seeder's run is far away; a run from an hour ago comes in (no worker ran at its time).
-            BuildWithPeriodic(b => b.WithPeriodicJob<CountingJob>("late", PeriodicSchedule.Every(3600)));
+            BuildWithPeriodic(b => b.WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("late", PeriodicSchedule.Every(3600))));
 
             Services.GetRequiredService<PeriodicJobRegistry>().TryGet("late", out var entry);
             var hourAgo = PeriodicSchedule.Every(3600).NextAfter(DateTime.UtcNow.AddHours(-2));
@@ -216,8 +216,8 @@ namespace MassiveJobs.Core.Tests
             Assert.ThrowsExactly<InvalidOperationException>(() =>
             {
                 BuildWithPeriodic(b => b
-                    .WithPeriodicJob<CountingJob>("twice", PeriodicSchedule.Every(1))
-                    .WithPeriodicJob<CountingJob>("twice", PeriodicSchedule.Every(2)));
+                    .WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("twice", PeriodicSchedule.Every(1)))
+                    .WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("twice", PeriodicSchedule.Every(2))));
             });
         }
 

@@ -45,7 +45,8 @@ namespace MassiveJobs.Core
         /// <summary>
         /// Registers a job: only registered jobs can be published and run. The tag is the name its messages carry:
         /// <paramref name="tag"/>, else the job's <see cref="JobTagAttribute"/>, else its full class name. Apps that
-        /// publish the job and apps that run it must register it under the same tag.
+        /// publish the job and apps that run it must register it under the same tag. The job's
+        /// <see cref="PeriodicJobAttribute"/>s make it a periodic job of this app.
         /// </summary>
         public JobsBuilder WithJob<TJob>(string tag = null) => AddRegistration(JobRegistration.Create(typeof(TJob), tag));
 
@@ -57,7 +58,7 @@ namespace MassiveJobs.Core
 
         /// <summary>
         /// Registers every job in <paramref name="assembly"/> (concrete classes derived from <c>Job</c> or <c>JobAsync</c>),
-        /// each under its <see cref="JobTagAttribute"/> or its full class name.
+        /// each under its <see cref="JobTagAttribute"/> or its full class name, with its <see cref="PeriodicJobAttribute"/>s.
         /// </summary>
         public JobsBuilder WithJobsFromAssembly(Assembly assembly)
         {
@@ -72,18 +73,9 @@ namespace MassiveJobs.Core
         }
 
         /// <summary>
-        /// Defines a periodic job (see <see cref="PeriodicJobDefinition"/>), and registers its job. Every app that defines
-        /// periodic jobs must define the same ones: an app drops the runs of periodic jobs it doesn't define.
+        /// Defines a periodic job without an attribute. For tests: apps use <see cref="PeriodicJobAttribute"/>.
         /// </summary>
-        public JobsBuilder WithPeriodicJob<TJob>(string id, PeriodicSchedule schedule, int? timeoutMs = null)
-            => WithPeriodicJob(PeriodicJobDefinition.For<TJob>(id, schedule, timeoutMs));
-
-        /// <inheritdoc cref="WithPeriodicJob{TJob}"/>
-        public JobsBuilder WithPeriodicJob<TJob, TArgs>(string id, PeriodicSchedule schedule, TArgs args, int? timeoutMs = null)
-            => WithPeriodicJob(PeriodicJobDefinition.For<TJob, TArgs>(id, schedule, args, timeoutMs));
-
-        /// <inheritdoc cref="WithPeriodicJob{TJob}"/>
-        public JobsBuilder WithPeriodicJob(PeriodicJobDefinition definition)
+        internal JobsBuilder WithPeriodicJob(PeriodicJobDefinition definition)
         {
             if (definition == null) throw new ArgumentNullException(nameof(definition));
 

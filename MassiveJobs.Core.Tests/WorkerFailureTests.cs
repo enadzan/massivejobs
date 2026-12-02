@@ -156,7 +156,7 @@ namespace MassiveJobs.Core.Tests
         {
             // The periodic queue is consumed only by apps that define periodic jobs. This one runs next new year.
             // A run with an unknown tag is a run of a periodic job this app doesn't define: dropped, not failed.
-            Build(configure: b => b.WithPeriodicJob<IncrementJob, bool>("defined", PeriodicSchedule.Cron("0 0 0 1 1 ?"), false));
+            Build(configure: b => b.WithPeriodicJob(PeriodicJobDefinition.For<IncrementJob, bool>("defined", PeriodicSchedule.Cron("0 0 0 1 1 ?"), false)));
 
             PublishRaw(PeriodicQueue, "no-such-job", "{}");
             IncrementJob.Publish(true, TimeSpan.FromMilliseconds(500));

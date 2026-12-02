@@ -185,7 +185,7 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         public async Task Periodic_job_runs_once_per_period_with_several_apps()
         {
             // Three apps with the same definition: each seeds the runs, one at a time consumes the periodic queue.
-            void Define(JobsBuilder b) => b.WithPeriodicJob<CountingJob>("shared", PeriodicSchedule.Every(1));
+            void Define(JobsBuilder b) => b.WithJob<EverySecondJob>();
 
             await using var app1 = new App(_prefix, Define);
             await using var app2 = new App(_prefix, Define);
@@ -202,12 +202,13 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         public async Task App_without_periodic_jobs_does_not_consume_the_periodic_queue()
         {
             // Started first, an app that runs workers but defines no periodic jobs would become the active consumer of
-            // the periodic queue and drop every run as unknown.
-            await using var withoutPeriodic = new App(_prefix);
+            // the periodic queue and drop every run as unknown. It runs only a long-running worker: it doesn't register
+            // the periodic job's class, so on the immediate queue it would delay the job's runs (an unknown tag).
+            await using var withoutPeriodic = new App(_prefix, configureSettings: s => s.ImmediateWorkersCount = 0);
             await withoutPeriodic.StartAsync();
             await Task.Delay(500);
 
-            await using var withPeriodic = new App(_prefix, b => b.WithPeriodicJob<CountingJob>("job", PeriodicSchedule.Every(1)));
+            await using var withPeriodic = new App(_prefix, b => b.WithJob<EverySecondJob>());
             await withPeriodic.StartAsync();
 
             await Task.Delay(TimeSpan.FromSeconds(3.5));
@@ -217,31 +218,29 @@ namespace MassiveJobs.RabbitMqBroker.Tests
         [TestMethod]
         public async Task Removed_periodic_job_stops_running()
         {
-            await using (var before = new App(_prefix, b => b
-                .WithPeriodicJob<CountingJob>("removed", PeriodicSchedule.Every(1))
-                .WithPeriodicJob<OtherJob>("kept", PeriodicSchedule.Every(1))))
+            await using (var before = new App(_prefix, b => b.WithJob<RemovedJobV1>().WithJob<KeptJob>()))
             {
                 await before.StartAsync();
                 await Task.Delay(2500);
-                Assert.IsTrue(_performCount >= 1, "the job ran while it was defined");
+                Assert.IsTrue(_performCount >= 1, "the job ran while it was periodic");
             }
 
-            // The next run of "removed" is still in the broker; the new deployment doesn't define the job.
+            // The next run of "removed" is still in the broker. The new version still has the job, without the attribute.
             var runsBefore = _performCount;
             var otherBefore = _otherCount;
 
-            await using var after = new App(_prefix, b => b.WithPeriodicJob<OtherJob>("kept", PeriodicSchedule.Every(1)));
+            await using var after = new App(_prefix, b => b.WithJob<RemovedJobV2>().WithJob<KeptJob>());
             await after.StartAsync();
             await Task.Delay(3500);
 
-            Assert.AreEqual(runsBefore, _performCount, "a job removed from the definitions must not run again");
+            Assert.AreEqual(runsBefore, _performCount, "a job whose attribute was removed must not run again");
             Assert.IsTrue(_otherCount >= otherBefore + 2, "the kept job goes on");
         }
 
         [TestMethod]
         public async Task Changed_periodic_job_runs_only_in_its_new_version()
         {
-            await using (var before = new App(_prefix, b => b.WithPeriodicJob<ArgsJob, int>("changed", PeriodicSchedule.Every(1), 1)))
+            await using (var before = new App(_prefix, b => b.WithJob<ChangedJobV1>()))
             {
                 await before.StartAsync();
                 await Task.Delay(2500);
@@ -250,14 +249,56 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             var oldRuns = _performCount;
             Assert.IsTrue(oldRuns >= 1);
 
-            // New arguments: a new version. The old version's pending run is dropped, the new one runs each second.
-            await using var after = new App(_prefix, b => b.WithPeriodicJob<ArgsJob, int>("changed", PeriodicSchedule.Every(1), 1000));
+            // Another config: a new version. The old version's pending run is dropped, the new one runs each second.
+            await using var after = new App(_prefix, b => b.WithJob<ChangedJobV2>());
             await after.StartAsync();
             await Task.Delay(3500);
 
             var added = _performCount - oldRuns;
             Assert.AreEqual(0, added % 1000, $"only the new version (+1000 per run) must run; added {added}");
             Assert.IsTrue(added >= 2000, $"the new version should run each second; added {added}");
+        }
+
+        // The periodic jobs aren't derived from Job, so the assembly scan doesn't register them (they'd run in every
+        // test): each test registers the ones it needs. The V1/V2 classes stand for two versions of one class.
+
+        [PeriodicJob("every-second", 1)]
+        private class EverySecondJob
+        {
+            public void Perform() => Interlocked.Increment(ref _performCount);
+        }
+
+        [PeriodicJob("kept", 1)]
+        private class KeptJob
+        {
+            public void Perform() => Interlocked.Increment(ref _otherCount);
+        }
+
+        [JobTag("removed-job")]
+        [PeriodicJob("removed", 1)]
+        private class RemovedJobV1
+        {
+            public void Perform() => Interlocked.Increment(ref _performCount);
+        }
+
+        [JobTag("removed-job")]
+        private class RemovedJobV2
+        {
+            public void Perform() => Interlocked.Increment(ref _performCount);
+        }
+
+        [JobTag("changed-job")]
+        [PeriodicJob("changed", 1, Config = "1")]
+        private class ChangedJobV1
+        {
+            public void Perform(string config) => Interlocked.Add(ref _performCount, int.Parse(config));
+        }
+
+        [JobTag("changed-job")]
+        [PeriodicJob("changed", 1, Config = "1000")]
+        private class ChangedJobV2
+        {
+            public void Perform(string config) => Interlocked.Add(ref _performCount, int.Parse(config));
         }
 
         // Not derived from Job, so the assembly scan doesn't register it: only the "new version" registers it.
@@ -274,22 +315,6 @@ namespace MassiveJobs.RabbitMqBroker.Tests
             public override void Perform()
             {
                 Interlocked.Increment(ref _performCount);
-            }
-        }
-
-        private class OtherJob : Job<OtherJob>
-        {
-            public override void Perform()
-            {
-                Interlocked.Increment(ref _otherCount);
-            }
-        }
-
-        private class ArgsJob : Job<ArgsJob, int>
-        {
-            public override void Perform(int args)
-            {
-                Interlocked.Add(ref _performCount, args);
             }
         }
     }

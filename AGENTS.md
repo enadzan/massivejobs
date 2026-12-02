@@ -89,14 +89,15 @@ dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll dra
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -f mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 78/78 on net10.0 and net11.0, about 40 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 82/82 on net10.0 and net11.0, about 40 s per TFM.
 `MassiveJobs.RabbitMqBroker.Tests` 10/10 per TFM, about 40 s per TFM. Drain on RabbitMQ 4.4 (4 vCPU, one worker x 4, no-op jobs):
 about 40,000 jobs/s with the default batch (200). The net481 leg compiles on Linux;
 it ran green in CI for Phase 1, and has not run since the Phase 3 rewrite until the next Windows CI run.
 
 Testing notes:
 - New in-memory tests derive from `InMemoryTestBase` (one worker of each kind, `Build(configureServices)`; define periodic
-  jobs with `JobsBuilder.Configure(services).WithPeriodicJob(...)` inside it). `PeriodicJobRegistry` is internal (visible to
+  jobs inside it with the internal `JobsBuilder.WithPeriodicJob(PeriodicJobDefinition)`, or with `[PeriodicJob]` on a plain
+  class registered by `WithJob`: a `Job`-derived class with the attribute would be found by every test's assembly scan). `PeriodicJobRegistry` is internal (visible to
   the tests) so a test can build run messages of other definitions or versions. The test setups register every job in the
   test assembly (`WithJobsFromAssembly`); a job that stands for "a newer version's job" must not be found by the scan, so
   make it a plain class with a `Perform` method (not derived from `Job`) and register it with `WithJob` where needed.
@@ -159,11 +160,12 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     explicit TimeoutMs enforced (abandoned after timeout + 1 s, counts as failed), job disposed afterwards (IDisposable/IAsyncDisposable).
 ```
 
-Periodic jobs (`JobsBuilder.WithPeriodicJob`, `PeriodicJobDefinition`, `PeriodicSchedule`, `PeriodicJobRegistry`): defined in
-code, like XactJobs' `WithPeriodicJob`. Run times depend only on the schedule (cron in a time zone, UTC by default; intervals
+Periodic jobs (`[PeriodicJob(id, cron or seconds)]` on the job class, like XactJobs' `[XactPeriodicJob]`; internal
+`PeriodicJobDefinition`, `PeriodicSchedule`, `PeriodicJobRegistry`): defined wherever the job class is registered. A periodic
+job takes no arguments or a string (the attribute's `Config`). Run times depend only on the schedule (cron in a time zone, UTC by default; intervals
 aligned to the Unix epoch), so every app computes the same ones and copies of a run have the same time. The version is a hash
-of the job, its serialized arguments, the schedule and the timeout. There's no runtime publish or cancel of periodic jobs:
-removing a definition stops the job (its pending run is dropped when it comes due). A run that arrives late runs once; the
+of the job's tag, its serialized arguments, the schedule and the timeout. There's no runtime publish or cancel of periodic jobs:
+removing the attribute stops the job (its pending run is dropped when it comes due). A run that arrives late runs once; the
 runs missed meanwhile are skipped.
 
 RabbitMQ topology: one direct exchange `{prefix}massivejobs.direct`, routing key = queue name. All queues are quorum queues:
@@ -175,8 +177,8 @@ adds `x-single-active-consumer`. There is one periodic queue on purpose: every c
 
 Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`),
 `ReceiverOptions` (`IMessageBroker.cs`), `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `JobRegistry`/`JobRegistration`/`JobTagAttribute`, `IWorkerCoordinator`,
-`MassiveJobsSettings`, `PeriodicJobDefinition`, `PeriodicSchedule`. Worker, coordinator, `AckBatcher`, `PeriodicJobRegistry` and
-`WorkerType` are internal.
+`MassiveJobsSettings`, `PeriodicJobAttribute`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
+`PeriodicJobRegistry` and `WorkerType` are internal.
 
 ## Rules for changes
 
@@ -206,6 +208,7 @@ Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4,
 
 - Only registered jobs run (H5, closed in Phase 4): never resolve a type named in a message. Apps that publish a job and apps
   that run it must register it under the same tag; a tag unknown to an app is delayed, then failed after `UnknownJobTimeout`.
+  Apps whose workers share queues must register the same jobs, or a job bounces (delayed) until an app that knows it gets it.
 - Timeouts are enforced only for jobs published **with** an explicit timeout; the default 5 s timeout is cooperative only.
   An abandoned job's task keeps running until it observes cancellation.
 - Delayed delivery needs **quorum queues on RabbitMQ 4.4+**. A classic queue, or a quorum queue on an older RabbitMQ, ignores

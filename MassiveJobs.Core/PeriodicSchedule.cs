@@ -9,7 +9,7 @@ namespace MassiveJobs.Core
     /// The run times depend only on the schedule, never on when an app started, so every app computes the same ones
     /// (that's how copies of the same run from several apps are recognized as one).
     /// </summary>
-    public sealed class PeriodicSchedule
+    internal sealed class PeriodicSchedule
     {
         private readonly CronSequenceGenerator _cron;
 

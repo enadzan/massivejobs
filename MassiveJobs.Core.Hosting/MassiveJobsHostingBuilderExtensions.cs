@@ -31,21 +31,5 @@ namespace MassiveJobs.Core.Hosting
             JobsBuilder.Configure(hostingBuilder.ServiceCollection).WithJobsFromAssembly(assembly);
             return hostingBuilder;
         }
-
-        /// <inheritdoc cref="JobsBuilder.WithPeriodicJob{TJob}"/>
-        public static MassiveJobsHostingBuilder WithPeriodicJob<TJob>(this MassiveJobsHostingBuilder hostingBuilder, string id,
-            PeriodicSchedule schedule, int? timeoutMs = null)
-        {
-            JobsBuilder.Configure(hostingBuilder.ServiceCollection).WithPeriodicJob<TJob>(id, schedule, timeoutMs);
-            return hostingBuilder;
-        }
-
-        /// <inheritdoc cref="JobsBuilder.WithPeriodicJob{TJob}"/>
-        public static MassiveJobsHostingBuilder WithPeriodicJob<TJob, TArgs>(this MassiveJobsHostingBuilder hostingBuilder, string id,
-            PeriodicSchedule schedule, TArgs args, int? timeoutMs = null)
-        {
-            JobsBuilder.Configure(hostingBuilder.ServiceCollection).WithPeriodicJob<TJob, TArgs>(id, schedule, args, timeoutMs);
-            return hostingBuilder;
-        }
     }
 }
