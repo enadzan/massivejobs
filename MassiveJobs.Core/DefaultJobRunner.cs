@@ -68,7 +68,7 @@ namespace MassiveJobs.Core
             using (var abandonSource = jobInfo.TimeoutMs.HasValue ? new CancellationTokenSource() : null)
             {
                 var abandonAfter = abandonSource != null
-                    ? _timeProvider.DelayAsync(TimeSpan.FromMilliseconds(timeoutMs) + TimeSpan.FromMilliseconds(AbandonGraceMs), abandonSource.Token)
+                    ? _timeProvider.DelayAsync(GetAbandonDelay(timeoutMs), abandonSource.Token)
                     : null;
 
                 var task = Invoke(registration.Invoker, job, jobInfo.Args, jobSource.Token);
@@ -108,6 +108,13 @@ namespace MassiveJobs.Core
                     }
                 }
             }
+        }
+
+        // The timeout plus the grace period, computed in long (int.MaxValue + 1 s overflowed), and at most int.MaxValue ms
+        // (about 24.8 days): .NET Framework's timers refuse a longer delay, so the job would fail before it starts.
+        private static TimeSpan GetAbandonDelay(int timeoutMs)
+        {
+            return TimeSpan.FromMilliseconds(Math.Min((long)timeoutMs + AbandonGraceMs, int.MaxValue));
         }
 
         private static readonly Action<object?> CancelSource = source => ((CancellationTokenSource)source!).Cancel();
