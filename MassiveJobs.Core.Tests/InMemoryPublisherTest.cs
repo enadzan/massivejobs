@@ -8,6 +8,8 @@ using MassiveJobs.Core.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using static MassiveJobs.Core.Tests.TestUtilities;
+
 namespace MassiveJobs.Core.Tests
 {
     [TestClass]
@@ -52,20 +54,6 @@ namespace MassiveJobs.Core.Tests
         private void CancelWorkers()
         {
             MassiveJobsMediator.DefaultInstance.StopJobWorkers();
-        }
-
-        /// <summary>
-        /// Polls until the condition holds or the timeout elapses. Use for "eventually" assertions:
-        /// worst-case pipeline latency (250 ms scheduler check + 100 ms receiver poll + thread wake-ups)
-        /// is larger than the fixed sleeps these tests used to rely on.
-        /// </summary>
-        private static void WaitFor(Func<bool> condition, int timeoutMs)
-        {
-            var stopwatch = Stopwatch.StartNew();
-            while (!condition() && stopwatch.ElapsedMilliseconds < timeoutMs)
-            {
-                Thread.Sleep(20);
-            }
         }
 
         [TestMethod]
@@ -286,11 +274,6 @@ namespace MassiveJobs.Core.Tests
             }
 
             Assert.AreEqual(1, totalLongRunning);
-        }
-
-        private class Counter
-        {
-            public int Value;
         }
 
         // ReSharper disable ClassNeverInstantiated.Local

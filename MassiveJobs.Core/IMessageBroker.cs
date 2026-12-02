@@ -13,6 +13,11 @@ namespace MassiveJobs.Core
         public byte[] Body;
         public bool IsPersistent;
         public ulong DeliveryTag;
+
+        /// <summary>
+        /// Optional broker message headers. Null when there are none.
+        /// </summary>
+        public IDictionary<string, object> Headers;
     }
 
     public interface IMessagePublisher: IDisposable

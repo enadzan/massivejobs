@@ -26,6 +26,7 @@ namespace MassiveJobs.RabbitMqBroker
                 {
                     poolEntry.BasicProperties.Type = msg.TypeTag;
                     poolEntry.BasicProperties.Persistent = msg.IsPersistent;
+                    poolEntry.BasicProperties.Headers = msg.Headers; // properties are reused, so always overwrite
                     poolEntry.Model.BasicPublish(ExchangeName, routingKey, poolEntry.BasicProperties, msg.Body);
                 }
 

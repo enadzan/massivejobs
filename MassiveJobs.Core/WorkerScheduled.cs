@@ -19,6 +19,10 @@ namespace MassiveJobs.Core
         private readonly ConcurrentDictionary<string, ConcurrentBag<ulong>> _periodicSkipJobs;
         private readonly ConcurrentDictionary<string, ulong> _periodicJobs;
 
+        // Messages that need no further processing (moved to the failed queue). They are acknowledged by the
+        // checker thread, like every other ack of this worker, so the receiver is only used from one thread.
+        private readonly ConcurrentQueue<ulong> _messagesToAck = new ConcurrentQueue<ulong>();
+
         private Thread _thread;
 
         private volatile int _started;
@@ -47,6 +51,7 @@ namespace MassiveJobs.Core
 
             _stoppingSignal.Reset();
             _scheduledJobs.Clear();
+            while (_messagesToAck.TryDequeue(out _)) { }
 
             _thread = new Thread(CheckScheduledJobs) { IsBackground = true };
             _thread.Start();
@@ -70,9 +75,10 @@ namespace MassiveJobs.Core
             {
                 foreach (var rawMessage in messages)
                 {
-                    if (!TryDeserializeJob(rawMessage, scope, out var job))
+                    if (!TryDeserializeOrMoveToFailed(rawMessage, scope, out var job))
                     {
-                        throw new Exception($"Unknown job type: {rawMessage.TypeTag}.");
+                        _messagesToAck.Enqueue(rawMessage.DeliveryTag);
+                        continue;
                     }
 
                     if (job.PeriodicRunInfo != null)
@@ -180,6 +186,11 @@ namespace MassiveJobs.Core
         {
             using (var scope = ServiceProvider.CreateScope())
             { 
+                while (_messagesToAck.TryDequeue(out var tag))
+                {
+                    OnMessageProcessed(scope, tag);
+                }
+
                 foreach (var kvp in _periodicSkipJobs)
                 {
                     while (kvp.Value.Count > 0)

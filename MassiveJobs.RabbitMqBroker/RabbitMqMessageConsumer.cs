@@ -106,7 +106,8 @@ namespace MassiveJobs.RabbitMqBroker
                         TypeTag = e.BasicProperties?.Type,
                         IsPersistent = e.BasicProperties?.Persistent ?? false,
                         Body = e.Body.ToArray(),
-                        DeliveryTag = e.DeliveryTag
+                        DeliveryTag = e.DeliveryTag,
+                        Headers = e.BasicProperties?.Headers
                     };
 
                     MessageReceived(this, message);
