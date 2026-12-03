@@ -153,6 +153,86 @@ namespace MassiveJobs.Core.Tests
             Assert.AreEqual(1, Messages.GetCount(PeriodicQueue), "one next run");
         }
 
+        [TestMethod]
+        public void Run_whose_next_run_fails_to_publish_runs_the_job_once()
+        {
+            UseFakeTime();
+            BuildPeriodicWithFailingQueue(PeriodicQueue);
+
+            // The next run is published before the job: if that fails, the job isn't published either, and the
+            // redelivered run publishes both. Published together, the job went out, and the redelivered run published it again.
+            _publisher.FailuresLeft = 1;
+            Time.Advance(TimeSpan.FromMinutes(60));
+
+            AdvanceUntil(() => _publisher.FailuresLeft < 0 && Messages.GetCount(PeriodicQueue) == 1 && IsSettled());
+            Assert.AreEqual(-1, _publisher.FailuresLeft, "the first publish of the next run fails, the second succeeds");
+            Assert.AreEqual(1, Counter.Value, "the job runs once");
+            Assert.AreEqual(1, Messages.GetDelayedCount(PeriodicQueue), "the next run waits");
+
+            Time.Advance(TimeSpan.FromMinutes(60));
+            AdvanceUntil(() => Counter.Value == 2 && IsSettled());
+            Assert.AreEqual(2, Counter.Value, "the chain goes on");
+        }
+
+        [TestMethod]
+        public void Run_whose_job_fails_to_publish_runs_the_job_once()
+        {
+            UseFakeTime();
+            BuildPeriodicWithFailingQueue(ImmediateQueue);
+
+            // The next run went out before the job failed: the redelivered run publishes it again, a copy dropped when due.
+            _publisher.FailuresLeft = 1;
+            Time.Advance(TimeSpan.FromMinutes(60));
+
+            AdvanceUntil(() => _publisher.FailuresLeft < 0 && Counter.Value == 1 && IsSettled());
+            Assert.AreEqual(-1, _publisher.FailuresLeft, "the first publish of the job fails, the second succeeds");
+            Assert.AreEqual(1, Counter.Value, "the job runs once");
+
+            Time.Advance(TimeSpan.FromMinutes(60));
+            AdvanceUntil(() => Counter.Value >= 2 && Messages.GetCount(PeriodicQueue) == 1 && IsSettled());
+            Assert.AreEqual(2, Counter.Value, "the next run runs once, its copy is dropped");
+            Assert.AreEqual(1, Messages.GetDelayedCount(PeriodicQueue), "one next run");
+        }
+
+        /// <summary>
+        /// An hourly periodic job (first run at 11:00, 59:59.75 after the start), with publishes to
+        /// <paramref name="failingQueue"/> failing while <see cref="FailingRoutePublisher.FailuresLeft"/> is positive (0 at first).
+        /// Returns once the seeder has published the first run.
+        /// </summary>
+        private void BuildPeriodicWithFailingQueue(string failingQueue)
+        {
+            // The seeder publishes the first run and then waits a day: its copies would use up the failures.
+            Options.PeriodicSeedInterval = TimeSpan.FromDays(1);
+
+            Build(services =>
+            {
+                services.AddMassiveJobs().WithPeriodicJob(PeriodicJobDefinition.For<CountingJob>("hourly", PeriodicSchedule.Every(3600)));
+                services.AddSingleton<InMemoryMessagePublisher>();
+                services.AddSingleton<IMessagePublisher>(sp => _publisher = new FailingRoutePublisher(
+                    sp.GetRequiredService<InMemoryMessagePublisher>(), failingQueue, timeProvider: sp.GetRequiredService<TimeProvider>())
+                {
+                    FailuresLeft = 0
+                });
+            });
+
+            WaitFor(() => Messages.GetDelayedCount(PeriodicQueue) == 1, 2000);
+            Assert.AreEqual(1, Messages.GetDelayedCount(PeriodicQueue), "the first run");
+        }
+
+        /// <summary>
+        /// Advances the fake clock half a second at a time until the condition holds (or about 5 s of real time pass):
+        /// for waits behind a worker's restart backoff, whose timer starts at a moment the test can't see.
+        /// </summary>
+        private void AdvanceUntil(Func<bool> condition)
+        {
+            WaitFor(() =>
+            {
+                if (condition()) return true;
+                Time.Advance(TimeSpan.FromMilliseconds(500));
+                return false;
+            }, 5000);
+        }
+
         /// <summary>Every message due has been handled: what's left waits for its time.</summary>
         private bool IsSettled()
         {

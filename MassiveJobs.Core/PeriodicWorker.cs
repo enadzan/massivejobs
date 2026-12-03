@@ -10,7 +10,7 @@ namespace MassiveJobs.Core
 {
     /// <summary>
     /// Consumes the periodic queue (single active consumer: one app at a time, among the apps that define periodic jobs). Each message is one run of a periodic job,
-    /// delivered by the broker at its time. The worker publishes the job, and the next run as a delayed message, then
+    /// delivered by the broker at its time. The worker publishes the next run as a delayed message, then the job, then
     /// acknowledges the run. It holds nothing between runs.
     /// <para>
     /// Every app with workers also publishes the next run of each of its periodic jobs (see <see cref="PeriodicSeeder"/>),
@@ -108,8 +108,12 @@ namespace MassiveJobs.Core
             {
                 var publisher = scope.ServiceProvider.GetRequiredService<IJobPublisher>();
 
-                // One call: if it fails, nothing is acknowledged and the run is redelivered.
-                await publisher.PublishAsync(new[] { entry.CreateJob(), entry.CreateRunMessage(nextRunTime) }, jobsToken).ConfigureAwait(false);
+                // The next run first, then the job, each confirmed before the next step: they go to different queues, so
+                // one call wouldn't make them atomic. If either fails, the run isn't acknowledged and is redelivered. A
+                // failed job publish leaves an extra next run, a copy that's dropped when due; published together, a
+                // failed next run left the job published, and the redelivered run ran it twice.
+                await publisher.PublishAsync(entry.CreateRunMessage(nextRunTime), jobsToken).ConfigureAwait(false);
+                await publisher.PublishAsync(entry.CreateJob(), jobsToken).ConfigureAwait(false);
             }
 
             _lastRunTimes[id] = runTime;
