@@ -2,7 +2,7 @@
 
 Guidance for coding agents (and humans) working in this repository.
 
-> **Status:** 1.0.0 released (2026-12-02), MIT. The revival of the legacy codebase (last functional change April 2023,
+> **Status:** 1.0.0 released (2026-12-02), MIT; 1.0.1 (2026-12-03) added the packages' README. The revival of the legacy codebase (last functional change April 2023,
 > `e77c2fc`) went through Phases 0 (tooling), 1 (target frameworks, dependencies), 2 (cut short after C3/H1) and 3 (async
 > core, RabbitMQ.Client 7, scheduling redesign). 1.0 is a breaking release:
 > it needs **RabbitMQ 4.4+**, uses quorum queues only, and doesn't keep compatibility with 0.4x queues (maintainer decision
@@ -304,8 +304,8 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` and `Microsoft.Extensions.Options`
    (+ polyfills for .NET Framework). Configuration binding is the app's: options are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
-   The last published version is 1.0.0 (2026-12-02). Once it's on nuget.org, add `PackageValidationBaselineVersion` 1.0.0
-   (`Directory.Build.props`), so a build fails on a breaking change against it.
+   The last published version is 1.0.1 (2026-12-03). `PackageValidationBaselineVersion` 1.0.0 (`Directory.Build.props`)
+   fails a build on a breaking change against it.
 9. License is **MIT** (LGPL-3.0-only until 1.0). The cron parser is modeled on the Spring Framework's (Apache 2.0, noted in
    its header and `LICENSE-APACHE-2.0.txt`). Don't paste in code under licenses incompatible with MIT (GPL, LGPL).
 10. **No reflection over job types, no trim or AOT warnings.** Jobs are found and invoked by generated code; don't add

@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 1.0.1 (2026-12-03)
+
+### Fixed
+
+- **The packages had no README on nuget.org.** Both packages include it now.
+
 ## 1.0.0 (2026-12-02)
 
 1.0 is a breaking release. The last published version is **0.45.1** (July 2021); everything below is relative to it.
