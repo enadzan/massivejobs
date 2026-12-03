@@ -185,7 +185,7 @@ namespace MassiveJobs.Core
                             }
 
                             // Retries counts the failures, this one included.
-                            outcome = job.Retries > Options.MaxRetries ? MassiveJobsDiagnostics.Failed : MassiveJobsDiagnostics.Retried;
+                            outcome = job.Retries > Jobs.GetRegistration(job).GetMaxRetries(Options) ? MassiveJobsDiagnostics.Failed : MassiveJobsDiagnostics.Retried;
                         }
                     }
                     finally

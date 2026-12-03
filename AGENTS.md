@@ -117,7 +117,7 @@ Core, RabbitMqBroker and the generator, and build it).
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 188/188 on net10.0 and net11.0, about 10 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 198/198 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 14/14 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
@@ -200,7 +200,9 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     MaxDegreeOfParallelismPerWorker async loops over receiver.Messages, no barrier between batches.
     Per message: tag not registered -> republish delayed (5 s..1 min, header massivejobs-unknown-since) + ack, after
     UnknownJobTimeout (30 min) -> failed queue; deserialize (failure -> failed queue + ack, C3) -> IJobRunner.RunJobAsync -> AckBatcher.
-    Job failed -> RescheduleJobAsync (delayed publish to its own queue) -> AckBatcher.
+    Job failed -> RescheduleJobAsync (delayed publish to its own queue; the job's [JobRetry] delays, else Sidekiq's) -> AckBatcher.
+    The switch to the failed queue (DefaultJobPublisher.GetRoutingKey) and the outcome use JobRegistration.GetMaxRetries:
+    the job's [JobRetry] (read once at registration, invalid = startup error), else MassiveJobsOptions.MaxRetries.
     Reschedule failed -> reject(requeue) that one message, restart (H1).
     A job with header massivejobs-periodic-job-id (DisableConcurrentExecution; its retries keep it) sends
     massivejobs.periodic.done to the periodic queue once it has finished: succeeded, or went to the failed queue (also
@@ -215,7 +217,7 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     for the id (copies). Otherwise publishes the next run (delayed), then the job, each confirmed
     before the next (two queues: one call wouldn't be atomic; a failed job publish only leaves a dropped copy), then acks.
     DisableConcurrentExecution: remembers per id until when the job it published may run (done message -> null; limit =
-    (MaxRetries + 1) x (timeout + 1 s) + the longest retry delays + 1 min). A run while that's in the future publishes only
+    (the job's retries + 1) x (timeout + 1 s) + its longest retry delays + 1 min). A run while that's in the future publishes only
     the next run. Each run carries the time (PeriodicRunInfo.InFlightUntilUtc), which an app trusts for an id it hasn't
     handled yet (it took over the queue).
   PeriodicSeeder (every app with workers and periodic definitions): publishes the next run of each defined periodic job at start, then every
@@ -280,7 +282,7 @@ broker dropped a failed job after about 20 peeks). There is one periodic queue o
 
 Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`),
 `ReceiverOptions`, `IQueueBrowser` (`IMessageBroker.cs`), `IFailedJobs`/`FailedJob`, `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `JobRegistry`/`JobRegistration`/`JobTagAttribute`, `IWorkerCoordinator`,
-`MassiveJobsOptions`, `PeriodicJobAttribute`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
+`MassiveJobsOptions`, `PeriodicJobAttribute`, `JobRetryAttribute`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
 `PeriodicJobRegistry` and `WorkerType` are internal.
 
 ## Rules for changes

@@ -3,3 +3,7 @@ MassiveJobs.Core.PeriodicJobAttribute.DisableConcurrentExecution.get -> bool
 MassiveJobs.Core.PeriodicJobAttribute.DisableConcurrentExecution.set -> void
 MassiveJobs.Core.PeriodicRunInfo.InFlightUntilUtc.get -> System.DateTime?
 MassiveJobs.Core.PeriodicRunInfo.InFlightUntilUtc.set -> void
+MassiveJobs.Core.JobRetryAttribute
+MassiveJobs.Core.JobRetryAttribute.JobRetryAttribute(int maxRetries, int[]? retrySeconds = null) -> void
+MassiveJobs.Core.JobRetryAttribute.MaxRetries.get -> int
+MassiveJobs.Core.JobRetryAttribute.RetrySeconds.get -> System.Collections.Generic.IReadOnlyList<int>!
