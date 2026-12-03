@@ -266,6 +266,9 @@ namespace MassiveJobs.Core
             job.GroupKey = null;
             job.PeriodicJobId = null;
 
+            // Its continuations ran, or were skipped, when it went to the failed queue.
+            job.Continuations = null;
+
             return job;
         }
 
@@ -278,6 +281,7 @@ namespace MassiveJobs.Core
             headers.Remove(Worker.OriginalQueueHeader);
             headers.Remove(Worker.UnknownSinceHeader);
             headers.Remove(Worker.PeriodicJobIdHeader);
+            copy.Body = Serialization.DefaultSerializer.RemoveContinuations(copy.Body);
             return copy;
         }
     }

@@ -77,6 +77,47 @@ namespace MassiveJobs.Core
             }
         }
 
+        // A chain of continuations deeper than this is taken for a cycle (a job that continues itself, a few links later).
+        private const int MaxContinuationDepth = 100;
+
+        /// <summary>
+        /// Turns the continuations a job got with <see cref="JobInfo.ContinueWith"/> into the tag and envelope its message
+        /// carries, theirs first. Those read from a message (a retry) are already.
+        /// </summary>
+        private void PrepareContinuations(JobInfo jobInfo, int depth)
+        {
+            if (!(JobSerializer is Serialization.DefaultSerializer))
+            {
+                throw new NotSupportedException($"Continuations need the default serializer; this app uses {JobSerializer.GetType()}");
+            }
+
+            if (jobInfo.PeriodicRunInfo != null)
+            {
+                throw new ArgumentException($"A run of a periodic job can't have continuations ({jobInfo.JobType})", nameof(jobInfo));
+            }
+
+            if (depth >= MaxContinuationDepth)
+            {
+                throw new ArgumentException($"The continuations of job {jobInfo.JobType} are nested more than {MaxContinuationDepth} deep: a cycle?", nameof(jobInfo));
+            }
+
+            foreach (var continuation in jobInfo.Continuations!)
+            {
+                if (continuation.Job is not JobInfo job) continue;
+
+                if (job.RunAtUtc.HasValue || job.PeriodicRunInfo != null)
+                {
+                    throw new ArgumentException($"A continuation can't have a run time or be a periodic run ({job.JobType})", nameof(jobInfo));
+                }
+
+                CheckAndNormalize(job);
+                if (job.Continuations != null) PrepareContinuations(job, depth + 1);
+
+                continuation.Tag = JobRegistry.GetRegistration(job).Tag;
+                continuation.Body = JobSerializer.Serialize(job);
+            }
+        }
+
         public async Task PublishAsync(IEnumerable<JobInfo> jobs, CancellationToken cancellationToken = default)
         {
             var jobsPerKey = new Dictionary<string, List<JobInfo>>();
@@ -84,6 +125,7 @@ namespace MassiveJobs.Core
             foreach (var jobInfo in jobs)
             {
                 CheckAndNormalize(jobInfo);
+                if (jobInfo.Continuations != null) PrepareContinuations(jobInfo, 0);
 
                 var routingKey = GetRoutingKey(jobInfo);
 

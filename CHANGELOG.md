@@ -12,6 +12,11 @@
   delays in seconds (the last one repeats), in place of `MassiveJobsOptions.MaxRetries` and the default delays.
   `[JobRetry(0)]` sends a failed job to the failed queue at once. A periodic job with `DisableConcurrentExecution` counts
   its own retries in the time a lost report blocks its runs.
+- **Continuations.** `job.ContinueWith(JobInfo.For<Next>())` starts a job when another has finished: on success (the
+  default), on failure (`JobContinuation.OnFailure`) or either way (`OnFinish`). They chain, travel in the job's message
+  and its retries, and need no state anywhere. A continuation whose condition isn't met is skipped and counts as failed for
+  its own continuations. A job requeued from the failed queue starts over without them. New `JobInfo.For<TJob>()` for a
+  job without arguments, and the metric `massivejobs.continuation.skipped`.
 
 ### Wire format
 
@@ -21,6 +26,9 @@ Additions, which 1.0 apps ignore (`v1.1.json` holds them):
 - The message `massivejobs.periodic.done` (body `{"Id":"..."}`) in the periodic queue, sent when such a job has finished.
   A 1.0 app that consumes the periodic queue drops it as an unknown tag.
 - The header `massivejobs-periodic-job-id` on the job, which names the periodic job to report to.
+- `C` in the envelope: the job's continuations, `[{"W":condition,"J":job tag,"B":the continuation's envelope}]`. A 1.0
+  app ignores it: if it runs or retries such a job, the continuations are lost. Publish continuations once every app that
+  runs jobs is on 1.1.
 
 During a rolling deployment from 1.0, a periodic job that gets `DisableConcurrentExecution` is a new version: the old apps
 drop its runs, as with any change to the attribute.

@@ -117,5 +117,8 @@ namespace MassiveJobs.Core
 
         [LoggerMessage(EventId = 36, Level = LogLevel.Warning, Message = "Failed reporting that the job of periodic job {PeriodicJobId} finished; its next runs are skipped until the time allowed for all its attempts is over")]
         public static partial void PeriodicDoneFailed(ILogger logger, Exception exception, string periodicJobId);
+
+        [LoggerMessage(EventId = 37, Level = LogLevel.Information, Message = "Skipping continuation {ContinuationTag} of job {JobTag}: it runs {When}, and the job {Outcome}")]
+        public static partial void ContinuationSkipped(ILogger logger, string? continuationTag, string? jobTag, JobContinuation when, string outcome);
     }
 }

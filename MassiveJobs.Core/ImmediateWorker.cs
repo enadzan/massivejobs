@@ -1,11 +1,14 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+
+using MassiveJobs.Core.Serialization;
 
 namespace MassiveJobs.Core
 {
@@ -25,6 +28,9 @@ namespace MassiveJobs.Core
 
         // When an unknown tag was last logged, so a backlog of them logs one warning per tag per interval.
         private readonly ConcurrentDictionary<string, DateTime> _unknownTagLoggedAt = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
+
+        // Round robin of the continuations over the queues of a kind.
+        private int _nextContinuationQueue;
 
         public ImmediateWorker(WorkerType workerType, int index, IServiceProvider serviceProvider)
             : base(workerType, index, serviceProvider, serviceProvider.GetRequiredService<ILogger<ImmediateWorker>>())
@@ -120,6 +126,8 @@ namespace MassiveJobs.Core
 
                 if (!TryDeserializeJob(message, scope, out var job, out var error))
                 {
+                    // Failed: its continuations can still be read (they don't need the arguments' types).
+                    await PublishContinuationsOrRequeueAsync(receiver, batcher, message, TryReadContinuations(message), false).ConfigureAwait(false);
                     await MoveToFailedQueueAsync(receiver, message, error, jobsToken).ConfigureAwait(false);
                     batcher.Settled(message.DeliveryTag);
                     MassiveJobsDiagnostics.RecordUnreadable(QueueName);
@@ -193,6 +201,14 @@ namespace MassiveJobs.Core
                         MassiveJobsDiagnostics.SetOutcome(activity, outcome, failure);
                         MassiveJobsDiagnostics.RecordRun(QueueName, message.TypeTag, outcome, TimeProvider.GetElapsedTime(startedAt));
                     }
+
+                    // Finished: it succeeded, or it failed and went to the failed queue. Inside the run's activity, so the
+                    // continuations' runs link to it.
+                    if (outcome != MassiveJobsDiagnostics.Retried)
+                    {
+                        await PublishContinuationsOrRequeueAsync(receiver, batcher, message, job.Continuations, outcome == MassiveJobsDiagnostics.Completed)
+                            .ConfigureAwait(false);
+                    }
                 }
 
                 // Finished: it succeeded, or it failed and went to the failed queue. Not while it waits for a retry.
@@ -228,6 +244,116 @@ namespace MassiveJobs.Core
             }
         }
 
+        /// <summary>
+        /// Publishes the continuations of a job that has finished, before its message is acknowledged. If that fails, the
+        /// message goes back to the queue and the worker restarts (like a failed reschedule, H1): the job runs again.
+        /// </summary>
+        private async Task PublishContinuationsOrRequeueAsync(IMessageReceiver receiver, AckBatcher batcher, RawMessage message,
+            List<JobContinuationEntry>? continuations, bool succeeded)
+        {
+            if (continuations == null) return;
+
+            try
+            {
+                await PublishContinuationsAsync(message, continuations, succeeded).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                await receiver.RejectAsync(message.DeliveryTag, true, CancellationToken.None).ConfigureAwait(false);
+                batcher.Settled(message.DeliveryTag);
+
+                throw new InvalidOperationException($"Failed publishing the continuations of job '{message.TypeTag}'. The message was requeued.", ex);
+            }
+        }
+
+        /// <summary>
+        /// The continuations whose condition the job's outcome meets go to the immediate or long-running queues (by their
+        /// timeout), as they are: not deserialized, so a continuation this app doesn't register doesn't fail the job (where
+        /// it runs, the unknown-tag rules apply as to any job). A continuation that's skipped counts as failed,
+        /// so its own continuations are decided here too.
+        /// </summary>
+        private async Task PublishContinuationsAsync(RawMessage message, List<JobContinuationEntry> continuations, bool succeeded)
+        {
+            var traceParent = MassiveJobsDiagnostics.GetCurrentTraceParent() ?? message.GetHeaderString(MassiveJobsDiagnostics.TraceParentHeader);
+            var perQueue = new Dictionary<string, List<RawMessage>>();
+
+            CollectContinuations(message.TypeTag, continuations, succeeded, traceParent, perQueue);
+
+            foreach (var kvp in perQueue)
+            {
+                await MessagePublisher.PublishAsync(kvp.Key, kvp.Value, CancellationToken.None).ConfigureAwait(false);
+
+                if (!MassiveJobsDiagnostics.PublishedEnabled) continue;
+
+                foreach (var published in kvp.Value)
+                {
+                    // Only registered tags are metric tags.
+                    MassiveJobsDiagnostics.RecordPublished(kvp.Key, Jobs.TryGetByTag(published.TypeTag!, out _) ? published.TypeTag : null, 1);
+                }
+            }
+        }
+
+        private void CollectContinuations(string? jobTag, List<JobContinuationEntry> continuations, bool succeeded, string? traceParent,
+            Dictionary<string, List<RawMessage>> perQueue)
+        {
+            foreach (var continuation in continuations)
+            {
+                var runs = continuation.When == JobContinuation.OnFinish || (continuation.When == JobContinuation.OnSuccess) == succeeded;
+                var (timeoutMs, nested) = DefaultSerializer.ReadEnvelope(continuation.Body!);
+
+                if (!runs)
+                {
+                    Log.ContinuationSkipped(Logger, continuation.Tag, jobTag, continuation.When, succeeded ? "succeeded" : "failed");
+                    MassiveJobsDiagnostics.RecordContinuationSkipped(Jobs.TryGetByTag(continuation.Tag!, out _) ? continuation.Tag : null);
+
+                    if (nested != null) CollectContinuations(continuation.Tag, nested, false, traceParent, perQueue);
+                    continue;
+                }
+
+                var queue = GetContinuationQueue(timeoutMs);
+                if (!perQueue.TryGetValue(queue, out var messages))
+                {
+                    messages = new List<RawMessage>();
+                    perQueue.Add(queue, messages);
+                }
+
+                messages.Add(new RawMessage
+                {
+                    TypeTag = continuation.Tag,
+                    Body = continuation.Body!,
+                    IsPersistent = true,
+                    Headers = traceParent == null ? null : new Dictionary<string, object?> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent }
+                });
+            }
+        }
+
+        // Like DefaultJobPublisher's routing of a job that runs now.
+        private string GetContinuationQueue(int? timeoutMs)
+        {
+            var longRunning = timeoutMs.HasValue && TimeSpan.FromMilliseconds(timeoutMs.Value) >= Options.LongRunningThreshold;
+            var queues = longRunning ? Options.Names.LongRunning : Options.Names.Immediate;
+
+            if (queues.Length == 0)
+            {
+                throw new InvalidOperationException($"Cannot publish a continuation to the {(longRunning ? "long-running" : "immediate")} queues: their count is 0");
+            }
+
+            return queues[(Interlocked.Increment(ref _nextContinuationQueue) & int.MaxValue) % queues.Length];
+        }
+
+        /// <summary>The continuations of a message whose job can't be read; none if its body isn't an envelope either.</summary>
+        private static List<JobContinuationEntry>? TryReadContinuations(RawMessage message)
+        {
+            try
+            {
+                return DefaultSerializer.ReadEnvelope(message.Body).Continuations;
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException || ex is InvalidOperationException || ex is FormatException)
+            {
+                return null;
+            }
+        }
+
         private void DisposeAfter(IServiceScope scope, Task ended)
         {
             _ = ended.ContinueWith(_ => scope.SafeDispose(Logger), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -249,6 +375,7 @@ namespace MassiveJobs.Core
 
             if (unknownFor >= timeout)
             {
+                await PublishContinuationsOrRequeueAsync(receiver, batcher, message, TryReadContinuations(message), false).ConfigureAwait(false);
                 await MoveToFailedQueueAsync(receiver, message,
                     $"Job tag '{tag}' isn't registered (unknown for {unknownFor})", jobsToken).ConfigureAwait(false);
                 batcher.Settled(message.DeliveryTag);

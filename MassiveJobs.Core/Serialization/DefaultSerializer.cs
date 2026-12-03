@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -9,9 +10,10 @@ using System.Text.Json.Serialization.Metadata;
 namespace MassiveJobs.Core.Serialization
 {
     /// <summary>
-    /// Jobs as JSON: an envelope with the job's arguments (<c>A</c>) and its scheduling and retry data (<c>At</c>, <c>R</c>,
-    /// <c>E</c>, <c>T</c>, <c>G</c>, <c>P</c>; null ones left out). The property names and their order are the wire
-    /// format: change them only on purpose, with new fixtures (MassiveJobs.Core.Tests/WireFormat).
+    /// Jobs as JSON: an envelope with the job's arguments (<c>A</c>), its scheduling and retry data (<c>At</c>, <c>R</c>,
+    /// <c>E</c>, <c>T</c>, <c>G</c>, <c>P</c>) and its continuations (<c>C</c>: <c>[{"W":when,"J":tag,"B":envelope}]</c>);
+    /// null ones left out. The property names and their order are the wire format: change them only on purpose, with
+    /// new fixtures (MassiveJobs.Core.Tests/WireFormat).
     /// <para>
     /// The envelope is written and read here, without reflection. The arguments go through System.Text.Json with the
     /// metadata of <see cref="MassiveJobsOptions.JsonTypeInfoResolver"/>, e.g. a <c>JsonSerializerContext</c> that lists the
@@ -35,6 +37,10 @@ namespace MassiveJobs.Core.Serialization
         private static readonly JsonEncodedText CronExpressionName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.CronExpression));
         private static readonly JsonEncodedText TimeZoneIdName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.TimeZoneId));
         private static readonly JsonEncodedText InFlightUntilUtcName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.InFlightUntilUtc));
+        private static readonly JsonEncodedText ContinuationsName = JsonEncodedText.Encode("C");
+        private static readonly JsonEncodedText WhenName = JsonEncodedText.Encode("W");
+        private static readonly JsonEncodedText JobTagName = JsonEncodedText.Encode("J");
+        private static readonly JsonEncodedText BodyName = JsonEncodedText.Encode("B");
 
         private const int MaxKeptBufferSize = 64 * 1024;
 
@@ -109,6 +115,27 @@ namespace MassiveJobs.Core.Serialization
                 writer.WriteEndObject();
             }
 
+            if (jobInfo.Continuations is List<JobContinuationEntry> continuations && continuations.Count > 0)
+            {
+                writer.WriteStartArray(ContinuationsName);
+                foreach (var continuation in continuations)
+                {
+                    // The publisher has turned each continuation into its tag and envelope (DefaultJobPublisher).
+                    if (continuation.Tag == null || continuation.Body == null)
+                    {
+                        throw new InvalidOperationException("A continuation of the job wasn't prepared by the publisher");
+                    }
+
+                    writer.WriteStartObject();
+                    writer.WriteNumber(WhenName, (int)continuation.When);
+                    writer.WriteString(JobTagName, continuation.Tag);
+                    writer.WritePropertyName(BodyName);
+                    writer.WriteRawValue(continuation.Body, skipInputValidation: true);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -151,6 +178,9 @@ namespace MassiveJobs.Core.Serialization
                     case "P":
                         job.PeriodicRunInfo = ReadPeriodicRunInfo(ref reader);
                         break;
+                    case "C":
+                        job.Continuations = ReadContinuations(ref reader, data);
+                        break;
                     default:
                         reader.Skip();
                         break;
@@ -158,6 +188,121 @@ namespace MassiveJobs.Core.Serialization
             }
 
             return job;
+        }
+
+        /// <summary>
+        /// The timeout and the continuations of a job's envelope, read without its arguments' types: for a message whose
+        /// job this app can't read (an unknown tag, a corrupt argument), and for continuations, which are published as
+        /// they are. Throws a <see cref="JsonException"/> if the body isn't an envelope.
+        /// </summary>
+        internal static (int? TimeoutMs, List<JobContinuationEntry>? Continuations) ReadEnvelope(ReadOnlySpan<byte> data)
+        {
+            var reader = new Utf8JsonReader(data);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new JsonException("The message body isn't a JSON object");
+
+            int? timeoutMs = null;
+            List<JobContinuationEntry>? continuations = null;
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                var name = reader.GetString();
+                reader.Read();
+
+                switch (name)
+                {
+                    case "T":
+                        timeoutMs = reader.TokenType == JsonTokenType.Null ? (int?)null : reader.GetInt32();
+                        break;
+                    case "C":
+                        continuations = ReadContinuations(ref reader, data);
+                        break;
+                    default:
+                        reader.Skip();
+                        break;
+                }
+            }
+
+            return (timeoutMs, continuations);
+        }
+
+        /// <summary>The envelope without its continuations (<c>C</c>): a job requeued from the failed queue starts over without them.</summary>
+        internal static byte[] RemoveContinuations(byte[] data)
+        {
+            try
+            {
+                using (var document = JsonDocument.Parse(data))
+                {
+                    var root = document.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("C", out _)) return data;
+
+                    using (var stream = new MemoryStream(data.Length))
+                    {
+                        using (var writer = new Utf8JsonWriter(stream))
+                        {
+                            writer.WriteStartObject();
+                            foreach (var property in root.EnumerateObject())
+                            {
+                                if (property.NameEquals("C")) continue;
+                                property.WriteTo(writer);
+                            }
+                            writer.WriteEndObject();
+                        }
+
+                        return stream.ToArray();
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                return data;
+            }
+        }
+
+        private static List<JobContinuationEntry>? ReadContinuations(ref Utf8JsonReader reader, ReadOnlySpan<byte> data)
+        {
+            if (reader.TokenType == JsonTokenType.Null) return null;
+            if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException("C isn't a JSON array");
+
+            var continuations = new List<JobContinuationEntry>();
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+            {
+                if (reader.TokenType != JsonTokenType.StartObject) throw new JsonException("A continuation isn't a JSON object");
+
+                var continuation = new JobContinuationEntry();
+
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                {
+                    var name = reader.GetString();
+                    reader.Read();
+
+                    switch (name)
+                    {
+                        case "W":
+                            continuation.When = (JobContinuation)reader.GetInt32();
+                            break;
+                        case "J":
+                            continuation.Tag = reader.GetString();
+                            break;
+                        case "B":
+                            if (reader.TokenType != JsonTokenType.StartObject) throw new JsonException("A continuation's body isn't a JSON object");
+
+                            // The envelope's bytes, as they are: the continuation is published unchanged.
+                            var start = checked((int)reader.TokenStartIndex);
+                            reader.Skip();
+                            continuation.Body = data.Slice(start, checked((int)reader.BytesConsumed) - start).ToArray();
+                            break;
+                        default:
+                            reader.Skip();
+                            break;
+                    }
+                }
+
+                if (string.IsNullOrEmpty(continuation.Tag) || continuation.Body == null) throw new JsonException("A continuation has no job tag or body");
+                continuations.Add(continuation);
+            }
+
+            return continuations.Count > 0 ? continuations : null;
         }
 
         /// <summary>

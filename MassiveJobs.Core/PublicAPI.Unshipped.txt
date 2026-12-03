@@ -7,3 +7,9 @@ MassiveJobs.Core.JobRetryAttribute
 MassiveJobs.Core.JobRetryAttribute.JobRetryAttribute(int maxRetries, int[]? retrySeconds = null) -> void
 MassiveJobs.Core.JobRetryAttribute.MaxRetries.get -> int
 MassiveJobs.Core.JobRetryAttribute.RetrySeconds.get -> System.Collections.Generic.IReadOnlyList<int>!
+MassiveJobs.Core.JobContinuation
+MassiveJobs.Core.JobContinuation.OnFailure = 1 -> MassiveJobs.Core.JobContinuation
+MassiveJobs.Core.JobContinuation.OnFinish = 2 -> MassiveJobs.Core.JobContinuation
+MassiveJobs.Core.JobContinuation.OnSuccess = 0 -> MassiveJobs.Core.JobContinuation
+MassiveJobs.Core.JobInfo.ContinueWith(MassiveJobs.Core.JobInfo! continuation, MassiveJobs.Core.JobContinuation when = MassiveJobs.Core.JobContinuation.OnSuccess) -> MassiveJobs.Core.JobInfo!
+static MassiveJobs.Core.JobInfo.For<TJob>() -> MassiveJobs.Core.JobInfo!

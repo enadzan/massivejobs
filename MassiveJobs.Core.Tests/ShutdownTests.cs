@@ -139,6 +139,30 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public async Task A_job_interrupted_by_the_shutdown_publishes_no_continuations_until_it_has_finished()
+        {
+            // Continuations that would run on any outcome: an interrupted job hasn't finished, so none of them may run yet.
+            var job = JobInfo.For<ShutdownJob, string>(ShutdownJob.Honour, jobTimeoutMs: 60_000);
+            job.ContinueWith(JobInfo.For<ShutdownJob, string>("on-finish"), JobContinuation.OnFinish);
+            job.ContinueWith(JobInfo.For<ShutdownJob, string>("on-failure"), JobContinuation.OnFailure);
+            Services.GetRequiredService<IJobPublisher>().Publish(job);
+            WaitFor(() => ShutdownJob.Started == 1, 2000);
+
+            Assert.IsTrue(Workers.StopAsync(new CancellationToken(canceled: true)).Wait(5000));
+
+            AssertRedeliveredWithoutRetry();
+            Assert.AreEqual(0, Messages.GetCount(ImmediateQueue), "no continuation published");
+
+            // The redelivered message still carries them: when the job runs again and finishes, OnFinish runs, OnFailure doesn't.
+            ShutdownJob.Release.TrySetResult(true);
+            await Workers.StartAsync();
+
+            WaitFor(() => ShutdownJob.Finished == 2 && Messages.GetCount(Queue) == 0 && Messages.GetCount(ImmediateQueue) == 0, 2000);
+            Assert.AreEqual(2, ShutdownJob.Finished, "the job, then its OnFinish continuation");
+            Assert.AreEqual(3, ShutdownJob.Started, "the interrupted run, the run that finished, OnFinish; not OnFailure");
+        }
+
+        [TestMethod]
         public void Disposing_cancels_running_jobs_at_once()
         {
             Publish(ShutdownJob.Honour);
