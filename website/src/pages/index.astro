@@ -38,7 +38,7 @@ const steps = [
 ];
 
 const features = [
-  { icon: 'nodes' as const, title: 'Workers in your own apps', text: 'Every app that runs workers takes jobs from the same queues. Add a machine, get more throughput. No job server to deploy.', href: docs('queues-and-workers') },
+  { icon: 'nodes' as const, title: 'Not in your database', text: 'The job traffic goes through RabbitMQ, not your database. Every app that runs workers takes jobs from the same queues: add a machine, get more throughput.', href: docs('queues-and-workers') },
   { icon: 'delay' as const, title: 'Delays live in the broker', text: 'Scheduled jobs and retries wait in RabbitMQ, delivered when due. No app holds them, no poller scans for them.', href: docs('scheduling') },
   { icon: 'cron' as const, title: 'Periodic jobs in code', text: '<code>[PeriodicJob("nightly", "0 0 3 * * ?")]</code> on the class. Every app agrees on the run times; one runs each.', href: docs('periodic-jobs') },
   { icon: 'retry' as const, title: 'Retries, then the failed queue', text: '25 retries, backing off over about three weeks. Then the failed queue, which you peek at, requeue and purge in code.', href: docs('failures-and-retries') },
@@ -92,7 +92,7 @@ const retries = [
 
 <Landing
   title="MassiveJobs: distributed background jobs for .NET"
-  description="MassiveJobs publishes background jobs to RabbitMQ and runs them in workers inside your own .NET apps, on any number of machines. Scheduled jobs, retries and periodic runs wait in the broker."
+  description="Background jobs for .NET apps that run thousands per second and don't want them in their database: MassiveJobs publishes them to RabbitMQ, and workers on any number of machines run them. Scheduled jobs, retries and periodic runs wait in the broker."
 >
   <section class="hero">
     <div class="container hero-grid">
@@ -100,8 +100,9 @@ const retries = [
         <p class="label"><span class="label-num">.NET</span> Background jobs on RabbitMQ</p>
         <h1><em>Distributed</em> background jobs for .NET.</h1>
         <p class="lead">
-          MassiveJobs publishes jobs to RabbitMQ and runs them in workers inside your own apps, on as many machines as you like.
-          Scheduled jobs, retries and periodic runs wait in the broker, not in your processes.
+          For apps that run thousands of jobs per second and don't want them in their database: MassiveJobs publishes jobs to
+          RabbitMQ, and workers on as many machines as you like take them from there. Scheduled jobs, retries and periodic
+          runs wait in the broker. If you need jobs inside your database transactions, see <a href="https://xactjobs.com/">XactJobs</a>.
         </p>
         <div class="actions">
           <a class="btn btn-primary" href={docs('getting-started')}>
@@ -213,7 +214,7 @@ const retries = [
     <div class="container">
       <header class="section-head">
         <p class="label"><span class="label-num">03</span> Features</p>
-        <h2 id="features-title">The broker does the waiting. Your apps do the work.</h2>
+        <h2 id="features-title">The broker carries the jobs. Your database doesn't.</h2>
       </header>
       <div class="features">
         {features.map((feature, i) => (
