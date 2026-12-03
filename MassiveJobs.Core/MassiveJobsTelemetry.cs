@@ -86,6 +86,9 @@ namespace MassiveJobs.Core
             "Runs of periodic jobs the periodic worker received, by outcome: started (the job was published), copy (a run already " +
             "handled), undefined (a job this app doesn't define), other_version (another definition of the job)");
 
+        private static readonly Counter<long> ContinuationsSkipped = Meter.CreateCounter<long>("massivejobs.continuation.skipped", "{job}",
+            "Continuations that weren't published because the job's outcome didn't meet their condition");
+
         // The started workers, for the jobs they run.
         private static readonly ConcurrentDictionary<Worker, byte> Workers = new ConcurrentDictionary<Worker, byte>();
 
@@ -183,6 +186,12 @@ namespace MassiveJobs.Core
         public static void RecordUnknownTag(string queueName, string jobTag, string outcome)
         {
             UnknownTag.Add(1, new TagList { { QueueTag, queueName }, { JobTagTag, jobTag }, { OutcomeTag, outcome } });
+        }
+
+        /// <param name="jobTag">The continuation's tag if this app registers it, else null.</param>
+        public static void RecordContinuationSkipped(string? jobTag)
+        {
+            ContinuationsSkipped.Add(1, new KeyValuePair<string, object?>(JobTagTag, jobTag));
         }
 
         public static void RecordUnreadable(string queueName)

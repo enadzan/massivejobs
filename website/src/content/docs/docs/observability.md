@@ -36,6 +36,7 @@ On .NET Framework without OpenTelemetry's SDK, activity ids aren't W3C by defaul
 | `massivejobs.message.unknown_tag` | counter | Messages with a tag the app doesn't register. |
 | `massivejobs.message.unreadable` | counter | Messages that couldn't be read as a job. |
 | `massivejobs.periodic.runs` | counter | Runs of periodic jobs, by what happened to them. |
+| `massivejobs.continuation.skipped` | counter | Continuations not published: the job's outcome didn't meet their condition. |
 
 The tags are `massivejobs.queue`, `massivejobs.job.tag` and `massivejobs.outcome`. The job tag is always a registered one (except on
 `massivejobs.message.unknown_tag`, which is rare), so stray messages can't blow up the cardinality.
@@ -59,6 +60,6 @@ The result's data has each queue's state. Publishing isn't checked: it connects 
 ## Logs
 
 MassiveJobs logs through `Microsoft.Extensions.Logging`, under its classes' names (`MassiveJobs.Core.*`,
-`MassiveJobs.RabbitMqBroker.*`). Each message has a stable event id: 1–34 in Core, 1001–1012 in the RabbitMQ broker.
+`MassiveJobs.RabbitMqBroker.*`). Each message has a stable event id: 1–37 in Core, 1001–1012 in the RabbitMQ broker.
 Failed jobs are logged as errors, with the exception; a lost connection as a warning; connections, worker restarts,
 starts and stops as information.

@@ -13,6 +13,7 @@ export const sidebar = [
     items: [
       { label: 'Scheduling', slug: 'docs/scheduling' },
       { label: 'Periodic jobs', slug: 'docs/periodic-jobs' },
+      { label: 'Continuations', slug: 'docs/continuations' },
       { label: 'Failures, retries and stopping', slug: 'docs/failures-and-retries' },
       { label: 'Queues and workers', slug: 'docs/queues-and-workers' },
       { label: 'Metrics, traces and health', slug: 'docs/observability' },

@@ -117,7 +117,7 @@ Core, RabbitMqBroker and the generator, and build it).
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 198/198 on net10.0 and net11.0, about 10 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 211/211 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 14/14 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
@@ -207,6 +207,13 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     A job with header massivejobs-periodic-job-id (DisableConcurrentExecution; its retries keep it) sends
     massivejobs.periodic.done to the periodic queue once it has finished: succeeded, or went to the failed queue (also
     unreadable or unknown-tag). Not after a failed attempt that will be retried, nor when the shutdown interrupted it.
+    Continuations (JobInfo.Continuations, envelope C; the publisher serializes each with its tag, nested ones first): at
+    the same points the worker publishes those whose condition the outcome meets (inside the run's activity), raw: tag and
+    envelope unchanged, routed by the envelope's T (not deserialized: the parent never fails on a continuation it doesn't
+    know; the shared queues still need every app to register it, unknown-tag rules apply). A skipped one counts as failed for
+    its own (decided at once, recursively). Unreadable and unknown-tag jobs: C is read without the args types
+    (DefaultSerializer.ReadEnvelope), OnFailure/OnFinish published before the move to the failed queue. Publish failed ->
+    reject(requeue), restart (H1): the job runs again. Failed-queue requeue drops C (StartOver, RemoveContinuations).
   AckBatcher: one `multiple` ack for the finished messages below the oldest one still running, once half a batch waits
     (or the oldest waited 100 ms, or the loop has nothing to read, or the worker stops). Finished messages behind a slow job
     are acked one by one once half a batch of them waits. Reading a message and registering it is one step, and acks are
@@ -257,7 +264,7 @@ the wire-format contract; `CopyForRepublish` keeps it through unknown-tag delays
 starts one Consumer activity per run, named by the job tag, a root linked to that traceparent (the job's own activities nest
 in it, and a retry published inside it links to it). Metrics: `massivejobs.job.attempts` and `.duration` (outcome
 completed/retried/failed/interrupted, queue, job tag), `.job.running` (observable, per queue), `.job.published`,
-`massivejobs.message.unknown_tag`, `.message.unreadable`, `massivejobs.periodic.runs`. Nothing is created while nothing
+`massivejobs.message.unknown_tag`, `.message.unreadable`, `massivejobs.periodic.runs`, `massivejobs.continuation.skipped`. Nothing is created while nothing
 listens (`HasListeners`, `Enabled`). Only registered tags are metric tags, except `unknown_tag`'s (rare).
 `MassiveJobsHealthCheck` (`AddHealthChecks().AddCheck<MassiveJobsHealthCheck>(…)`): each `Worker` records whether it has a
 receiver and since when it hasn't; healthy when all have one (or no workers run), degraded while one reconnects, the
@@ -282,7 +289,7 @@ broker dropped a failed job after about 20 peeks). There is one periodic queue o
 
 Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`ChannelReader<RawMessage>` + `AckAsync(tag, multiple)`/`RejectAsync`),
 `ReceiverOptions`, `IQueueBrowser` (`IMessageBroker.cs`), `IFailedJobs`/`FailedJob`, `IJobPublisher`, `IJobRunner`, `IJobSerializer`, `JobRegistry`/`JobRegistration`/`JobTagAttribute`, `IWorkerCoordinator`,
-`MassiveJobsOptions`, `PeriodicJobAttribute`, `JobRetryAttribute`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
+`MassiveJobsOptions`, `PeriodicJobAttribute`, `JobRetryAttribute`, `JobContinuation`. Worker, coordinator, `AckBatcher`, `PeriodicJobDefinition`, `PeriodicSchedule`,
 `PeriodicJobRegistry` and `WorkerType` are internal.
 
 ## Rules for changes
@@ -290,8 +297,8 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 1. **1.0 breaks freely; don't add compatibility work for 0.4x installs** (existing queues, queue arguments, migrations,
    rolling deploys from 0.4x). Maintainer decision 2026-12-02. Within 1.x the wire format is a contract (rolling deploys
    between 1.x versions): the message type is the job's registered tag, the JSON envelope is `A, At, R, E, T, G, P`, and
-   `PeriodicRunInfo`'s property names and order; since 1.1 also `massivejobs.periodic.done` (`{"Id":...}`) and the header
-   `massivejobs-periodic-job-id`. `MassiveJobs.Core.Tests/WireFormat/v1.0.json` holds the 1.0 messages, `v1.1.json` 1.1's
+   `PeriodicRunInfo`'s property names and order; since 1.1 also `massivejobs.periodic.done` (`{"Id":...}`), the header
+   `massivejobs-periodic-job-id` and the envelope's `C` (continuations: `W`, `J`, `B`). `MassiveJobs.Core.Tests/WireFormat/v1.0.json` holds the 1.0 messages, `v1.1.json` 1.1's
    additions, and `WireFormatTests` checks they deserialize and re-serialize to identical bytes. Change the format only on purpose, then
    add a fixture file (never edit one) and a changelog entry.
 2. **Public API is shipped on NuGet.** Treat every `public`/`protected` member as API. Breaking changes are allowed only
@@ -356,6 +363,9 @@ Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4,
   next run.
 - During a deployment an app with the old definition drops the new version's runs and the other way round; the seeders
   (every `PeriodicSeedInterval`) restore the chain once one version is left, so up to a minute of runs can be skipped.
+- Continuations are published before the job is acked: a crash or a failed publish in between runs the job again and can
+  publish them twice (at-least-once). After a job went to the failed queue, a failed continuation publish requeues it, so
+  it fails again and lands in the failed queue twice. A 1.0 app drops `C` when it runs or retries such a job.
 - Batched acks: a finished job is acknowledged up to 100 ms (or half a batch) later. If the app dies in between, it runs again.
   Never ack with `multiple` outside `AckBatcher`'s lock.
 - The in-memory receiver uses a dedicated thread on purpose: with a thread-pool pump, a burst of sync publishes from

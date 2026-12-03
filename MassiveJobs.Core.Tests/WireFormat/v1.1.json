@@ -8,5 +8,10 @@
     "Case": "periodic-done",
     "TypeTag": "massivejobs.periodic.done",
     "Body": "eyJJZCI6Imdyb3VwLWluLWZsaWdodCJ9"
+  },
+  {
+    "Case": "continuations",
+    "TypeTag": "golden",
+    "Body": "eyJBIjp7IklkIjo0MiwiTmFtZSI6ImdvbGRlbiBcdTAxNjFcdTAxMERcdTAxN0UiLCJXaGVuIjoiMjAyNi0xMS0zMFQxMDoyMDozMFoiLCJGbGFnIjp0cnVlLCJCaWciOjEyMzQ1Njc4OTAxMjMsIlJhdGlvIjowLjI1fSwiQyI6W3siVyI6MCwiSiI6ImdvbGRlbi12b2lkIiwiQiI6eyJDIjpbeyJXIjoyLCJKIjoiZ29sZGVuIiwiQiI6eyJBIjp7IklkIjo0MiwiTmFtZSI6ImdvbGRlbiBcdTAxNjFcdTAxMERcdTAxN0UiLCJXaGVuIjoiMjAyNi0xMS0zMFQxMDoyMDozMFoiLCJGbGFnIjp0cnVlLCJCaWciOjEyMzQ1Njc4OTAxMjMsIlJhdGlvIjowLjI1fSwiVCI6NjAwMDB9fV19fSx7IlciOjEsIkoiOiJnb2xkZW4tdm9pZCIsIkIiOnsiRyI6Imdyb3VwLW9uLWZhaWx1cmUifX1dfQ=="
   }
 ]
