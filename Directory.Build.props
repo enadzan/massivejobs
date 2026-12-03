@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
 
   <!-- Shared settings for every project in the main solution.
        Examples/ has its own Directory.Build.props and does not inherit this file. -->
@@ -45,7 +45,7 @@
 
   <!-- Package metadata (the SDK ignores it for IsPackable=false projects) -->
   <PropertyGroup>
-    <VersionPrefix>1.0.1</VersionPrefix>
+    <VersionPrefix>1.1.0</VersionPrefix>
     <Authors>MassiveJobs.NET</Authors>
     <Copyright>Copyright © MassiveJobs.NET contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -64,7 +64,8 @@
 
     <!-- Checks TFM consistency inside each package, and compares it with the baseline release: an API removed or changed,
          or a target framework dropped, fails the build unless it's listed in the project's CompatibilitySuppressions.xml,
-         on purpose. 1.0 broke 0.45.1 on purpose, so the baseline starts at 1.0.0. -->
+         on purpose. 1.0 broke 0.45.1 on purpose, so the baseline is 1.0.0, and stays 1.0.0 for every 1.x release (like
+         dotnet/runtime, whose servicing releases keep the major version's x.0.0): each one is checked against 1.0.0 itself. -->
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
   </PropertyGroup>
