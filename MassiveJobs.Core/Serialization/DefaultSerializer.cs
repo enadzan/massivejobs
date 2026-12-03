@@ -11,7 +11,7 @@ namespace MassiveJobs.Core.Serialization
 {
     /// <summary>
     /// Jobs as JSON: an envelope with the job's arguments (<c>A</c>), its scheduling and retry data (<c>At</c>, <c>R</c>,
-    /// <c>E</c>, <c>T</c>, <c>G</c>, <c>P</c>) and its continuations (<c>C</c>: <c>[{"W":when,"J":tag,"B":envelope}]</c>);
+    /// <c>E</c>, <c>T</c>, <c>G</c>, <c>P</c>) and its continuations (<c>C</c>: <c>[{"W":when,"J":tag,"D":delay ms,"B":envelope}]</c>, <c>D</c> only when set);
     /// null ones left out. The property names and their order are the wire format: change them only on purpose, with
     /// new fixtures (MassiveJobs.Core.Tests/WireFormat).
     /// <para>
@@ -40,9 +40,13 @@ namespace MassiveJobs.Core.Serialization
         private static readonly JsonEncodedText ContinuationsName = JsonEncodedText.Encode("C");
         private static readonly JsonEncodedText WhenName = JsonEncodedText.Encode("W");
         private static readonly JsonEncodedText JobTagName = JsonEncodedText.Encode("J");
+        private static readonly JsonEncodedText DelayName = JsonEncodedText.Encode("D");
         private static readonly JsonEncodedText BodyName = JsonEncodedText.Encode("B");
 
         private const int MaxKeptBufferSize = 64 * 1024;
+
+        // No MassiveJobs version writes a longer delay (JobInfo.ContinueWith refuses it).
+        private static readonly long MaxContinuationDelayMs = (long)JobInfo.MaxContinuationDelay.TotalMilliseconds;
 
         [ThreadStatic]
         private static WriteBuffer? _threadBuffer;
@@ -129,6 +133,7 @@ namespace MassiveJobs.Core.Serialization
                     writer.WriteStartObject();
                     writer.WriteNumber(WhenName, (int)continuation.When);
                     writer.WriteString(JobTagName, continuation.Tag);
+                    if (continuation.Delay is TimeSpan delay) writer.WriteNumber(DelayName, (long)delay.TotalMilliseconds);
                     writer.WritePropertyName(BodyName);
                     writer.WriteRawValue(continuation.Body, skipInputValidation: true);
                     writer.WriteEndObject();
@@ -283,6 +288,11 @@ namespace MassiveJobs.Core.Serialization
                             break;
                         case "J":
                             continuation.Tag = reader.GetString();
+                            break;
+                        case "D":
+                            var delayMs = reader.TokenType == JsonTokenType.Null ? 0 : reader.GetInt64();
+                            if (delayMs < 0 || delayMs > MaxContinuationDelayMs) throw new JsonException($"A continuation's delay is out of range ({delayMs} ms)");
+                            continuation.Delay = delayMs > 0 ? TimeSpan.FromMilliseconds(delayMs) : (TimeSpan?)null;
                             break;
                         case "B":
                             if (reader.TokenType != JsonTokenType.StartObject) throw new JsonException("A continuation's body isn't a JSON object");

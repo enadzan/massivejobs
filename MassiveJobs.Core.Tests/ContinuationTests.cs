@@ -96,6 +96,110 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public void A_delayed_continuation_runs_its_delay_after_the_job()
+        {
+            BuildApp();
+
+            var job = Record("job");
+            job.ContinueWith(Record("later"), delay: TimeSpan.FromHours(1));
+
+            Publisher.Publish(job);
+            WaitFor(() => _journal.Count == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "job" }, _journal.ToArray());
+
+            Time.Advance(TimeSpan.FromHours(1) - TimeSpan.FromSeconds(1));
+            WaitFor(IsSettled, 2000);
+            Assert.AreEqual(1, _journal.Count, "not before the delay is up");
+
+            Time.Advance(TimeSpan.FromSeconds(1));
+            WaitFor(() => _journal.Count == 2 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "job", "later" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void A_delay_counts_from_the_jobs_finish_not_from_its_publish()
+        {
+            BuildApp();
+
+            // The job fails at once and succeeds on its retry 5 s later ([JobRetry(1, new[] { 5 })]).
+            var job = JobInfo.For<FlakyJob>();
+            job.ContinueWith(Record("later"), delay: TimeSpan.FromSeconds(10));
+
+            Publisher.Publish(job);
+            WaitFor(() => Counter.Value == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            Time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(() => Counter.Value == 2 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            // 10 s after the publish, 5 s after the finish: not yet.
+            Time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(IsSettled, 2000);
+            Assert.AreEqual(0, _journal.Count, "the delay counts from the finish");
+
+            Time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(() => _journal.Count == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "later" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void Each_link_of_a_chain_waits_its_own_delay()
+        {
+            BuildApp();
+
+            var import = Record("import");
+            import.ContinueWith(Record("report"), delay: TimeSpan.FromHours(1))
+                .ContinueWith(Record("mail"), delay: TimeSpan.FromMinutes(10));
+
+            Publisher.Publish(import);
+            WaitFor(() => _journal.Count == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            Time.Advance(TimeSpan.FromHours(1));
+            WaitFor(() => _journal.Count == 2 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "import", "report" }, _journal.ToArray());
+
+            Time.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+            WaitFor(IsSettled, 2000);
+            Assert.AreEqual(2, _journal.Count, "the mail waits 10 minutes after the report, not after the import");
+
+            Time.Advance(TimeSpan.FromSeconds(1));
+            WaitFor(() => _journal.Count == 3 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "import", "report", "mail" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void A_delayed_OnFailure_continuation_runs_its_delay_after_the_job_failed()
+        {
+            BuildApp();
+
+            var job = Fail("job");
+            job.ContinueWith(Record("alert"), JobContinuation.OnFailure, TimeSpan.FromMinutes(5));
+
+            Publisher.Publish(job);
+            WaitFor(() => Messages.GetCount(FailedQueue) == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            Time.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+            WaitFor(IsSettled, 2000);
+            CollectionAssert.AreEqual(new[] { "fail:job" }, _journal.ToArray());
+
+            Time.Advance(TimeSpan.FromSeconds(1));
+            WaitFor(() => _journal.Count == 2 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "fail:job", "alert" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void A_negative_or_too_long_delay_is_refused()
+        {
+            var job = Record("job");
+
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => job.ContinueWith(Record("next"), delay: TimeSpan.FromSeconds(-1)));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => job.ContinueWith(Record("next"), delay: TimeSpan.FromDays(3651)));
+            Assert.IsNull(job.Continuations, "nothing added");
+
+            job.ContinueWith(Record("now"), delay: TimeSpan.Zero);
+            Assert.IsNull(job.Continuations.Single().Delay, "zero: at once");
+        }
+
+        [TestMethod]
         public void After_success_the_OnSuccess_and_OnFinish_continuations_run()
         {
             BuildApp();
@@ -239,6 +343,57 @@ namespace MassiveJobs.Core.Tests
 
             WaitFor(() => _journal.Count == 1 && Messages.GetCount(FailedQueue) == 1 && IsSettled(), 2000);
             CollectionAssert.AreEqual(new[] { "on-failure" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void A_continuation_delay_out_of_range_makes_the_message_unreadable_without_stalling_the_worker()
+        {
+            BuildApp();
+
+            // Past what TimeSpan holds: written by no MassiveJobs version, so a corrupt message.
+            var body = "{\"A\":\"job\",\"C\":[{\"W\":0,\"J\":\"x\",\"D\":99999999999999999,\"B\":{}}]}";
+            Messages.EnqueueMessage(ImmediateQueue, new RawMessage { TypeTag = TagOf<RecordJob>(), Body = Encoding.UTF8.GetBytes(body), IsPersistent = true }, 0);
+
+            WaitFor(() => Messages.GetCount(FailedQueue) == 1 && IsSettled(), 2000);
+            Assert.AreEqual(1, Messages.GetCount(FailedQueue), "unreadable: the failed queue");
+            Assert.AreEqual(0, _journal.Count);
+
+            // The worker goes on.
+            Publisher.Publish(Record("next"));
+            WaitFor(() => _journal.Count == 1, 2000);
+            CollectionAssert.AreEqual(new[] { "next" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        [DataRow("{\"T\":\"abc\"}", DisplayName = "a timeout that isn't a number")]
+        [DataRow("{\"C\":[{\"W\":0,\"J\":\"x\",\"D\":99999999999999999,\"B\":{}}]}", DisplayName = "a nested delay out of range")]
+        public async Task An_unreadable_continuation_goes_to_the_failed_queue_and_its_job_is_done(string continuationBody)
+        {
+            BuildApp();
+
+            var body = "{\"A\":\"job\",\"C\":[{\"W\":0,\"J\":\"" + TagOf<RecordJob>() + "\",\"B\":" + continuationBody + "}]}";
+            Messages.EnqueueMessage(ImmediateQueue, new RawMessage { TypeTag = TagOf<RecordJob>(), Body = Encoding.UTF8.GetBytes(body), IsPersistent = true }, 0);
+
+            WaitFor(() => _journal.Count == 1 && Messages.GetCount(FailedQueue) == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "job" }, _journal.ToArray(), "the job ran once");
+            Assert.AreEqual(0, Messages.GetCount(ImmediateQueue), "acknowledged, not back in the queue");
+
+            var failed = (await Services.GetRequiredService<IFailedJobs>().PeekAsync()).Single();
+            Assert.AreEqual(TagOf<RecordJob>(), failed.JobTag);
+            StringAssert.Contains(failed.Error, "continuation");
+            CollectionAssert.AreEqual(Encoding.UTF8.GetBytes(continuationBody), failed.Body, "the continuation, as it was");
+        }
+
+        [TestMethod]
+        public void A_delay_is_rounded_to_whole_milliseconds()
+        {
+            var job = Record("job");
+
+            job.ContinueWith(Record("half-ms"), delay: TimeSpan.FromTicks(5000));
+            job.ContinueWith(Record("1.9-ms"), delay: TimeSpan.FromTicks(19000));
+
+            Assert.IsNull(job.Continuations[0].Delay, "0.5 ms rounds to none: no \"D\":0 on the wire");
+            Assert.AreEqual(TimeSpan.FromMilliseconds(2), job.Continuations[1].Delay);
         }
 
         [TestMethod]

@@ -14,7 +14,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
     /// The wire format (AGENTS.md rule 1). <c>v1.0.json</c> holds the messages the 1.0 code wrote for the cases below:
     /// the job tag (the message's type) and the body; <c>v1.1.json</c> the ones 1.1 added (a periodic run with
     /// <see cref="PeriodicRunInfo.InFlightUntilUtc"/>, the message that reports a periodic job's job finished, and a job
-    /// with continuations, <c>C</c>, nested ones included). The
+    /// with continuations, <c>C</c>, nested ones included, and one with a delay, <c>D</c>). The
     /// current code must read them as these cases and write the same bytes. A failure means the format changed: if that
     /// was on purpose, add a fixture file for the new format (don't edit an existing one), and say so in the changelog.
     /// </summary>
@@ -83,6 +83,10 @@ namespace MassiveJobs.Core.Tests.WireFormat
                     rebuild.ContinueWith(JobInfo.For<GoldenJob, GoldenArgs>(Args, jobTimeoutMs: 60000), JobContinuation.OnFinish);
                     parent.ContinueWith(JobInfo.For<GoldenVoidJob, VoidArgs>(null, "group-on-failure"), JobContinuation.OnFailure);
                     return Prepare(parent);
+                case "continuation-delay":
+                    var delayed = JobInfo.For<GoldenVoidJob>();
+                    delayed.ContinueWith(JobInfo.For<GoldenJob, GoldenArgs>(Args), JobContinuation.OnFinish, TimeSpan.FromMinutes(90));
+                    return Prepare(delayed);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(name), name);
             }
@@ -141,7 +145,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
         [TestMethod]
         public void Every_fixture_file_is_read()
         {
-            CollectionAssert.IsSubsetOf(new[] { "immediate", "periodic-cron", "periodic-in-flight", "periodic-done", "continuations" },
+            CollectionAssert.IsSubsetOf(new[] { "immediate", "periodic-cron", "periodic-in-flight", "periodic-done", "continuations", "continuation-delay" },
                 AllMessages().Select(m => (string)m[0]).ToList());
         }
 
@@ -216,6 +220,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
             for (var i = 0; i < expected.Count; i++)
             {
                 Assert.AreEqual(expected[i].When, actual[i].When);
+                Assert.AreEqual(expected[i].Delay, actual[i].Delay);
                 Assert.AreEqual(expected[i].Tag, actual[i].Tag);
                 Assert.AreEqual(Convert.ToBase64String(expected[i].Body), Convert.ToBase64String(actual[i].Body), "the continuation's envelope, unchanged");
                 Assert.IsNull(actual[i].Job);
@@ -233,7 +238,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
         }
 
         internal static readonly string[] CaseNames =
-            { "immediate", "scheduled-with-timeout", "retry", "void-args", "periodic-interval", "periodic-cron", "periodic-in-flight", "continuations" };
+            { "immediate", "scheduled-with-timeout", "retry", "void-args", "periodic-interval", "periodic-cron", "periodic-in-flight", "continuations", "continuation-delay" };
 
         internal static IEnumerable<(string Case, string TypeTag, string Body)> Generate()
         {

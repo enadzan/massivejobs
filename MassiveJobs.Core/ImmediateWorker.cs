@@ -277,7 +277,7 @@ namespace MassiveJobs.Core
             var traceParent = MassiveJobsDiagnostics.GetCurrentTraceParent() ?? message.GetHeaderString(MassiveJobsDiagnostics.TraceParentHeader);
             var perQueue = new Dictionary<string, List<RawMessage>>();
 
-            CollectContinuations(message.TypeTag, continuations, succeeded, traceParent, perQueue);
+            CollectContinuations(message.TypeTag, continuations, succeeded, traceParent, TimeProvider.UtcNow(), perQueue);
 
             foreach (var kvp in perQueue)
             {
@@ -294,37 +294,75 @@ namespace MassiveJobs.Core
         }
 
         private void CollectContinuations(string? jobTag, List<JobContinuationEntry> continuations, bool succeeded, string? traceParent,
-            Dictionary<string, List<RawMessage>> perQueue)
+            DateTime now, Dictionary<string, List<RawMessage>> perQueue)
         {
             foreach (var continuation in continuations)
             {
                 var runs = continuation.When == JobContinuation.OnFinish || (continuation.When == JobContinuation.OnSuccess) == succeeded;
-                var (timeoutMs, nested) = DefaultSerializer.ReadEnvelope(continuation.Body!);
+
+                int? timeoutMs;
+                List<JobContinuationEntry>? nested;
+                try
+                {
+                    (timeoutMs, nested) = DefaultSerializer.ReadEnvelope(continuation.Body!);
+                }
+                catch (Exception ex) when (IsUnreadable(ex))
+                {
+                    // Bad data, not a broker failure: the job is done. The continuation, whatever its condition (its own
+                    // continuations can't be decided), goes to the failed queue as it is.
+                    var error = $"A continuation of job '{jobTag}' that can't be read: {ex.GetSummary()}";
+                    Log.ContinuationUnreadable(Logger, continuation.Tag, jobTag, Options.FailedQueueName, ex.GetSummary());
+                    MassiveJobsDiagnostics.RecordUnreadable(QueueName);
+
+                    AddMessage(perQueue, Options.FailedQueueName, new RawMessage
+                    {
+                        TypeTag = continuation.Tag,
+                        Body = continuation.Body!,
+                        IsPersistent = true,
+                        Headers = new Dictionary<string, object?> { [ErrorHeader] = error }
+                    });
+                    continue;
+                }
 
                 if (!runs)
                 {
                     Log.ContinuationSkipped(Logger, continuation.Tag, jobTag, continuation.When, succeeded ? "succeeded" : "failed");
                     MassiveJobsDiagnostics.RecordContinuationSkipped(Jobs.TryGetByTag(continuation.Tag!, out _) ? continuation.Tag : null);
 
-                    if (nested != null) CollectContinuations(continuation.Tag, nested, false, traceParent, perQueue);
+                    if (nested != null) CollectContinuations(continuation.Tag, nested, false, traceParent, now, perQueue);
                     continue;
                 }
 
-                var queue = GetContinuationQueue(timeoutMs);
-                if (!perQueue.TryGetValue(queue, out var messages))
-                {
-                    messages = new List<RawMessage>();
-                    perQueue.Add(queue, messages);
-                }
-
-                messages.Add(new RawMessage
+                AddMessage(perQueue, GetContinuationQueue(timeoutMs), new RawMessage
                 {
                     TypeTag = continuation.Tag,
                     Body = continuation.Body!,
                     IsPersistent = true,
+                    DeliverAtUtc = GetDeliveryTime(now, continuation.Delay),
                     Headers = traceParent == null ? null : new Dictionary<string, object?> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent }
                 });
             }
+        }
+
+        private static void AddMessage(Dictionary<string, List<RawMessage>> perQueue, string queue, RawMessage message)
+        {
+            if (!perQueue.TryGetValue(queue, out var messages))
+            {
+                messages = new List<RawMessage>();
+                perQueue.Add(queue, messages);
+            }
+
+            messages.Add(message);
+        }
+
+        // What reading an envelope throws for bad data (Utf8JsonReader's errors, a value of the wrong type or range).
+        private static bool IsUnreadable(Exception ex) => ex is System.Text.Json.JsonException || ex is InvalidOperationException || ex is FormatException;
+
+        // A delay counts from the job's finish. Never past DateTime's range, whatever a message says.
+        private static DateTime? GetDeliveryTime(DateTime now, TimeSpan? delay)
+        {
+            if (!(delay is TimeSpan d) || d <= TimeSpan.Zero) return null;
+            return d < DateTime.MaxValue - now ? now + d : DateTime.MaxValue;
         }
 
         // Like DefaultJobPublisher's routing of a job that runs now.
@@ -348,7 +386,7 @@ namespace MassiveJobs.Core
             {
                 return DefaultSerializer.ReadEnvelope(message.Body).Continuations;
             }
-            catch (Exception ex) when (ex is System.Text.Json.JsonException || ex is InvalidOperationException || ex is FormatException)
+            catch (Exception ex) when (IsUnreadable(ex))
             {
                 return null;
             }
