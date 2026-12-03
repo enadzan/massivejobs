@@ -56,7 +56,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'MassiveJobs',
-      description: 'Distributed background jobs for .NET on RabbitMQ: immediate, scheduled, periodic and retried jobs, run by workers in your own apps.',
+      description: 'Distributed background jobs for .NET on RabbitMQ: immediate, scheduled, periodic and retried jobs, kept out of your database.',
       logo: {
         src: './src/assets/logo.svg',
         alt: 'MassiveJobs',

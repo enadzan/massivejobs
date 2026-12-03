@@ -5,8 +5,9 @@ Distributed background jobs for .NET, on RabbitMQ.
 [Upgrading from 0.45](https://massivejobs.net/docs/upgrading/) ·
 [Changelog](https://github.com/enadzan/massivejobs/blob/master/CHANGELOG.md)
 
-MassiveJobs publishes jobs to RabbitMQ and runs them in workers inside your own apps, on as many machines as you like.
-Scheduled jobs, retries and periodic runs wait in the broker, not in your processes.
+For apps that run thousands of jobs per second and don't want them in their database: MassiveJobs publishes jobs to
+RabbitMQ, and workers on as many machines as you like take them from there. Scheduled jobs, retries and periodic runs
+wait in the broker. If you need jobs inside your database transactions, see [XactJobs](https://xactjobs.com/).
 
 ```csharp
 public class SendWelcomeEmail(IMailer mailer) : JobAsync<SendWelcomeEmail, int>
@@ -24,7 +25,8 @@ await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id);
 await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id, TimeSpan.FromHours(1));
 ```
 
-- **Workers in your own apps.** Every app that runs workers takes jobs from the same queues; no job server to deploy.
+- **Not in your database.** The job traffic goes through RabbitMQ: about 100,000 no-op jobs per second on 4 vCPUs.
+- **Scales out.** Every app that runs workers takes jobs from the same queues: add a machine, get more throughput.
 - **Delays live in the broker.** Scheduled jobs and retries use RabbitMQ's delayed delivery in quorum queues.
 - **Periodic jobs in code.** `[PeriodicJob("nightly", "0 0 3 * * ?")]` on the class; one app runs each run.
 - **Retries, then the failed queue.** 25 retries over about three weeks; `IFailedJobs` peeks, requeues and purges.
