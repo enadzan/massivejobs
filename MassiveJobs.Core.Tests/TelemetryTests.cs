@@ -140,6 +140,30 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public void A_continuation_links_to_the_run_of_its_job()
+        {
+            Build();
+
+            ActivityContext publishedBy;
+            using (var request = TestSource.StartActivity("request"))
+            {
+                publishedBy = request.Context;
+
+                var job = JobInfo.For<TracedJob, string>("ok");
+                job.ContinueWith(JobInfo.For<TracedJob, string>("ok"));
+                Services.GetRequiredService<IJobPublisher>().Publish(job);
+            }
+
+            WaitFor(() => _runs.Count == 2, 2000);
+            var runs = _runs.ToArray();
+
+            Assert.AreEqual(publishedBy.SpanId, runs[0].Links.Single().Context.SpanId, "the job links to the request that published it");
+            Assert.AreEqual(default(ActivitySpanId), runs[1].ParentSpanId, "the continuation's run is a root");
+            Assert.AreEqual(runs[0].TraceId, runs[1].Links.Single().Context.TraceId, "linked to the job's run");
+            Assert.AreEqual(runs[0].SpanId, runs[1].Links.Single().Context.SpanId, "published inside the job's run");
+        }
+
+        [TestMethod]
         public void Metrics_count_runs_by_outcome_and_publishes()
         {
             Options.MaxRetries = 0;
