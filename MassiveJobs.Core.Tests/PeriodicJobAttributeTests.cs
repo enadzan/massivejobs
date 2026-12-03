@@ -64,9 +64,16 @@ namespace MassiveJobs.Core.Tests
         {
             while (Configs.TryDequeue(out _)) { }
 
+            // On the fake clock: on the real one, a slow CI machine could miss the 3 s for the runs of both.
+            UseFakeTime();
             Build(services => services.AddMassiveJobs().WithJob<ConfigJob>());
 
-            WaitFor(() => Configs.Contains("a") && Configs.Contains("b"), 3000);
+            // The seeder publishes the first run of each, at the next whole second.
+            WaitFor(() => Messages.GetDelayedCount(PeriodicQueue) == 2, 5000);
+            Assert.AreEqual(2, Messages.GetDelayedCount(PeriodicQueue), "the first runs of a and b");
+
+            Time.Advance(TimeSpan.FromSeconds(1));
+            WaitFor(() => Configs.Contains("a") && Configs.Contains("b"), 5000);
 
             CollectionAssert.IsSubsetOf(new[] { "a", "b" }, Configs.Distinct().ToList());
         }
