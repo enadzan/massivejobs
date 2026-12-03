@@ -28,6 +28,7 @@ There's nothing to publish: a periodic job starts when the first app that define
 | `TimeZone` | The cron expression's time zone: UTC if not set. IANA (`Europe/Sarajevo`) or Windows ids on .NET; only Windows ids on .NET Framework. |
 | `Config` | A string passed to the job's argument. The job then takes a string: `JobAsync<TJob, string>`. |
 | `TimeoutMs` | The job's timeout, as when publishing it. 10 s or more runs it in the long-running queues. |
+| `DisableConcurrentExecution` | Skips runs while the job of an earlier run hasn't finished. Needs a `TimeoutMs`. See [Runs that don't overlap](#runs-that-dont-overlap). |
 
 A class can have several attributes, e.g. one per config:
 
@@ -68,9 +69,34 @@ holds anything.
 A run can happen twice after the consumer fails over (it remembers the runs it handled in memory), like any job: periodic
 jobs should be idempotent too. See [Guarantees](../guarantees/).
 
+## Runs that don't overlap
+
+A run publishes the job whether or not the job of the run before it has finished. A report every 5 minutes that once takes
+12 minutes runs alongside the next two. With `DisableConcurrentExecution`, those runs are skipped instead:
+
+```csharp
+[PeriodicJob("report.orders", "0 */5 * * * *", DisableConcurrentExecution = true, TimeoutMs = 30 * 60_000)]
+public class OrdersReport(ReportBuilder reports) : JobAsync<OrdersReport>
+{
+    public override Task Perform(CancellationToken cancellationToken) => reports.BuildAsync(cancellationToken);
+}
+```
+
+The job still runs in the immediate or long-running queues, on any app's worker. When it has finished, it reports back
+to the periodic queue. Until then, the runs that come due publish only the run after them.
+
+- **Finished means succeeded, or out of retries.** A job that failed and waits for a retry hasn't finished: the runs stay
+  skipped until the retry succeeds, or the job goes to the failed queue.
+- **The timeout is required.** If the report is lost, the job counts as finished once all its attempts could have run:
+  each attempt's timeout, plus the delays between the retries (about three weeks with the default 25 retries).
+- **Stop on cancellation.** When a job runs past its timeout, the worker stops waiting for it, and it counts as failed.
+  A job that ignores its cancellation token then runs on, and can overlap the next run.
+- **Failover.** Each run carries until when the job may still run, so an app that takes over the periodic queue skips the
+  same runs. It can skip one run too many, if the job's report went to the app before it.
+
 ## Changing and removing periodic jobs
 
-A periodic job's **version** is a hash of its tag, schedule, config and timeout. Change the attribute and you have a new
+A periodic job's **version** is a hash of its tag, schedule, config, timeout and `DisableConcurrentExecution`. Change the attribute and you have a new
 version: once the new code is deployed, runs of the old version are dropped when they come due, and the chain continues
 with the new one.
 

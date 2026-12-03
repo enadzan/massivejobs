@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -73,6 +74,9 @@ namespace MassiveJobs.Core.Tests
         /// <summary>How many more publishes fail; then they succeed.</summary>
         public int FailuresLeft = int.MaxValue;
 
+        /// <summary>If set, only publishes of messages with this type tag fail.</summary>
+        public string FailingTypeTag;
+
         public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
             var delayed = 0;
@@ -81,7 +85,9 @@ namespace MassiveJobs.Core.Tests
                 if (message.DeliverAtUtc > _timeProvider.GetUtcNow().UtcDateTime) delayed++;
             }
 
-            if (routingKey == _failingRoutingKey && (!_failDelayedOnly || delayed > 0) && Interlocked.Decrement(ref FailuresLeft) >= 0)
+            var tagMatches = FailingTypeTag == null || messages.Any(m => m.TypeTag == FailingTypeTag);
+
+            if (routingKey == _failingRoutingKey && (!_failDelayedOnly || delayed > 0) && tagMatches && Interlocked.Decrement(ref FailuresLeft) >= 0)
             {
                 throw new InvalidOperationException($"Simulated publish failure to {routingKey}");
             }

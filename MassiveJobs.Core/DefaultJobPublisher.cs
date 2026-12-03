@@ -181,7 +181,7 @@ namespace MassiveJobs.Core
                     Body = JobSerializer.Serialize(job),
                     IsPersistent = true,
                     DeliverAtUtc = isFailedQueue ? null : job.RunAtUtc,
-                    Headers = traceParent != null ? new Dictionary<string, object?> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent } : null
+                    Headers = GetHeaders(traceParent, job)
                 });
 
                 if (batch.Count >= _batchSize)
@@ -195,6 +195,16 @@ namespace MassiveJobs.Core
             {
                 await PublishBatchAsync(routingKey, batch, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        private static Dictionary<string, object?>? GetHeaders(string? traceParent, JobInfo job)
+        {
+            if (traceParent == null && job.PeriodicJobId == null) return null;
+
+            var headers = new Dictionary<string, object?>();
+            if (traceParent != null) headers[MassiveJobsDiagnostics.TraceParentHeader] = traceParent;
+            if (job.PeriodicJobId != null) headers[Worker.PeriodicJobIdHeader] = job.PeriodicJobId;
+            return headers;
         }
 
         private async Task PublishBatchAsync(string routingKey, List<RawMessage> batch, CancellationToken cancellationToken)

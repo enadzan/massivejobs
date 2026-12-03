@@ -1,5 +1,26 @@
 ﻿# Changelog
 
+## Unreleased
+
+### Added
+
+- **Periodic jobs that don't overlap.** `[PeriodicJob(..., DisableConcurrentExecution = true, TimeoutMs = ...)]` skips
+  runs while the job of an earlier run hasn't finished: succeeded, or failed and ran out of retries. The job still runs in
+  the immediate or long-running queues. A timeout is required: if the job's report that it finished is lost, it counts as
+  finished once all its attempts could have run.
+
+### Wire format
+
+Additions, which 1.0 apps ignore (`v1.1.json` holds them):
+
+- `PeriodicRunInfo.InFlightUntilUtc` in a periodic run: until when the job of an earlier run may still run.
+- The message `massivejobs.periodic.done` (body `{"Id":"..."}`) in the periodic queue, sent when such a job has finished.
+  A 1.0 app that consumes the periodic queue drops it as an unknown tag.
+- The header `massivejobs-periodic-job-id` on the job, which names the periodic job to report to.
+
+During a rolling deployment from 1.0, a periodic job that gets `DisableConcurrentExecution` is a new version: the old apps
+drop its runs, as with any change to the attribute.
+
 ## 1.0.1 (2026-12-03)
 
 ### Fixed

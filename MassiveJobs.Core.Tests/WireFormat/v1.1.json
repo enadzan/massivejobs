@@ -1,0 +1,12 @@
+[
+  {
+    "Case": "periodic-in-flight",
+    "TypeTag": "golden-void",
+    "Body": "eyJBdCI6IjIwMjYtMTItMDJUMDg6MDA6MDBaIiwiVCI6NjAwMDAsIkciOiJncm91cC1pbi1mbGlnaHQiLCJQIjp7IlJ1blRpbWVVdGMiOiIyMDI2LTEyLTAyVDA4OjAwOjAwWiIsIlZlcnNpb24iOiIwMDExMjIzM2FhYmJjY2RkIiwiSW50ZXJ2YWxTZWNvbmRzIjo2MCwiSW5GbGlnaHRVbnRpbFV0YyI6IjIwMjYtMTItMjNUMDg6MzA6MDBaIn19"
+  },
+  {
+    "Case": "periodic-done",
+    "TypeTag": "massivejobs.periodic.done",
+    "Body": "eyJJZCI6Imdyb3VwLWluLWZsaWdodCJ9"
+  }
+]

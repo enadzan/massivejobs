@@ -117,7 +117,7 @@ Core, RabbitMqBroker and the generator, and build it).
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 177/177 on net10.0 and net11.0, about 10 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 188/188 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 14/14 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
@@ -202,6 +202,9 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     UnknownJobTimeout (30 min) -> failed queue; deserialize (failure -> failed queue + ack, C3) -> IJobRunner.RunJobAsync -> AckBatcher.
     Job failed -> RescheduleJobAsync (delayed publish to its own queue) -> AckBatcher.
     Reschedule failed -> reject(requeue) that one message, restart (H1).
+    A job with header massivejobs-periodic-job-id (DisableConcurrentExecution; its retries keep it) sends
+    massivejobs.periodic.done to the periodic queue once it has finished: succeeded, or went to the failed queue (also
+    unreadable or unknown-tag). Not after a failed attempt that will be retried, nor when the shutdown interrupted it.
   AckBatcher: one `multiple` ack for the finished messages below the oldest one still running, once half a batch waits
     (or the oldest waited 100 ms, or the loop has nothing to read, or the worker stops). Finished messages behind a slow job
     are acked one by one once half a batch of them waits. Reading a message and registering it is one step, and acks are
@@ -211,8 +214,13 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     Drops runs of ids this app doesn't define, of another definition version, and at or before the last run time handled
     for the id (copies). Otherwise publishes the next run (delayed), then the job, each confirmed
     before the next (two queues: one call wouldn't be atomic; a failed job publish only leaves a dropped copy), then acks.
+    DisableConcurrentExecution: remembers per id until when the job it published may run (done message -> null; limit =
+    (MaxRetries + 1) x (timeout + 1 s) + the longest retry delays + 1 min). A run while that's in the future publishes only
+    the next run. Each run carries the time (PeriodicRunInfo.InFlightUntilUtc), which an app trusts for an id it hasn't
+    handled yet (it took over the queue).
   PeriodicSeeder (every app with workers and periodic definitions): publishes the next run of each defined periodic job at start, then every
-    PeriodicSeedInterval (1 min) when the next run time changed. Restores chains dropped during a deployment.
+    PeriodicSeedInterval (1 min) when the next run time changed. Restores chains dropped during a deployment. Its copies of
+    DisableConcurrentExecution runs are delivered 5 s after the run time, so the chain's run (with InFlightUntilUtc) comes first.
   DefaultJobRunner: the job's JobRegistration creates it (ActivatorUtilities.CreateInstance<TJob>) in the job's scope and
     calls Perform through its JobInvoker (see Jobs without reflection); sync Perform runs via Task.Run, async awaited,
     explicit TimeoutMs enforced (abandoned after timeout + 1 s, counts as failed), job disposed afterwards (IDisposable/IAsyncDisposable).
@@ -280,8 +288,9 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 1. **1.0 breaks freely; don't add compatibility work for 0.4x installs** (existing queues, queue arguments, migrations,
    rolling deploys from 0.4x). Maintainer decision 2026-12-02. Within 1.x the wire format is a contract (rolling deploys
    between 1.x versions): the message type is the job's registered tag, the JSON envelope is `A, At, R, E, T, G, P`, and
-   `PeriodicRunInfo`'s property names and order. `MassiveJobs.Core.Tests/WireFormat/v1.0.json` holds the 1.0 messages and
-   `WireFormatTests` checks they deserialize and re-serialize to identical bytes. Change the format only on purpose, then
+   `PeriodicRunInfo`'s property names and order; since 1.1 also `massivejobs.periodic.done` (`{"Id":...}`) and the header
+   `massivejobs-periodic-job-id`. `MassiveJobs.Core.Tests/WireFormat/v1.0.json` holds the 1.0 messages, `v1.1.json` 1.1's
+   additions, and `WireFormatTests` checks they deserialize and re-serialize to identical bytes. Change the format only on purpose, then
    add a fixture file (never edit one) and a changelog entry.
 2. **Public API is shipped on NuGet.** Treat every `public`/`protected` member as API. Breaking changes are allowed only
    where the plan says so, and they must be listed in the changelog. The API is listed in each library's
@@ -339,6 +348,10 @@ Details are in the plan, section "Defects found". Fixed in Phase 2/3/4: C1–C4,
   restart a run can happen twice (at-least-once); the two chains collapse at the next run. It relies on one periodic queue:
   don't shard it. Copies only collapse if every app computes the same run times: don't make
   run times depend on when an app started.
+- DisableConcurrentExecution keeps its "job still running" state in the active periodic consumer's memory, cleared by
+  the job's done message. A lost done message blocks the runs until the limit (with 25 retries about three weeks), so
+  every path where such a job finishes must send it; a job that ignores cancellation after its timeout can overlap the
+  next run.
 - During a deployment an app with the old definition drops the new version's runs and the other way round; the seeders
   (every `PeriodicSeedInterval`) restore the chain once one version is left, so up to a minute of runs can be skipped.
 - Batched acks: a finished job is acknowledged up to 100 ms (or half a batch) later. If the app dies in between, it runs again.

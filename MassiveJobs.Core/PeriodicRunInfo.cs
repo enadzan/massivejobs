@@ -26,5 +26,13 @@ namespace MassiveJobs.Core
 
         /// <summary>The schedule's time zone id. For information only.</summary>
         public string? TimeZoneId { get; set; }
+
+        /// <summary>
+        /// For a periodic job with <see cref="PeriodicJobAttribute.DisableConcurrentExecution"/>: until when the job of an
+        /// earlier run may still be running, as the app that published this run knew it. An app that hasn't handled runs of
+        /// the job yet (it just took over the periodic queue) skips the run until then. Null for other jobs, and in the
+        /// runs the apps publish at start.
+        /// </summary>
+        public DateTime? InFlightUntilUtc { get; set; }
     }
 }

@@ -264,6 +264,7 @@ namespace MassiveJobs.Core
             // As an ordinary job: as a periodic run it would start a second chain of runs.
             job.PeriodicRunInfo = null;
             job.GroupKey = null;
+            job.PeriodicJobId = null;
 
             return job;
         }
@@ -276,6 +277,7 @@ namespace MassiveJobs.Core
             headers.Remove(Worker.ErrorHeader);
             headers.Remove(Worker.OriginalQueueHeader);
             headers.Remove(Worker.UnknownSinceHeader);
+            headers.Remove(Worker.PeriodicJobIdHeader);
             return copy;
         }
     }

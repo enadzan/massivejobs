@@ -18,6 +18,13 @@ namespace MassiveJobs.Core
 
         public PeriodicRunInfo? PeriodicRunInfo { get; set; }
 
+        /// <summary>
+        /// The periodic job whose run published this job, when it has <see cref="PeriodicJobAttribute.DisableConcurrentExecution"/>:
+        /// the publisher puts it in the message's <see cref="Worker.PeriodicJobIdHeader"/>, and the worker that runs the job
+        /// reports back when it has finished (<see cref="PeriodicDone"/>).
+        /// </summary>
+        internal string? PeriodicJobId { get; set; }
+
         public JobInfo ToImmediateJob()
         {
             return new JobInfo

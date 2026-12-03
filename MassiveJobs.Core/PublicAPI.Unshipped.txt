@@ -1,1 +1,5 @@
 ﻿#nullable enable
+MassiveJobs.Core.PeriodicJobAttribute.DisableConcurrentExecution.get -> bool
+MassiveJobs.Core.PeriodicJobAttribute.DisableConcurrentExecution.set -> void
+MassiveJobs.Core.PeriodicRunInfo.InFlightUntilUtc.get -> System.DateTime?
+MassiveJobs.Core.PeriodicRunInfo.InFlightUntilUtc.set -> void
