@@ -291,6 +291,7 @@ Rewritten 2026-12-02: no 0.4x compatibility to test, RabbitMQ 4.4+ quorum queues
 
 - README rewritten for the 1.0 API: quick start with Worker Service, ASP.NET Core minimal API, and .NET Framework 4.8.1 console. Supported matrix (TFMs, RabbitMQ 4.4+).
 - `samples/`: `WorkerService`, `AspNetCore`, `NetFramework481` (SDK-style project), and a `docker-compose.yml` for RabbitMQ.
+  Not done: the stale `Examples/` was deleted on 2026-12-03 without a replacement in this repo.
 - `CHANGELOG.md` and `docs/MIGRATING-0.4x-to-1.0.md` (API changes, RabbitMQ 4.4, job registration, periodic jobs in code; 0.4x and 1.0 don't share queues: drain the old ones first).
 - Release workflow: tag → pack → push to NuGet with trusted publishing or an API key secret (needs the NuGet ownership decision D4).
 

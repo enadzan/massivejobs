@@ -10,8 +10,6 @@ updates:
       test-stack:
         patterns: ["MSTest.*", "Microsoft.NET.Test.Sdk", "coverlet.*"]
     ignore:
-      # The stale Examples/ solution is replaced in Phase 6.
-      - dependency-name: "MassiveJobs.*"
       # Pinned per target framework (Directory.Packages.props): 10.0.x for netstandard2.0 and net10.0, 11.0.x for
       # net11.0. Dependabot can't update that split; a major bump would move .NET 10 apps onto .NET 11 packages.
       - dependency-name: "Microsoft.Extensions.*"
