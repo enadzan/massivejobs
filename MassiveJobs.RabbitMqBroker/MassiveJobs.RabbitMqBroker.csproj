@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
-    <Description>Open source library for publishing scheduled and "out-of-band" jobs using RabbitMQ message broker. Published jobs can be performed by multiple workers distributed across multiple machines.</Description>
+    <Description>Distributed background jobs for .NET on RabbitMQ 4.4+, kept out of your database: immediate, scheduled, periodic and retried jobs, run by workers on any number of machines.</Description>
   </PropertyGroup>
 
   <ItemGroup>

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
-    <Description>Core functionality for simple background processing for .NET. This package only contains in-memory implementation of the message broker which only works within one process. For distributed job publishing use MassiveJobs.RabbitMqBroker.</Description>
+    <Description>The core of MassiveJobs, distributed background jobs for .NET: jobs, publishing, workers, retries, scheduled and periodic jobs. Its in-memory broker works within one process; MassiveJobs.RabbitMqBroker adds RabbitMQ.</Description>
   </PropertyGroup>
 
   <ItemGroup>
