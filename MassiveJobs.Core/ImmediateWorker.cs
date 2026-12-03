@@ -114,13 +114,20 @@ namespace MassiveJobs.Core
             Task? scopeInUseUntil = null;
             try
             {
+                // The job of a periodic job with DisableConcurrentExecution: it reports back once it has finished, and
+                // its retries carry the id on.
+                var periodicJobId = message.GetHeaderString(PeriodicJobIdHeader);
+
                 if (!TryDeserializeJob(message, scope, out var job, out var error))
                 {
                     await MoveToFailedQueueAsync(receiver, message, error, jobsToken).ConfigureAwait(false);
                     batcher.Settled(message.DeliveryTag);
                     MassiveJobsDiagnostics.RecordUnreadable(QueueName);
+                    if (periodicJobId != null) await ReportPeriodicDoneAsync(periodicJobId).ConfigureAwait(false);
                     return;
                 }
+
+                job.PeriodicJobId = periodicJobId;
 
                 var startedAt = TimeProvider.GetTimestamp();
                 var outcome = MassiveJobsDiagnostics.Completed;
@@ -188,12 +195,36 @@ namespace MassiveJobs.Core
                     }
                 }
 
+                // Finished: it succeeded, or it failed and went to the failed queue. Not while it waits for a retry.
+                if (periodicJobId != null && outcome != MassiveJobsDiagnostics.Retried)
+                {
+                    await ReportPeriodicDoneAsync(periodicJobId).ConfigureAwait(false);
+                }
+
                 await batcher.FinishedAsync(message.DeliveryTag, CancellationToken.None).ConfigureAwait(false);
             }
             finally
             {
                 if (scopeInUseUntil == null) scope.Dispose();
                 else DisposeAfter(scope, scopeInUseUntil);
+            }
+        }
+
+        /// <summary>
+        /// Tells the periodic worker that the job of a periodic job with DisableConcurrentExecution has finished, so its
+        /// next run publishes it again. If that fails, the job still counts as finished (the message is acknowledged): the
+        /// periodic worker skips its runs until the time it allowed for all of the job's attempts is over.
+        /// </summary>
+        private async Task ReportPeriodicDoneAsync(string periodicJobId)
+        {
+            try
+            {
+                await MessagePublisher.PublishAsync(Options.Names.Periodic, new[] { PeriodicDone.Create(periodicJobId) }, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Log.PeriodicDoneFailed(Logger, ex, periodicJobId);
             }
         }
 
@@ -222,6 +253,9 @@ namespace MassiveJobs.Core
                     $"Job tag '{tag}' isn't registered (unknown for {unknownFor})", jobsToken).ConfigureAwait(false);
                 batcher.Settled(message.DeliveryTag);
                 MassiveJobsDiagnostics.RecordUnknownTag(QueueName, tag, MassiveJobsDiagnostics.Failed);
+
+                var periodicJobId = message.GetHeaderString(PeriodicJobIdHeader);
+                if (periodicJobId != null) await ReportPeriodicDoneAsync(periodicJobId).ConfigureAwait(false);
                 return;
             }
 

@@ -34,6 +34,7 @@ namespace MassiveJobs.Core.Serialization
         private static readonly JsonEncodedText IntervalSecondsName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.IntervalSeconds));
         private static readonly JsonEncodedText CronExpressionName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.CronExpression));
         private static readonly JsonEncodedText TimeZoneIdName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.TimeZoneId));
+        private static readonly JsonEncodedText InFlightUntilUtcName = JsonEncodedText.Encode(nameof(PeriodicRunInfo.InFlightUntilUtc));
 
         private const int MaxKeptBufferSize = 64 * 1024;
 
@@ -104,6 +105,7 @@ namespace MassiveJobs.Core.Serialization
                 writer.WriteNumber(IntervalSecondsName, run.IntervalSeconds);
                 if (run.CronExpression != null) writer.WriteString(CronExpressionName, run.CronExpression);
                 if (run.TimeZoneId != null) writer.WriteString(TimeZoneIdName, run.TimeZoneId);
+                if (run.InFlightUntilUtc.HasValue) writer.WriteString(InFlightUntilUtcName, run.InFlightUntilUtc.Value);
                 writer.WriteEndObject();
             }
 
@@ -214,6 +216,9 @@ namespace MassiveJobs.Core.Serialization
                         break;
                     case nameof(PeriodicRunInfo.TimeZoneId):
                         run.TimeZoneId = reader.GetString();
+                        break;
+                    case nameof(PeriodicRunInfo.InFlightUntilUtc):
+                        run.InFlightUntilUtc = reader.TokenType == JsonTokenType.Null ? (DateTime?)null : reader.GetDateTime();
                         break;
                     default:
                         reader.Skip();

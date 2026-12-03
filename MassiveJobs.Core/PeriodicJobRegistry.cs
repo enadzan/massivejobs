@@ -35,8 +35,9 @@ namespace MassiveJobs.Core
         public bool TryGet(string id, [NotNullWhen(true)] out Entry? entry) => _entries.TryGetValue(id, out entry);
 
         /// <summary>
-        /// A hash of everything that makes the definition: the job's tag, its arguments as serialized, the schedule and the timeout.
-        /// The same on every app with the same definition.
+        /// A hash of everything that makes the definition: the job's tag, its arguments as serialized, the schedule, the timeout,
+        /// and <see cref="PeriodicJobDefinition.DisableConcurrentExecution"/> (only when it's set: the versions of 1.0's
+        /// definitions stay the same). The same on every app with the same definition.
         /// </summary>
         private static string ComputeVersion(PeriodicJobDefinition definition, IJobSerializer serializer, JobRegistry jobs)
         {
@@ -50,6 +51,7 @@ namespace MassiveJobs.Core
 
             var body = serializer.Serialize(template);
             var text = jobs.GetRegistration(template).Tag + "\n" + definition.Schedule + "\n";
+            if (definition.DisableConcurrentExecution) text += "no concurrent execution\n";
 
             using (var sha = SHA256.Create())
             {
@@ -73,7 +75,8 @@ namespace MassiveJobs.Core
             /// <summary>
             /// The run at <paramref name="runTimeUtc"/>, as the message that waits in the periodic queue until then.
             /// </summary>
-            public JobInfo CreateRunMessage(DateTime runTimeUtc)
+            /// <param name="inFlightUntilUtc">See <see cref="PeriodicRunInfo.InFlightUntilUtc"/>.</param>
+            public JobInfo CreateRunMessage(DateTime runTimeUtc, DateTime? inFlightUntilUtc = null)
             {
                 var schedule = Definition.Schedule;
 
@@ -91,7 +94,8 @@ namespace MassiveJobs.Core
                         Version = Version,
                         IntervalSeconds = schedule.IntervalSeconds,
                         CronExpression = schedule.CronExpression,
-                        TimeZoneId = schedule.TimeZoneId
+                        TimeZoneId = schedule.TimeZoneId,
+                        InFlightUntilUtc = inFlightUntilUtc
                     }
                 };
             }
@@ -106,7 +110,8 @@ namespace MassiveJobs.Core
                     JobType = Definition.JobType,
                     ArgsType = Definition.ArgsType,
                     Args = Definition.Args,
-                    TimeoutMs = Definition.TimeoutMs
+                    TimeoutMs = Definition.TimeoutMs,
+                    PeriodicJobId = Definition.DisableConcurrentExecution ? Definition.Id : null
                 };
             }
         }

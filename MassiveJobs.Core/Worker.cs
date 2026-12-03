@@ -28,6 +28,12 @@ namespace MassiveJobs.Core
         /// </summary>
         public const string UnknownSinceHeader = "massivejobs-unknown-since";
 
+        /// <summary>
+        /// On the job of a periodic job with <see cref="PeriodicJobAttribute.DisableConcurrentExecution"/>: the periodic job's
+        /// id, to report back with when the job has finished (<see cref="PeriodicDone"/>).
+        /// </summary>
+        public const string PeriodicJobIdHeader = "massivejobs-periodic-job-id";
+
         private static readonly TimeSpan[] RestartDelays =
         {
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5),

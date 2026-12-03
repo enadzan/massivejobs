@@ -55,5 +55,16 @@ namespace MassiveJobs.Core
 
         /// <summary>The job's timeout in milliseconds; 0 (the default) for none.</summary>
         public int TimeoutMs { get; set; }
+
+        /// <summary>
+        /// Skips runs while the job of an earlier run hasn't finished, instead of running them at the same time. The job has
+        /// finished when it succeeded, or failed and ran out of retries: runs are skipped while it waits for a retry too.
+        /// <para>
+        /// Needs a <see cref="TimeoutMs"/>. In case the job's report that it finished is lost, it counts as finished once all
+        /// its attempts could have run: each one's timeout, plus the delays between the retries. The job should stop when its
+        /// timeout cancels it: a job that runs on after it was abandoned can overlap the next run.
+        /// </para>
+        /// </summary>
+        public bool DisableConcurrentExecution { get; set; }
     }
 }

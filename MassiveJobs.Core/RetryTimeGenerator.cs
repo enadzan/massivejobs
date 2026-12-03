@@ -19,5 +19,22 @@ namespace MassiveJobs.Core
 
             return fromUtc.AddSeconds(seconds);
         }
+
+        /// <summary>
+        /// The longest a job waits between its attempts in all, with <paramref name="maxRetries"/> retries: the sum of the
+        /// longest delays <see cref="GetNextRetryTime"/> gives. At most ten years.
+        /// </summary>
+        internal static TimeSpan GetMaxRetryWait(int maxRetries)
+        {
+            const double maxSeconds = 10 * 365 * 24 * 3600.0;
+
+            var seconds = 0.0;
+            for (var retryCount = 0; retryCount < maxRetries && seconds < maxSeconds; retryCount++)
+            {
+                seconds += Math.Pow(retryCount, 4) + 15 + 29 * (retryCount + 1);
+            }
+
+            return TimeSpan.FromSeconds(Math.Min(seconds, maxSeconds));
+        }
     }
 }

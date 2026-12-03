@@ -53,6 +53,7 @@ namespace MassiveJobs.Core
         public const string Copy = "copy";
         public const string Undefined = "undefined";
         public const string OtherVersion = "other_version";
+        public const string Skipped = "skipped";
 
         private const string QueueTag = "massivejobs.queue";
         private const string JobTagTag = "massivejobs.job.tag";

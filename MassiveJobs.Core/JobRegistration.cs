@@ -215,7 +215,7 @@ namespace MassiveJobs.Core
             }
 
             return new PeriodicJobDefinition(attribute.Id, jobType, argsType, attribute.Config, schedule,
-                attribute.TimeoutMs > 0 ? attribute.TimeoutMs : (int?)null);
+                attribute.TimeoutMs > 0 ? attribute.TimeoutMs : (int?)null, disableConcurrentExecution: attribute.DisableConcurrentExecution);
         }
 
         public override string ToString() => $"{Tag} ({JobType})";

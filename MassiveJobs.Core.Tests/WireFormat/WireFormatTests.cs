@@ -12,9 +12,10 @@ namespace MassiveJobs.Core.Tests.WireFormat
 {
     /// <summary>
     /// The wire format (AGENTS.md rule 1). <c>v1.0.json</c> holds the messages the 1.0 code wrote for the cases below:
-    /// the job tag (the message's type) and the body. The current code must read them as these cases and write the same
-    /// bytes. A failure means the format changed: if that was on purpose, add a fixture file for the new format (don't
-    /// edit an existing one), and say so in the changelog.
+    /// the job tag (the message's type) and the body; <c>v1.1.json</c> the ones 1.1 added (a periodic run with
+    /// <see cref="PeriodicRunInfo.InFlightUntilUtc"/>, and the message that reports a periodic job's job finished). The
+    /// current code must read them as these cases and write the same bytes. A failure means the format changed: if that
+    /// was on purpose, add a fixture file for the new format (don't edit an existing one), and say so in the changelog.
     /// </summary>
     [TestClass]
     public class WireFormatTests
@@ -59,6 +60,14 @@ namespace MassiveJobs.Core.Tests.WireFormat
                         Version = "0123456789abcdef",
                         IntervalSeconds = 30
                     });
+                case "periodic-in-flight":
+                    return JobInfo.For<GoldenVoidJob, VoidArgs>(null, RunAt, "group-in-flight", 60000, new PeriodicRunInfo
+                    {
+                        RunTimeUtc = RunAt,
+                        Version = "00112233aabbccdd",
+                        IntervalSeconds = 60,
+                        InFlightUntilUtc = new DateTime(2026, 12, 23, 8, 30, 0, DateTimeKind.Utc)
+                    });
                 case "periodic-cron":
                     return JobInfo.For<GoldenVoidJob, VoidArgs>(null, RunAt, "group-cron", 60000, new PeriodicRunInfo
                     {
@@ -72,20 +81,48 @@ namespace MassiveJobs.Core.Tests.WireFormat
             }
         }
 
-        public static IEnumerable<object[]> Messages()
+        /// <summary>The jobs and periodic runs of every fixture file.</summary>
+        public static IEnumerable<object[]> Messages() => AllMessages().Where(m => (string)m[1] != PeriodicDone.TypeTag).ToList();
+
+        private static List<object[]> AllMessages()
         {
-            var path = Path.Combine(AppContext.BaseDirectory, "WireFormat", "v1.0.json");
-            using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
+            var messages = new List<object[]>();
+
+            foreach (var path in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "WireFormat"), "v*.json").OrderBy(p => p, StringComparer.Ordinal))
             {
-                return doc.RootElement.EnumerateArray()
-                    .Select(e => new object[]
-                    {
-                        e.GetProperty("Case").GetString(),
-                        e.GetProperty("TypeTag").GetString(),
-                        e.GetProperty("Body").GetString()
-                    })
-                    .ToList();
+                using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
+                {
+                    messages.AddRange(doc.RootElement.EnumerateArray()
+                        .Select(e => new object[]
+                        {
+                            e.GetProperty("Case").GetString(),
+                            e.GetProperty("TypeTag").GetString(),
+                            e.GetProperty("Body").GetString()
+                        }));
+                }
             }
+
+            return messages;
+        }
+
+        [TestMethod]
+        public void Periodic_done_message_is_read_and_written_as_in_the_fixture()
+        {
+            var done = AllMessages().Single(m => (string)m[1] == PeriodicDone.TypeTag);
+            var body = Convert.FromBase64String((string)done[2]);
+
+            Assert.AreEqual("group-in-flight", PeriodicDone.ReadId(body));
+
+            var message = PeriodicDone.Create("group-in-flight");
+            Assert.AreEqual(PeriodicDone.TypeTag, message.TypeTag);
+            Assert.AreEqual((string)done[2], Convert.ToBase64String(message.Body));
+        }
+
+        [TestMethod]
+        public void Every_fixture_file_is_read()
+        {
+            CollectionAssert.IsSubsetOf(new[] { "immediate", "periodic-cron", "periodic-in-flight", "periodic-done" },
+                AllMessages().Select(m => (string)m[0]).ToList());
         }
 
         [TestMethod]
@@ -119,6 +156,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
                 Assert.AreEqual(expected.PeriodicRunInfo.IntervalSeconds, job.PeriodicRunInfo.IntervalSeconds);
                 Assert.AreEqual(expected.PeriodicRunInfo.CronExpression, job.PeriodicRunInfo.CronExpression);
                 Assert.AreEqual(expected.PeriodicRunInfo.TimeZoneId, job.PeriodicRunInfo.TimeZoneId);
+                Assert.AreEqual(expected.PeriodicRunInfo.InFlightUntilUtc, job.PeriodicRunInfo.InFlightUntilUtc);
             }
         }
 
@@ -153,7 +191,7 @@ namespace MassiveJobs.Core.Tests.WireFormat
         }
 
         internal static readonly string[] CaseNames =
-            { "immediate", "scheduled-with-timeout", "retry", "void-args", "periodic-interval", "periodic-cron" };
+            { "immediate", "scheduled-with-timeout", "retry", "void-args", "periodic-interval", "periodic-cron", "periodic-in-flight" };
 
         internal static IEnumerable<(string Case, string TypeTag, string Body)> Generate()
         {

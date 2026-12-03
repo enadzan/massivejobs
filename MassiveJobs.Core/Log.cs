@@ -111,5 +111,11 @@ namespace MassiveJobs.Core
 
         [LoggerMessage(EventId = 34, Level = LogLevel.Error, Message = "Failed disposing {Type}")]
         public static partial void DisposeFailed(ILogger logger, Exception exception, Type type);
+
+        [LoggerMessage(EventId = 35, Level = LogLevel.Information, Message = "Skipping the {RunTime} run of periodic job {PeriodicJobId}: the job of an earlier run may run until {InFlightUntil}")]
+        public static partial void PeriodicRunSkipped(ILogger logger, DateTime runTime, string periodicJobId, DateTime inFlightUntil);
+
+        [LoggerMessage(EventId = 36, Level = LogLevel.Warning, Message = "Failed reporting that the job of periodic job {PeriodicJobId} finished; its next runs are skipped until the time allowed for all its attempts is over")]
+        public static partial void PeriodicDoneFailed(ILogger logger, Exception exception, string periodicJobId);
     }
 }
