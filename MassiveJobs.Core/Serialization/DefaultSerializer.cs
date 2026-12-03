@@ -45,6 +45,9 @@ namespace MassiveJobs.Core.Serialization
 
         private const int MaxKeptBufferSize = 64 * 1024;
 
+        // No MassiveJobs version writes a longer delay (JobInfo.ContinueWith refuses it).
+        private static readonly long MaxContinuationDelayMs = (long)JobInfo.MaxContinuationDelay.TotalMilliseconds;
+
         [ThreadStatic]
         private static WriteBuffer? _threadBuffer;
 
@@ -288,6 +291,7 @@ namespace MassiveJobs.Core.Serialization
                             break;
                         case "D":
                             var delayMs = reader.TokenType == JsonTokenType.Null ? 0 : reader.GetInt64();
+                            if (delayMs < 0 || delayMs > MaxContinuationDelayMs) throw new JsonException($"A continuation's delay is out of range ({delayMs} ms)");
                             continuation.Delay = delayMs > 0 ? TimeSpan.FromMilliseconds(delayMs) : (TimeSpan?)null;
                             break;
                         case "B":

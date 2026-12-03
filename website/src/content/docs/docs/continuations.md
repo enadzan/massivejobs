@@ -67,7 +67,8 @@ import.ContinueWith(JobInfo.For<AlertOps, int>(fileId), JobContinuation.OnFailur
   too.
 - **In a chain, each delay counts from its own job.** In import → (1 hour) → report → (10 minutes) → mail, the mail goes
   out 10 minutes after the report has finished.
-- The broker holds the continuation until then, like a scheduled job. A delay is at most ten years; zero runs it at once.
+- The broker holds the continuation until then, like a scheduled job. A delay is in whole milliseconds (rounded), at most
+  ten years; zero runs it at once.
 
 ## How it works
 
@@ -83,6 +84,8 @@ worker.
 - **The continuation is published as it was written,** from the tag and the JSON the job's message carries. A job never
   fails because its app doesn't know one of its continuations.
 - **At least once.** If publishing the continuations fails, the job goes back to its queue and runs again.
+- **A continuation that can't be read** (a corrupt message) goes to the failed queue as it is, with the reason; its job is
+  done.
 - **A job requeued from the failed queue** (`IFailedJobs.RequeueAsync`) starts over without its continuations: they ran,
   or were skipped, when it failed.
 - **Retries per job** apply to continuations like to any job (see [Retries of one job](../failures-and-retries/#retries-of-one-job)).

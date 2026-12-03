@@ -117,7 +117,7 @@ Core, RabbitMqBroker and the generator, and build it).
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 220/220 on net10.0 and net11.0, about 10 s per TFM.
+Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 224/224 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 14/14 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
@@ -213,7 +213,9 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     know; the shared queues still need every app to register it, unknown-tag rules apply). A skipped one counts as failed for
     its own (decided at once, recursively). Unreadable and unknown-tag jobs: C is read without the args types
     (DefaultSerializer.ReadEnvelope), OnFailure/OnFinish published before the move to the failed queue. Publish failed ->
-    reject(requeue), restart (H1): the job runs again. Failed-queue requeue drops C (StartOver, RemoveContinuations).
+    reject(requeue), restart (H1): the job runs again. A continuation whose envelope can't be read (bad data, not a broker
+    failure) goes to the failed queue as it is, with massivejobs-error; the job is done. A delay D out of range makes the
+    envelope unreadable (JsonException), never an exception that escapes the worker. Failed-queue requeue drops C (StartOver, RemoveContinuations).
   AckBatcher: one `multiple` ack for the finished messages below the oldest one still running, once half a batch waits
     (or the oldest waited 100 ms, or the loop has nothing to read, or the worker stops). Finished messages behind a slow job
     are acked one by one once half a batch of them waits. Reading a message and registering it is one step, and acks are

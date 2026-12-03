@@ -346,6 +346,57 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public void A_continuation_delay_out_of_range_makes_the_message_unreadable_without_stalling_the_worker()
+        {
+            BuildApp();
+
+            // Past what TimeSpan holds: written by no MassiveJobs version, so a corrupt message.
+            var body = "{\"A\":\"job\",\"C\":[{\"W\":0,\"J\":\"x\",\"D\":99999999999999999,\"B\":{}}]}";
+            Messages.EnqueueMessage(ImmediateQueue, new RawMessage { TypeTag = TagOf<RecordJob>(), Body = Encoding.UTF8.GetBytes(body), IsPersistent = true }, 0);
+
+            WaitFor(() => Messages.GetCount(FailedQueue) == 1 && IsSettled(), 2000);
+            Assert.AreEqual(1, Messages.GetCount(FailedQueue), "unreadable: the failed queue");
+            Assert.AreEqual(0, _journal.Count);
+
+            // The worker goes on.
+            Publisher.Publish(Record("next"));
+            WaitFor(() => _journal.Count == 1, 2000);
+            CollectionAssert.AreEqual(new[] { "next" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        [DataRow("{\"T\":\"abc\"}", DisplayName = "a timeout that isn't a number")]
+        [DataRow("{\"C\":[{\"W\":0,\"J\":\"x\",\"D\":99999999999999999,\"B\":{}}]}", DisplayName = "a nested delay out of range")]
+        public async Task An_unreadable_continuation_goes_to_the_failed_queue_and_its_job_is_done(string continuationBody)
+        {
+            BuildApp();
+
+            var body = "{\"A\":\"job\",\"C\":[{\"W\":0,\"J\":\"" + TagOf<RecordJob>() + "\",\"B\":" + continuationBody + "}]}";
+            Messages.EnqueueMessage(ImmediateQueue, new RawMessage { TypeTag = TagOf<RecordJob>(), Body = Encoding.UTF8.GetBytes(body), IsPersistent = true }, 0);
+
+            WaitFor(() => _journal.Count == 1 && Messages.GetCount(FailedQueue) == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "job" }, _journal.ToArray(), "the job ran once");
+            Assert.AreEqual(0, Messages.GetCount(ImmediateQueue), "acknowledged, not back in the queue");
+
+            var failed = (await Services.GetRequiredService<IFailedJobs>().PeekAsync()).Single();
+            Assert.AreEqual(TagOf<RecordJob>(), failed.JobTag);
+            StringAssert.Contains(failed.Error, "continuation");
+            CollectionAssert.AreEqual(Encoding.UTF8.GetBytes(continuationBody), failed.Body, "the continuation, as it was");
+        }
+
+        [TestMethod]
+        public void A_delay_is_rounded_to_whole_milliseconds()
+        {
+            var job = Record("job");
+
+            job.ContinueWith(Record("half-ms"), delay: TimeSpan.FromTicks(5000));
+            job.ContinueWith(Record("1.9-ms"), delay: TimeSpan.FromTicks(19000));
+
+            Assert.IsNull(job.Continuations[0].Delay, "0.5 ms rounds to none: no \"D\":0 on the wire");
+            Assert.AreEqual(TimeSpan.FromMilliseconds(2), job.Continuations[1].Delay);
+        }
+
+        [TestMethod]
         public void Invalid_continuations_are_refused_when_publishing()
         {
             BuildApp();

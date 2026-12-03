@@ -120,5 +120,8 @@ namespace MassiveJobs.Core
 
         [LoggerMessage(EventId = 37, Level = LogLevel.Information, Message = "Skipping continuation {ContinuationTag} of job {JobTag}: it runs {When}, and the job {Outcome}")]
         public static partial void ContinuationSkipped(ILogger logger, string? continuationTag, string? jobTag, JobContinuation when, string outcome);
+
+        [LoggerMessage(EventId = 38, Level = LogLevel.Warning, Message = "Continuation {ContinuationTag} of job {JobTag} can't be read; moving it to {FailedQueue}: {Error}")]
+        public static partial void ContinuationUnreadable(ILogger logger, string? continuationTag, string? jobTag, string failedQueue, string error);
     }
 }

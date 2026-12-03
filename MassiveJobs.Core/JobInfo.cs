@@ -48,8 +48,8 @@ namespace MassiveJobs.Core
         /// </summary>
         /// <param name="continuation">The job to publish.</param>
         /// <param name="when">On which outcome of this job.</param>
-        /// <param name="delay">How long after this job has finished the continuation runs; null or zero: at once. At most
-        /// ten years.</param>
+        /// <param name="delay">How long after this job has finished the continuation runs, in whole milliseconds (rounded);
+        /// null or zero: at once. At most ten years.</param>
         public JobInfo ContinueWith(JobInfo continuation, JobContinuation when = JobContinuation.OnSuccess, TimeSpan? delay = null)
         {
             if (continuation == null) throw new ArgumentNullException(nameof(continuation));
@@ -60,7 +60,14 @@ namespace MassiveJobs.Core
                 throw new ArgumentOutOfRangeException(nameof(delay), delay, "A continuation's delay must be from zero to ten years");
             }
 
-            var entry = new JobContinuationEntry { When = when, Delay = delay > TimeSpan.Zero ? delay : null, Job = continuation };
+            // The wire format has whole milliseconds: 0.5 ms is none, as it would be once read from the message.
+            var delayMs = delay.HasValue ? (long)Math.Round(delay.Value.TotalMilliseconds) : 0;
+            var entry = new JobContinuationEntry
+            {
+                When = when,
+                Delay = delayMs > 0 ? TimeSpan.FromTicks(delayMs * TimeSpan.TicksPerMillisecond) : (TimeSpan?)null,
+                Job = continuation
+            };
             (Continuations ??= new List<JobContinuationEntry>()).Add(entry);
             return continuation;
         }
