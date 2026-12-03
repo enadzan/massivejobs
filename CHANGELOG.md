@@ -5,6 +5,9 @@
 ### Fixed
 
 - **The packages had no README on nuget.org.** Both packages include it now.
+- **A periodic job could run twice when publishing its next run failed.** A run published the job and the next run
+  together, to two queues. When only the next run failed, the job was already out, and the redelivered run published
+  it again. The next run is published first now, and the job once the broker has confirmed it.
 
 ## 1.0.0 (2026-12-02)
 

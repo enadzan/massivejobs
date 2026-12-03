@@ -53,7 +53,7 @@ In a time zone with daylight saving time, the expression matches the zone's loca
 ## How it runs
 
 Each run is a message in the **periodic queue**, delivered by RabbitMQ at the run's time. The app consuming the queue
-publishes the job (an ordinary job, retried if it fails) and the next run, then acknowledges the run. Between runs no app
+publishes the next run, then the job (an ordinary job, retried if it fails), then acknowledges the run. Between runs no app
 holds anything.
 
 - **One consumer at a time.** The periodic queue has a single active consumer: of the apps that define periodic jobs,
