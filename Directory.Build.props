@@ -53,6 +53,8 @@
     <RepositoryUrl>https://github.com/enadzan/massivejobs</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageIcon>icon.png</PackageIcon>
+    <!-- The README, shown on nuget.org: markdown only (no HTML) and absolute links, which work there and on GitHub -->
+    <PackageReadmeFile>README.md</PackageReadmeFile>
 
     <!-- SourceLink is built into the .NET 8+ SDK for GitHub repositories -->
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
@@ -80,6 +82,7 @@
 
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
     <None Include="$(MSBuildThisFileDirectory)icon.png" Pack="true" PackagePath="" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="" Visible="false" />
   </ItemGroup>
 
 </Project>

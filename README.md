@@ -1,11 +1,9 @@
-<p align="center"><img src="icon.png" width="72" height="72" alt=""></p>
+# MassiveJobs
 
-<h1 align="center">MassiveJobs</h1>
-
-<p align="center">Distributed background jobs for .NET, on RabbitMQ.<br>
-<a href="https://massivejobs.net/docs/getting-started/">Docs</a> ·
-<a href="https://massivejobs.net/docs/upgrading/">Upgrading from 0.45</a> ·
-<a href="CHANGELOG.md">Changelog</a></p>
+Distributed background jobs for .NET, on RabbitMQ.
+[Docs](https://massivejobs.net/docs/getting-started/) ·
+[Upgrading from 0.45](https://massivejobs.net/docs/upgrading/) ·
+[Changelog](https://github.com/enadzan/massivejobs/blob/master/CHANGELOG.md)
 
 MassiveJobs publishes jobs to RabbitMQ and runs them in workers inside your own apps, on as many machines as you like.
 Scheduled jobs, retries and periodic runs wait in the broker, not in your processes.
@@ -37,14 +35,14 @@ await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id, TimeSpan.FromHo
 
 **1.0.0 is on NuGet.** It's a breaking release from 0.45.1 (2021): it needs **RabbitMQ 4.4+**, declares new (quorum)
 queues, and registers jobs in code; the 0.4x README is in the git history. Within 1.x, semantic versioning: the message
-format is a contract, so apps of different 1.x versions share queues during a rolling deployment. See [CHANGELOG.md](CHANGELOG.md) and [Upgrading from 0.45](https://massivejobs.net/docs/upgrading/).
+format is a contract, so apps of different 1.x versions share queues during a rolling deployment. See [CHANGELOG.md](https://github.com/enadzan/massivejobs/blob/master/CHANGELOG.md) and [Upgrading from 0.45](https://massivejobs.net/docs/upgrading/).
 
 | | |
 |---|---|
 | Packages | `MassiveJobs.Core`, `MassiveJobs.RabbitMqBroker` |
 | Runtimes | .NET 10 and 11, and `netstandard2.0` (.NET 8 and 9, .NET Framework 4.6.2+) |
 | Broker | RabbitMQ 4.4 or later |
-| License | [MIT](LICENSE); the cron parser is modeled on the Spring Framework's ([Apache 2.0](LICENSE-APACHE-2.0.txt)) |
+| License | [MIT](https://github.com/enadzan/massivejobs/blob/master/LICENSE); the cron parser is modeled on the Spring Framework's ([Apache 2.0](https://github.com/enadzan/massivejobs/blob/master/LICENSE-APACHE-2.0.txt)) |
 
 ## Building
 
@@ -53,5 +51,5 @@ dotnet build MassiveJobs.slnx
 dotnet test MassiveJobs.Core.Tests
 ```
 
-[AGENTS.md](AGENTS.md) has the full build, the RabbitMQ integration tests, the benchmark and the architecture.
-The website is in [`website/`](website/README.md).
+[AGENTS.md](https://github.com/enadzan/massivejobs/blob/master/AGENTS.md) has the full build, the RabbitMQ integration tests, the benchmark and the architecture.
+The website is in [`website/`](https://github.com/enadzan/massivejobs/blob/master/website/README.md).
