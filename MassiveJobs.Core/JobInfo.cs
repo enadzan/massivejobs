@@ -32,22 +32,36 @@ namespace MassiveJobs.Core
         /// </summary>
         internal List<JobContinuationEntry>? Continuations { get; set; }
 
+        /// <summary>The longest <c>delay</c> of a continuation (<see cref="ContinueWith"/>): ten years.</summary>
+        internal static readonly TimeSpan MaxContinuationDelay = TimeSpan.FromDays(3650);
+
         /// <summary>
         /// Adds a job that's published when this one has finished: by default when it succeeded, see
         /// <see cref="JobContinuation"/>. Returns <paramref name="continuation"/>, so that a chain reads in order:
         /// <c>import.ContinueWith(rebuild).ContinueWith(mail)</c>.
         /// <para>
         /// The continuation travels in this job's message, so add it before publishing this job. It runs as an ordinary job,
-        /// now, in the immediate or long-running queues (by its timeout): it can't have a run time. A continuation that's
-        /// skipped (its condition isn't met) counts as failed for its own continuations.
+        /// in the immediate or long-running queues (by its timeout): at once, or <paramref name="delay"/> after this job has
+        /// finished. It can't have a run time of its own. A continuation that's skipped (its condition isn't met) counts as
+        /// failed for its own continuations.
         /// </para>
         /// </summary>
-        public JobInfo ContinueWith(JobInfo continuation, JobContinuation when = JobContinuation.OnSuccess)
+        /// <param name="continuation">The job to publish.</param>
+        /// <param name="when">On which outcome of this job.</param>
+        /// <param name="delay">How long after this job has finished the continuation runs; null or zero: at once. At most
+        /// ten years.</param>
+        public JobInfo ContinueWith(JobInfo continuation, JobContinuation when = JobContinuation.OnSuccess, TimeSpan? delay = null)
         {
             if (continuation == null) throw new ArgumentNullException(nameof(continuation));
             if (ReferenceEquals(continuation, this)) throw new ArgumentException("A job can't continue itself", nameof(continuation));
 
-            (Continuations ??= new List<JobContinuationEntry>()).Add(new JobContinuationEntry { When = when, Job = continuation });
+            if (delay < TimeSpan.Zero || delay > MaxContinuationDelay)
+            {
+                throw new ArgumentOutOfRangeException(nameof(delay), delay, "A continuation's delay must be from zero to ten years");
+            }
+
+            var entry = new JobContinuationEntry { When = when, Delay = delay > TimeSpan.Zero ? delay : null, Job = continuation };
+            (Continuations ??= new List<JobContinuationEntry>()).Add(entry);
             return continuation;
         }
 

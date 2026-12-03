@@ -11,5 +11,5 @@ MassiveJobs.Core.JobContinuation
 MassiveJobs.Core.JobContinuation.OnFailure = 1 -> MassiveJobs.Core.JobContinuation
 MassiveJobs.Core.JobContinuation.OnFinish = 2 -> MassiveJobs.Core.JobContinuation
 MassiveJobs.Core.JobContinuation.OnSuccess = 0 -> MassiveJobs.Core.JobContinuation
-MassiveJobs.Core.JobInfo.ContinueWith(MassiveJobs.Core.JobInfo! continuation, MassiveJobs.Core.JobContinuation when = MassiveJobs.Core.JobContinuation.OnSuccess) -> MassiveJobs.Core.JobInfo!
+MassiveJobs.Core.JobInfo.ContinueWith(MassiveJobs.Core.JobInfo! continuation, MassiveJobs.Core.JobContinuation when = MassiveJobs.Core.JobContinuation.OnSuccess, System.TimeSpan? delay = null) -> MassiveJobs.Core.JobInfo!
 static MassiveJobs.Core.JobInfo.For<TJob>() -> MassiveJobs.Core.JobInfo!

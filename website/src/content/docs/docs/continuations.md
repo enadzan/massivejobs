@@ -52,6 +52,23 @@ import.ContinueWith(JobInfo.For<CleanUpUpload, int>(fileId), JobContinuation.OnF
   skipped continuation counts as failed, so in a chain of `OnSuccess` continuations a failure skips the rest of the chain,
   and an `OnFailure` continuation further down still runs.
 
+## Delays
+
+A continuation can wait after its job has finished:
+
+```csharp
+var import = JobInfo.For<ImportFile, int>(fileId);
+
+import.ContinueWith(JobInfo.For<SendReport>(), delay: TimeSpan.FromHours(1));                         // an hour after the import
+import.ContinueWith(JobInfo.For<AlertOps, int>(fileId), JobContinuation.OnFailure, TimeSpan.FromMinutes(5)); // 5 minutes after it failed
+```
+
+- **The delay counts from the job's finish**, not from its publish: a job that waits for retries delays its continuations
+  too.
+- **In a chain, each delay counts from its own job.** In import → (1 hour) → report → (10 minutes) → mail, the mail goes
+  out 10 minutes after the report has finished.
+- The broker holds the continuation until then, like a scheduled job. A delay is at most ten years; zero runs it at once.
+
 ## How it works
 
 There's no state to keep anywhere: a continuation travels inside its job's message, and in the messages of its retries.
@@ -72,8 +89,8 @@ worker.
 
 ## Limits
 
-- **Continuations start when their job has finished.** A continuation can't have a run time of its own (the first job
-  can), and a run of a periodic job can't have continuations.
+- **Continuations start when their job has finished**, or a delay after it. A continuation can't have a run time of its
+  own (the first job can), and a run of a periodic job can't have continuations.
 - **Add continuations before publishing the job.** They're part of its message; a published message can't change.
 - **The default serializer only.** An app that replaces `IJobSerializer` can't publish continuations.
 - **Upgrading from 1.0:** a 1.0 app ignores continuations. If it runs or retries a job with continuations, they're lost.

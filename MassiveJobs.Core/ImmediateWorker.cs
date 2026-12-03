@@ -277,7 +277,7 @@ namespace MassiveJobs.Core
             var traceParent = MassiveJobsDiagnostics.GetCurrentTraceParent() ?? message.GetHeaderString(MassiveJobsDiagnostics.TraceParentHeader);
             var perQueue = new Dictionary<string, List<RawMessage>>();
 
-            CollectContinuations(message.TypeTag, continuations, succeeded, traceParent, perQueue);
+            CollectContinuations(message.TypeTag, continuations, succeeded, traceParent, TimeProvider.UtcNow(), perQueue);
 
             foreach (var kvp in perQueue)
             {
@@ -294,7 +294,7 @@ namespace MassiveJobs.Core
         }
 
         private void CollectContinuations(string? jobTag, List<JobContinuationEntry> continuations, bool succeeded, string? traceParent,
-            Dictionary<string, List<RawMessage>> perQueue)
+            DateTime now, Dictionary<string, List<RawMessage>> perQueue)
         {
             foreach (var continuation in continuations)
             {
@@ -306,7 +306,7 @@ namespace MassiveJobs.Core
                     Log.ContinuationSkipped(Logger, continuation.Tag, jobTag, continuation.When, succeeded ? "succeeded" : "failed");
                     MassiveJobsDiagnostics.RecordContinuationSkipped(Jobs.TryGetByTag(continuation.Tag!, out _) ? continuation.Tag : null);
 
-                    if (nested != null) CollectContinuations(continuation.Tag, nested, false, traceParent, perQueue);
+                    if (nested != null) CollectContinuations(continuation.Tag, nested, false, traceParent, now, perQueue);
                     continue;
                 }
 
@@ -322,9 +322,17 @@ namespace MassiveJobs.Core
                     TypeTag = continuation.Tag,
                     Body = continuation.Body!,
                     IsPersistent = true,
+                    DeliverAtUtc = GetDeliveryTime(now, continuation.Delay),
                     Headers = traceParent == null ? null : new Dictionary<string, object?> { [MassiveJobsDiagnostics.TraceParentHeader] = traceParent }
                 });
             }
+        }
+
+        // A delay counts from the job's finish. Never past DateTime's range, whatever a message says.
+        private static DateTime? GetDeliveryTime(DateTime now, TimeSpan? delay)
+        {
+            if (!(delay is TimeSpan d) || d <= TimeSpan.Zero) return null;
+            return d < DateTime.MaxValue - now ? now + d : DateTime.MaxValue;
         }
 
         // Like DefaultJobPublisher's routing of a job that runs now.

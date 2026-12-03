@@ -96,6 +96,110 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public void A_delayed_continuation_runs_its_delay_after_the_job()
+        {
+            BuildApp();
+
+            var job = Record("job");
+            job.ContinueWith(Record("later"), delay: TimeSpan.FromHours(1));
+
+            Publisher.Publish(job);
+            WaitFor(() => _journal.Count == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "job" }, _journal.ToArray());
+
+            Time.Advance(TimeSpan.FromHours(1) - TimeSpan.FromSeconds(1));
+            WaitFor(IsSettled, 2000);
+            Assert.AreEqual(1, _journal.Count, "not before the delay is up");
+
+            Time.Advance(TimeSpan.FromSeconds(1));
+            WaitFor(() => _journal.Count == 2 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "job", "later" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void A_delay_counts_from_the_jobs_finish_not_from_its_publish()
+        {
+            BuildApp();
+
+            // The job fails at once and succeeds on its retry 5 s later ([JobRetry(1, new[] { 5 })]).
+            var job = JobInfo.For<FlakyJob>();
+            job.ContinueWith(Record("later"), delay: TimeSpan.FromSeconds(10));
+
+            Publisher.Publish(job);
+            WaitFor(() => Counter.Value == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            Time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(() => Counter.Value == 2 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            // 10 s after the publish, 5 s after the finish: not yet.
+            Time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(IsSettled, 2000);
+            Assert.AreEqual(0, _journal.Count, "the delay counts from the finish");
+
+            Time.Advance(TimeSpan.FromSeconds(5));
+            WaitFor(() => _journal.Count == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "later" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void Each_link_of_a_chain_waits_its_own_delay()
+        {
+            BuildApp();
+
+            var import = Record("import");
+            import.ContinueWith(Record("report"), delay: TimeSpan.FromHours(1))
+                .ContinueWith(Record("mail"), delay: TimeSpan.FromMinutes(10));
+
+            Publisher.Publish(import);
+            WaitFor(() => _journal.Count == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            Time.Advance(TimeSpan.FromHours(1));
+            WaitFor(() => _journal.Count == 2 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "import", "report" }, _journal.ToArray());
+
+            Time.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
+            WaitFor(IsSettled, 2000);
+            Assert.AreEqual(2, _journal.Count, "the mail waits 10 minutes after the report, not after the import");
+
+            Time.Advance(TimeSpan.FromSeconds(1));
+            WaitFor(() => _journal.Count == 3 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "import", "report", "mail" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void A_delayed_OnFailure_continuation_runs_its_delay_after_the_job_failed()
+        {
+            BuildApp();
+
+            var job = Fail("job");
+            job.ContinueWith(Record("alert"), JobContinuation.OnFailure, TimeSpan.FromMinutes(5));
+
+            Publisher.Publish(job);
+            WaitFor(() => Messages.GetCount(FailedQueue) == 1 && Messages.GetDelayedCount(ImmediateQueue) == 1 && IsSettled(), 2000);
+
+            Time.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+            WaitFor(IsSettled, 2000);
+            CollectionAssert.AreEqual(new[] { "fail:job" }, _journal.ToArray());
+
+            Time.Advance(TimeSpan.FromSeconds(1));
+            WaitFor(() => _journal.Count == 2 && IsSettled(), 2000);
+            CollectionAssert.AreEqual(new[] { "fail:job", "alert" }, _journal.ToArray());
+        }
+
+        [TestMethod]
+        public void A_negative_or_too_long_delay_is_refused()
+        {
+            var job = Record("job");
+
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => job.ContinueWith(Record("next"), delay: TimeSpan.FromSeconds(-1)));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => job.ContinueWith(Record("next"), delay: TimeSpan.FromDays(3651)));
+            Assert.IsNull(job.Continuations, "nothing added");
+
+            job.ContinueWith(Record("now"), delay: TimeSpan.Zero);
+            Assert.IsNull(job.Continuations.Single().Delay, "zero: at once");
+        }
+
+        [TestMethod]
         public void After_success_the_OnSuccess_and_OnFinish_continuations_run()
         {
             BuildApp();
