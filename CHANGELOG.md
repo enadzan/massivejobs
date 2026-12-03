@@ -8,6 +8,10 @@
   runs while the job of an earlier run hasn't finished: succeeded, or failed and ran out of retries. The job still runs in
   the immediate or long-running queues. A timeout is required: if the job's report that it finished is lost, it counts as
   finished once all its attempts could have run.
+- **Retries per job.** `[JobRetry(3, new[] { 10, 60, 300 })]` on a job class sets its own retries, and optionally its
+  delays in seconds (the last one repeats), in place of `MassiveJobsOptions.MaxRetries` and the default delays.
+  `[JobRetry(0)]` sends a failed job to the failed queue at once. A periodic job with `DisableConcurrentExecution` counts
+  its own retries in the time a lost report blocks its runs.
 
 ### Wire format
 

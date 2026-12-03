@@ -59,6 +59,8 @@ namespace MassiveJobs.Core
         /// <summary>
         /// Skips runs while the job of an earlier run hasn't finished, instead of running them at the same time. The job has
         /// finished when it succeeded, or failed and ran out of retries: runs are skipped while it waits for a retry too.
+        /// With the default 25 retries a job that keeps failing blocks its runs for about three weeks: you might want to
+        /// change the max retries with <see cref="JobRetryAttribute"/>.
         /// <para>
         /// Needs a <see cref="TimeoutMs"/>. In case the job's report that it finished is lost, it counts as finished once all
         /// its attempts could have run: each one's timeout, plus the delays between the retries. The job should stop when its

@@ -156,6 +156,25 @@ namespace MassiveJobs.Core.Tests
         }
 
         [TestMethod]
+        public void A_lost_report_of_a_job_without_retries_blocks_only_its_timeout_and_a_minute()
+        {
+            // [JobRetry(0)] on the job, the options' 25 retries for the others: the job's own retries count.
+            BuildWith(PeriodicJobDefinition.For<NoRetryGatedJob>("lost-no-retry", PeriodicSchedule.Every(1), 5000, disableConcurrentExecution: true),
+                failingQueue: PeriodicQueue);
+            _gate.Open();
+            _publisher.FailingTypeTag = PeriodicDone.TypeTag;
+            _publisher.FailuresLeft = 1;
+
+            Time.Advance(TimeSpan.FromSeconds(6));
+            WaitFor(() => Counter.Value == 1 && _publisher.FailuresLeft == 0 && Messages.GetCount(ImmediateQueue) == 0 && IsSettled(), 2000);
+            Assert.AreEqual(0, _publisher.FailuresLeft, "the report was lost");
+
+            Time.Advance(TimeSpan.FromSeconds(70));
+            WaitFor(() => Counter.Value == 2, 2000);
+            Assert.AreEqual(2, Counter.Value, "after 5 s + 1 s + 1 min, not after 25 retries' worth");
+        }
+
+        [TestMethod]
         public void An_app_without_memory_of_the_job_trusts_the_run()
         {
             // What an app that just took over the periodic queue sees: a run published by another app while the job ran.
@@ -240,6 +259,25 @@ namespace MassiveJobs.Core.Tests
             private readonly Gate _gate;
 
             public GatedJob(Counter counter, Gate gate)
+            {
+                _counter = counter;
+                _gate = gate;
+            }
+
+            public override void Perform()
+            {
+                Interlocked.Increment(ref _counter.Value);
+                _gate.Wait();
+            }
+        }
+
+        [JobRetry(0)]
+        internal class NoRetryGatedJob : Job<NoRetryGatedJob>
+        {
+            private readonly Counter _counter;
+            private readonly Gate _gate;
+
+            public NoRetryGatedJob(Counter counter, Gate gate)
             {
                 _counter = counter;
                 _gate = gate;

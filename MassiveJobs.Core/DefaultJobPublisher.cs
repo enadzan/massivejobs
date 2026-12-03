@@ -117,14 +117,14 @@ namespace MassiveJobs.Core
         /// <summary>
         /// The queue of a job. Scheduled jobs and retries go to the queue they run from, delayed by the broker until
         /// <see cref="JobInfo.RunAtUtc"/>; runs of periodic jobs to the periodic queue; jobs that failed more than
-        /// <see cref="MassiveJobsOptions.MaxRetries"/> times to the failed queue, at once.
+        /// <see cref="MassiveJobsOptions.MaxRetries"/> times (or their <see cref="JobRetryAttribute"/>'s) to the failed queue, at once.
         /// </summary>
         protected virtual string GetRoutingKey(JobInfo jobInfo)
         {
             var names = Options.Names;
 
             // Retries counts the failures: the job ran Retries times, and is retried while that's at most MaxRetries.
-            if (jobInfo.HasErrors && jobInfo.Retries > Options.MaxRetries)
+            if (jobInfo.HasErrors && jobInfo.Retries > JobRegistry.GetRegistration(jobInfo).GetMaxRetries(Options))
             {
                 return names.Failed;
             }
@@ -141,6 +141,9 @@ namespace MassiveJobs.Core
 
             return NextQueue(names.Immediate, "immediate", ref _nextImmediateWorkerIndex);
         }
+
+        /// <summary>The delays of the job's <see cref="JobRetryAttribute"/>; null for the default ones.</summary>
+        internal IReadOnlyList<int>? GetRetrySeconds(JobInfo jobInfo) => JobRegistry.GetRegistration(jobInfo).RetrySeconds;
 
         // Round robin over the queues of a kind.
         private static string NextQueue(string[] queues, string kind, ref int index)

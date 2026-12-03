@@ -36,12 +36,12 @@ namespace MassiveJobs.Core
         /// finished without reporting back: each attempt's timeout (and the second the runner gives it after that), the
         /// longest delays between the retries, and <see cref="InFlightGrace"/>.
         /// </summary>
-        internal static TimeSpan GetInFlightLimit(int timeoutMs, int maxRetries)
+        internal static TimeSpan GetInFlightLimit(int timeoutMs, int maxRetries, IReadOnlyList<int>? retrySeconds = null)
         {
             var attempts = maxRetries + 1L;
             var attemptTime = TimeSpan.FromMilliseconds(timeoutMs) + TimeSpan.FromSeconds(1);
 
-            return TimeSpan.FromTicks(attemptTime.Ticks * attempts) + RetryTimeGenerator.GetMaxRetryWait(maxRetries) + InFlightGrace;
+            return TimeSpan.FromTicks(attemptTime.Ticks * attempts) + RetryTimeGenerator.GetMaxRetryWait(maxRetries, retrySeconds) + InFlightGrace;
         }
 
         private readonly PeriodicJobRegistry _registry;
@@ -149,7 +149,11 @@ namespace MassiveJobs.Core
             {
                 inFlightUntil = _inFlightUntil.TryGetValue(id, out var known) ? known : runInfo.InFlightUntilUtc;
                 skip = inFlightUntil > now;
-                if (!skip) inFlightUntil = now + GetInFlightLimit(entry.Definition.TimeoutMs!.Value, Options.MaxRetries);
+                if (!skip)
+                {
+                    var registration = Jobs.GetRegistration(run);
+                    inFlightUntil = now + GetInFlightLimit(entry.Definition.TimeoutMs!.Value, registration.GetMaxRetries(Options), registration.RetrySeconds);
+                }
             }
 
             using (var scope = ServiceProvider.CreateScope())

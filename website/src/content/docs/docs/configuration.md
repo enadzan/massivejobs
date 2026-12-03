@@ -54,7 +54,7 @@ Options marked **shared** must be the same in every app that shares the jobs.
 | `BatchSize` | `0` (250) | Messages an immediate worker holds unacknowledged (the prefetch). |
 | `PublishBatchSize` | `100` | The most messages sent in one call when publishing many jobs. |
 | `MaxQueueLength` | `50,000` | The most messages a queue holds; publishing to a full queue fails. `QueueLength.NoLimit` (-1) for none. |
-| `MaxRetries` | `25` | Retries of a failed job before the failed queue. `0`: none. |
+| `MaxRetries` | `25` | Retries of a failed job before the failed queue. `0`: none. `[JobRetry]` on a job class sets its own. |
 | `LongRunningThreshold` | `10 s` | Jobs published with at least this timeout go to the long-running queues. |
 | `ShutdownTimeout` | `20 s` | How long running jobs get to finish when the app stops. |
 | `UnknownJobTimeout` | `30 min` | How long a job with a tag no app knows is delayed before the failed queue. |

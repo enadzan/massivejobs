@@ -82,6 +82,18 @@ public class OrdersReport(ReportBuilder reports) : JobAsync<OrdersReport>
 }
 ```
 
+:::caution[You might want to change the max retries]
+Runs are skipped while the job waits for a retry. With the default 25 retries, a job that keeps failing blocks its runs
+for about three weeks before it goes to the failed queue. Give it fewer retries, and shorter delays, with `[JobRetry]`
+(see [Retries of one job](../failures-and-retries/#retries-of-one-job)):
+
+```csharp
+[PeriodicJob("report.orders", "0 */5 * * * *", DisableConcurrentExecution = true, TimeoutMs = 30 * 60_000)]
+[JobRetry(2, new[] { 30, 120 })]
+public class OrdersReport(ReportBuilder reports) : JobAsync<OrdersReport> { ... }
+```
+:::
+
 The job still runs in the immediate or long-running queues, on any app's worker. When it has finished, it reports back
 to the periodic queue. Until then, the runs that come due publish only the run after them.
 

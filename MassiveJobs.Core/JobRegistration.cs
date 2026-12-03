@@ -23,6 +23,7 @@ namespace MassiveJobs.Core
             Invoker = invoker;
             CreateJob = createJob;
             PeriodicJobs = ReadPeriodicJobs(jobType, argsType);
+            (MaxRetries, RetrySeconds) = ReadRetry(jobType);
         }
 
         public Type JobType { get; }
@@ -34,6 +35,15 @@ namespace MassiveJobs.Core
 
         /// <summary>The periodic jobs of the job's <see cref="PeriodicJobAttribute"/>s.</summary>
         internal IReadOnlyList<PeriodicJobDefinition> PeriodicJobs { get; }
+
+        /// <summary>The retries of the job's <see cref="JobRetryAttribute"/>; null without one (<see cref="MassiveJobsOptions.MaxRetries"/>).</summary>
+        internal int? MaxRetries { get; }
+
+        /// <summary>The delays of the job's <see cref="JobRetryAttribute"/>; null for the default ones.</summary>
+        internal IReadOnlyList<int>? RetrySeconds { get; }
+
+        /// <summary>How many times the job is retried in this app.</summary>
+        internal int GetMaxRetries(MassiveJobsOptions options) => MaxRetries ?? options.MaxRetries;
 
         /// <summary>Calls the job's <c>Perform</c>.</summary>
         internal JobInvoker Invoker { get; }
@@ -157,6 +167,24 @@ namespace MassiveJobs.Core
             }
 
             return null;
+        }
+
+        private static (int? MaxRetries, IReadOnlyList<int>? RetrySeconds) ReadRetry(Type jobType)
+        {
+            var attribute = jobType.GetCustomAttribute<JobRetryAttribute>(true);
+            if (attribute == null) return (null, null);
+
+            if (attribute.MaxRetries < 0)
+            {
+                throw new ArgumentException($"Invalid [JobRetry] on {jobType}: the retries can't be negative ({attribute.MaxRetries})");
+            }
+
+            if (attribute.RetrySeconds.Any(s => s < 0))
+            {
+                throw new ArgumentException($"Invalid [JobRetry] on {jobType}: a delay can't be negative");
+            }
+
+            return (attribute.MaxRetries, attribute.RetrySeconds.Count > 0 ? attribute.RetrySeconds : null);
         }
 
         private static IReadOnlyList<PeriodicJobDefinition> ReadPeriodicJobs(Type jobType, Type argsType)

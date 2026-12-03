@@ -20,6 +20,31 @@ Sidekiq's: _retries⁴ + 15 s_, plus some randomness.
 With the default `MaxRetries` of 25 a job runs at most 26 times, over about three weeks, before it goes to the failed queue.
 Set `MaxRetries = 0` to send failed jobs there at once. The app that runs the job decides.
 
+### Retries of one job
+
+`[JobRetry]` on a job class sets its own retries, and optionally its own delays, in place of `MaxRetries` and the delays
+above:
+
+```csharp
+[JobRetry(3, new[] { 10, 60, 300 })] // up to 3 retries: after 10 seconds, a minute, then 5 minutes
+public class ExportInvoice(IExporter exporter) : JobAsync<ExportInvoice, int>
+{
+    public override Task Perform(int invoiceId, CancellationToken cancellationToken) => exporter.ExportAsync(invoiceId, cancellationToken);
+}
+
+[JobRetry(0)] // no retries: a failure goes to the failed queue at once
+public class SendSms(ISmsSender sms) : JobAsync<SendSms, string>
+{
+    public override Task Perform(string text, CancellationToken cancellationToken) => sms.SendAsync(text, cancellationToken);
+}
+```
+
+- **The delays are in seconds**, one per retry; the last one repeats for the retries beyond the list. Without them, the
+  growing delays above apply.
+- **Plain job classes** registered with `WithJob<T>()` can have it too, and derived job classes inherit it.
+- **The app that runs the job decides**, as with `MaxRetries`: apps that share a job register the same class, so they agree.
+- Negative retries or delays fail at startup.
+
 The job's last error and its retry count travel with it. MassiveJobs logs every failure at error level, with the
 exception and the retry count.
 
