@@ -46,10 +46,9 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          # Examples/ is a stale separate solution (the pre-2023 API), and the website is static
+          # The website is static
           config: |
             paths-ignore:
-              - Examples
               - website
 
       - uses: github/codeql-action/analyze@v4

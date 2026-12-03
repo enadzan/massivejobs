@@ -62,7 +62,6 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
 | `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory or RabbitMQ). For comparing commits on one machine |
 | `website/` | The landing page and the docs (Astro 7 + Starlight, like XactJobs' site; its own look), plus `/llms.txt` and `/llms-full.txt`. See its README |
-| `Examples/` | Separate solution. **Stale**: uses the pre-2023 API and NuGet 0.44.2 packages, does not compile against current source. Opted out of the root `Directory.*.props` |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols). The libraries and the generator treat warnings as errors in every build; the libraries also get the threading analyzers and PublicApiAnalyzers |
 | `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers): released API (1.1.0) in Shipped, later additions in Unshipped |

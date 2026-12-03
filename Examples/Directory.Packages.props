@@ -1,6 +1,0 @@
-<Project>
-  <!-- Opts the stale examples out of the root Central Package Management. -->
-  <PropertyGroup>
-    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
-  </PropertyGroup>
-</Project>

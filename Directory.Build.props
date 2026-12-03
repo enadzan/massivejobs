@@ -1,7 +1,6 @@
 ﻿<Project>
 
-  <!-- Shared settings for every project in the main solution.
-       Examples/ has its own Directory.Build.props and does not inherit this file. -->
+  <!-- Shared settings for every project in the main solution. -->
 
   <PropertyGroup>
     <LangVersion>latest</LangVersion>
