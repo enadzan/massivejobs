@@ -5,7 +5,7 @@ description: Retries with growing delays, the failed queue and IFailedJobs, unkn
 
 ## Retries
 
-A job fails when `Perform` throws, or when it runs past an explicit timeout. MassiveJobs then publishes it again, delayed:
+A job fails when its `PerformAsync` or `Perform` throws, or when it runs past an explicit timeout. MassiveJobs then publishes it again, delayed:
 the broker holds it until its retry time, and any app's worker runs it then. The delays grow with each retry, like
 Sidekiq's: _retries⁴ + 15 s_, plus some randomness.
 
@@ -29,13 +29,13 @@ above:
 [JobRetry(3, new[] { 10, 60, 300 })] // up to 3 retries: after 10 seconds, a minute, then 5 minutes
 public class ExportInvoice(IExporter exporter) : JobAsync<ExportInvoice, int>
 {
-    public override Task Perform(int invoiceId, CancellationToken cancellationToken) => exporter.ExportAsync(invoiceId, cancellationToken);
+    public override Task PerformAsync(int invoiceId, CancellationToken cancellationToken) => exporter.ExportAsync(invoiceId, cancellationToken);
 }
 
 [JobRetry(0)] // no retries: a failure goes to the failed queue at once
 public class SendSms(ISmsSender sms) : JobAsync<SendSms, string>
 {
-    public override Task Perform(string text, CancellationToken cancellationToken) => sms.SendAsync(text, cancellationToken);
+    public override Task PerformAsync(string text, CancellationToken cancellationToken) => sms.SendAsync(text, cancellationToken);
 }
 ```
 

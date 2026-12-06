@@ -18,7 +18,7 @@ The generator needs a C# compiler from the .NET 8 SDK or Visual Studio 2022 17.8
 
 - **Classes derived from `Job` or `JobAsync`.** Every concrete, non-generic one in the project, listed for
   `WithJobsFromAssembly`. They run through their base class.
-- **Plain classes passed to `WithJob<T>()`.** For each, the generator writes the call to its `Perform`. Only calls it can
+- **Plain classes passed to `WithJob<T>()`.** For each, the generator writes the call to its `PerformAsync` or `Perform`. Only calls it can
   see at compile time count: `WithJob<T>()` with a concrete type, in your code.
 
 If you wrap `WithJob` in a generic method of your own, mark its type parameter with `[JobTypeArgument]` (and an arguments
@@ -44,13 +44,14 @@ public static class JobRegistrations
 
 | Id | Severity | |
 |---|---|---|
-| MJ0001 | error | The class can't be a job: no public `Perform` method of a supported shape. |
-| MJ0002 | error | `Perform` methods for several argument types: register it with `WithJob<TJob, TArgs>()`. |
-| MJ0003 | error | No `Perform` method for the arguments type given to `WithJob<TJob, TArgs>()`. |
+| MJ0001 | error | The class can't be a job: no public `PerformAsync` or `Perform` method of a supported shape. |
+| MJ0002 | error | `PerformAsync`/`Perform` methods for several argument types: register it with `WithJob<TJob, TArgs>()`. |
+| MJ0003 | error | No `PerformAsync` or `Perform` method for the arguments type given to `WithJob<TJob, TArgs>()`. |
 | MJ0004 | error | The job type is a type parameter the generator can't follow: pass a concrete type, or mark the parameter `[JobTypeArgument]`. |
 | MJ0005 | warning | A private or protected nested job class: `WithJobsFromAssembly` can't register it. Make it internal or public. |
 | MJ0006 | error | A private or protected class passed to `WithJob`: make it internal or public. |
 | MJ0007 | warning | A method's `[JobTypeArgument]` type parameter can be inferred from its arguments. The generator sees only calls that name it (`AddJob<MyJob>(…)`): name it in every call. |
+| MJ0008 | error | A class derived from `JobAsync` that doesn't override `PerformAsync`: its runs would fail. |
 
 ## Arguments under Native AOT
 

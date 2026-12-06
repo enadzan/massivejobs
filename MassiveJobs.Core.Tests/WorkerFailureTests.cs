@@ -279,7 +279,7 @@ namespace MassiveJobs.Core.Tests
                 _counter = counter;
             }
 
-            public override async Task Perform(bool increment, CancellationToken cancellationToken)
+            public override async Task PerformAsync(bool increment, CancellationToken cancellationToken)
             {
                 await Task.Delay(10, CancellationToken.None);
                 if (increment) Interlocked.Increment(ref _counter.Value);

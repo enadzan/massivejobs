@@ -12,3 +12,4 @@ MJ0004 | MassiveJobs | Error | Diagnostics
 MJ0005 | MassiveJobs | Warning | Diagnostics
 MJ0006 | MassiveJobs | Error | Diagnostics
 MJ0007 | MassiveJobs | Warning | Diagnostics
+MJ0008 | MassiveJobs | Error | Diagnostics

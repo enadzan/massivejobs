@@ -24,10 +24,10 @@ namespace MassiveJobs.Core.Generators
     }
 
     /// <summary>
-    /// A plain-class job: the invoker calls <c>((JobTypeName)job).Perform(…)</c>. Type names are fully qualified, with
-    /// <c>global::</c>.
+    /// A plain-class job: the invoker calls <c>((JobTypeName)job).MethodName(…)</c> (<c>PerformAsync</c> or <c>Perform</c>).
+    /// Type names are fully qualified, with <c>global::</c>.
     /// </summary>
-    internal sealed record PlainJob(string JobTypeName, string ArgsTypeName, PerformShape Shape, PerformResult Result);
+    internal sealed record PlainJob(string JobTypeName, string ArgsTypeName, PerformShape Shape, PerformResult Result, string MethodName);
 }
 
 namespace System.Runtime.CompilerServices

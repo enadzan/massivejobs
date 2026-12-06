@@ -288,7 +288,7 @@ namespace MassiveJobs.Core.Tests
 
         internal class MockAsyncJobFailed: JobAsync<MockAsyncJobFailed>
         {
-            public override async Task Perform(CancellationToken cancellationToken)
+            public override async Task PerformAsync(CancellationToken cancellationToken)
             {
                 await Task.Delay(10, cancellationToken);
 
@@ -298,7 +298,7 @@ namespace MassiveJobs.Core.Tests
 
         internal class MockAsyncJobCanceled: JobAsync<MockAsyncJobCanceled>
         {
-            public override async Task Perform(CancellationToken cancellationToken)
+            public override async Task PerformAsync(CancellationToken cancellationToken)
             {
                 await Task.Delay(100, cancellationToken);
                 throw new OperationCanceledException();
@@ -319,7 +319,7 @@ namespace MassiveJobs.Core.Tests
                 _time = time;
             }
 
-            public override async Task Perform(int delayMs, CancellationToken cancellationToken)
+            public override async Task PerformAsync(int delayMs, CancellationToken cancellationToken)
             {
                 Token = cancellationToken;
                 Interlocked.Increment(ref Started);

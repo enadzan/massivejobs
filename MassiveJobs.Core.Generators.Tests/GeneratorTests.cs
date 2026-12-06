@@ -32,7 +32,7 @@ using MassiveJobs.Core.Generated;
 namespace App
 {
     public class A : Job<A> { public override void Perform() { } }
-    public class B : JobAsync<B, int> { public override Task Perform(int args, CancellationToken ct) => Task.CompletedTask; }
+    public class B : JobAsync<B, int> { public override Task PerformAsync(int args, CancellationToken ct) => Task.CompletedTask; }
     public class Outer { internal class C : Job<C, string> { public override void Perform(string args) { } } }
     public abstract class Abstract : Job<Abstract> { }
     public class Generic<T> : Job<Generic<T>, T> { public override void Perform(T args) { } }
@@ -73,6 +73,71 @@ namespace App
             StringAssert.Contains(result.Source, "jobs.PlainJob<global::App.Token, global::MassiveJobs.Core.VoidArgs>(true, (job, args, cancellationToken) => ((global::App.Token)job).Perform(cancellationToken));");
             StringAssert.Contains(result.Source, "jobs.PlainJob<global::App.WithArgs, global::App.Args>(true, (job, args, cancellationToken) => ((global::App.WithArgs)job).Perform((global::App.Args)args).AsTask());");
             StringAssert.Contains(result.Source, "jobs.PlainJob<global::App.Both, global::App.Args>(true, (job, args, cancellationToken) => ((global::App.Both)job).Perform((global::App.Args)args, cancellationToken));");
+        }
+
+        [TestMethod]
+        public void Generates_an_invoker_for_perform_async()
+        {
+            var result = Run(@"
+namespace App
+{
+    public class Args { }
+    public class Token { public Task PerformAsync(CancellationToken ct) => Task.CompletedTask; }
+    public class WithArgs { public ValueTask PerformAsync(Args args, CancellationToken ct) => default; }
+    public class Both { public void Perform(Args args) { } public Task PerformAsync(Args args, CancellationToken ct) => Task.CompletedTask; }
+    public class Helper { public void Perform(Args args) { } public Task PerformAsync(string other) => Task.CompletedTask; }
+
+    public static class Setup
+    {
+        public static void Configure(IServiceCollection services) => services.AddMassiveJobs()
+            .WithJob<Token>().WithJob<WithArgs>().WithJob<Both>().WithJob<Helper>();
+    }
+}");
+
+            result.AssertNoErrors();
+            StringAssert.Contains(result.Source, "jobs.PlainJob<global::App.Token, global::MassiveJobs.Core.VoidArgs>(true, (job, args, cancellationToken) => ((global::App.Token)job).PerformAsync(cancellationToken));");
+            StringAssert.Contains(result.Source, "jobs.PlainJob<global::App.WithArgs, global::App.Args>(true, (job, args, cancellationToken) => ((global::App.WithArgs)job).PerformAsync((global::App.Args)args, cancellationToken).AsTask());");
+            // A class with a Perform runs it, as in 1.1: its PerformAsync methods aren't looked at.
+            StringAssert.Contains(result.Source, "jobs.PlainJob<global::App.Both, global::App.Args>(false, (job, args, cancellationToken) => { ((global::App.Both)job).Perform((global::App.Args)args); return null; });");
+            StringAssert.Contains(result.Source, "jobs.PlainJob<global::App.Helper, global::App.Args>(false, (job, args, cancellationToken) => { ((global::App.Helper)job).Perform((global::App.Args)args); return null; });");
+        }
+
+        [TestMethod]
+        public void A_job_async_with_the_obsolete_perform_is_a_job()
+        {
+            var result = Run(@"
+namespace App
+{
+#pragma warning disable CS0672
+    public class Old : JobAsync<Old, int> { public override Task Perform(int args, CancellationToken ct) => Task.CompletedTask; }
+    public class OldNoArgs : JobAsync<OldNoArgs> { public override Task Perform(CancellationToken ct) => Task.CompletedTask; }
+#pragma warning restore CS0672
+    public abstract class Base : JobAsync<Base> { public override Task PerformAsync(CancellationToken ct) => Task.CompletedTask; }
+    public class Derived : Base { }
+}");
+
+            result.AssertNoErrors();
+            StringAssert.Contains(result.Source, "jobs.Job<global::App.Old>();");
+            StringAssert.Contains(result.Source, "jobs.Job<global::App.OldNoArgs>();");
+            StringAssert.Contains(result.Source, "jobs.Job<global::App.Derived>();");
+        }
+
+        [TestMethod]
+        public void A_job_async_without_perform_async_is_an_error()
+        {
+            var result = Run(@"
+namespace App
+{
+    public class Empty : JobAsync<Empty, int> { }
+    public abstract class Base : JobAsync<Base> { }
+    public class EmptyToo : Base { }
+}");
+
+            var diagnostics = result.GeneratorDiagnostics.OrderBy(d => d.GetMessage()).ToList();
+            Assert.AreEqual(2, diagnostics.Count, string.Join(", ", diagnostics));
+            Assert.IsTrue(diagnostics.All(d => d.Id == "MJ0008" && d.Severity == DiagnosticSeverity.Error), string.Join(", ", diagnostics));
+            StringAssert.StartsWith(diagnostics[0].GetMessage(), "Empty derives from JobAsync");
+            StringAssert.StartsWith(diagnostics[1].GetMessage(), "EmptyToo derives from JobAsync");
         }
 
         [TestMethod]

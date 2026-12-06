@@ -3,7 +3,7 @@
 Guidance for coding agents (and humans) working in this repository.
 
 > **Status:** 1.0.0 released (2026-12-02), MIT; 1.0.1 (2026-12-03) added the packages' README; 1.1.0 (2026-12-03) added
-> DisableConcurrentExecution, `[JobRetry]` and continuations. The revival of the legacy codebase (last functional change April 2023,
+> DisableConcurrentExecution, `[JobRetry]` and continuations; 1.2.0 (2026-12-06) renamed `JobAsync`'s method to `PerformAsync`. The revival of the legacy codebase (last functional change April 2023,
 > `e77c2fc`) went through Phases 0 (tooling), 1 (target frameworks, dependencies), 2 (cut short after C3/H1) and 3 (async
 > core, RabbitMQ.Client 7, scheduling redesign). 1.0 is a breaking release:
 > it needs **RabbitMQ 4.4+**, uses quorum queues only, and doesn't keep compatibility with 0.4x queues (maintainer decision
@@ -54,7 +54,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `MassiveJobs.Core/Serialization/` | `IJobSerializer` implementation `DefaultSerializer` (System.Text.Json, the only wire format since 1.0; the arguments through `MassiveJobsOptions.JsonTypeInfoResolver`) |
 | `MassiveJobs.Core/Memory/` | In-memory broker (`InMemoryMessages`, publisher/consumer/receiver) |
 | `MassiveJobs.Core/Generated/` | What the generated code calls (`GeneratedJobsAttribute`, `IGeneratedJobs`, `GeneratedJobsCollector`, `[JobTypeArgument]`) and `GeneratedJobRegistry`, which reads it |
-| `MassiveJobs.Core.Generators/` | The source generator (`JobsGenerator`, diagnostics MJ0001–MJ0007), packed into the Core package as its analyzer |
+| `MassiveJobs.Core.Generators/` | The source generator (`JobsGenerator`, diagnostics MJ0001–MJ0008), packed into the Core package as its analyzer |
 | `MassiveJobs.Core.Generators.Tests/` | MSTest 4: runs the generator on test code with `CSharpGeneratorDriver` and compiles the result |
 | `MassiveJobs.AotSmoke/` | Runs both kinds of jobs with a `JsonSerializerContext`; CI publishes it with Native AOT (warnings are errors) and runs it |
 | `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport and `UseRabbitMq` (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4) |
@@ -64,7 +64,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `website/` | The landing page and the docs (Astro 7 + Starlight, like XactJobs' site; its own look), plus `/llms.txt` and `/llms-full.txt`. See its README |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols). The libraries and the generator treat warnings as errors in every build; the libraries also get the threading analyzers and PublicApiAnalyzers |
-| `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers): released API (1.1.0) in Shipped, later additions in Unshipped |
+| `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers): released API (1.2.0) in Shipped, later additions in Unshipped |
 | `Directory.Packages.props` | Central Package Management: **every package version lives here**, csproj files use `<PackageReference Include="…" />` with no version |
 | `global.json` | SDK 11.0.100, `rollForward: latestFeature` (SDK 11 is required for `net11.0`) |
 | `publish.sh` | Builds the two packages in Release (`GeneratePackageOnBuild`, into each project's `bin/Release`) at `VersionPrefix` and pushes them to nuget.org; prompts for the API key. Run by the maintainer, never by an agent |
@@ -117,8 +117,8 @@ Core, RabbitMqBroker and the generator, and build it).
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
 (`PRECONDITION_FAILED - inequivalent arg`). After a topology change, recreate the test container (`docker rm -fv mj-rabbit`, run again).
 
-Baseline (2026-12-02): build has 0 warnings. `MassiveJobs.Core.Tests` 224/224 on net10.0 and net11.0, about 10 s per TFM.
-`MassiveJobs.Core.Generators.Tests` 14/14 per TFM, about 1 s.
+Baseline (2026-12-06): build has 0 warnings. `MassiveJobs.Core.Tests` 226/226 on net10.0 and net11.0, about 10 s per TFM.
+`MassiveJobs.Core.Generators.Tests` 17/17 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
 job; in-memory about 780,000-900,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.
@@ -134,7 +134,7 @@ Testing notes:
   class registered by `WithJob`: a `Job`-derived class with the attribute would be found by every test's assembly scan).
   Job classes in tests are internal or public, never private: generated code can't name a private nested class
   (`WithJobsFromAssembly` skips it with warning MJ0005, `WithJob` of a private plain class is error MJ0006).
-  A case that doesn't compile (a class that isn't a job, an ambiguous `Perform`) is a test in `MassiveJobs.Core.Generators.Tests`. `PeriodicJobRegistry` is internal (visible to
+  A case that doesn't compile (a class that isn't a job, an ambiguous `Perform`, a `JobAsync` without `PerformAsync`) is a test in `MassiveJobs.Core.Generators.Tests`. `PeriodicJobRegistry` is internal (visible to
   the tests) so a test can build run messages of other definitions or versions. The test setups register every job in the
   test assembly (`WithJobsFromAssembly`); a job that stands for "a newer version's job" must not be found by the scan, so
   make it a plain class with a `Perform` method (not derived from `Job`) and register it with `WithJob` where needed.
@@ -233,7 +233,7 @@ WorkerCoordinator (singleton, internal): creates and starts/stops the workers an
     PeriodicSeedInterval (1 min) when the next run time changed. Restores chains dropped during a deployment. Its copies of
     DisableConcurrentExecution runs are delivered 5 s after the run time, so the chain's run (with InFlightUntilUtc) comes first.
   DefaultJobRunner: the job's JobRegistration creates it (ActivatorUtilities.CreateInstance<TJob>) in the job's scope and
-    calls Perform through its JobInvoker (see Jobs without reflection); sync Perform runs via Task.Run, async awaited,
+    calls PerformAsync/Perform through its JobInvoker (see Jobs without reflection); sync Perform runs via Task.Run, async awaited,
     explicit TimeoutMs enforced (abandoned after timeout + 1 s, counts as failed), job disposed afterwards (IDisposable/IAsyncDisposable).
 ```
 
@@ -242,10 +242,11 @@ and writes one class, `MassiveJobsGenerated.Jobs_{assembly}` (an `IGeneratedJobs
 `[GeneratedJobs]` attribute by `GeneratedJobRegistry`, once per assembly):
 - `jobs.Job<T>()` for each concrete, non-generic class derived from `Job`/`JobAsync` that generated code can name: the
   list `WithJobsFromAssembly` registers. Such a job runs through its base class (internal `IJobPerformer`, implemented
-  explicitly by `JobAsync<…>`, or `ISyncJobPerformer`, implemented by the sync `Job<…>`, which the runner runs on the thread
+  explicitly by `JobAsync<…>`: it calls the virtual `PerformAsync`, whose default calls the obsolete `Perform` (the 1.0 name),
+  whose default throws, so there's no loop; a `JobAsync` class that overrides neither is error MJ0008, or `ISyncJobPerformer`, implemented by the sync `Job<…>`, which the runner runs on the thread
   pool like any synchronous `Perform`, so an explicit timeout can abandon it). Both derive from `JobBase<…>` (the static publish
   methods; its constructor is `private protected`), which is what the generator looks for.
-- `jobs.PlainJob<T, TArgs>(isAsync, invoker)` for each plain class (a public `Perform`: `()`, `(CancellationToken)`,
+- `jobs.PlainJob<T, TArgs>(isAsync, invoker)` for each plain class (its public `Perform` methods, or its `PerformAsync` methods when it has no `Perform`, so a 1.1 class with a `PerformAsync` helper is unchanged: `()`, `(CancellationToken)`,
   `(TArgs)`, `(TArgs, CancellationToken)`; void, `Task` or `ValueTask`) passed as a type argument marked `[JobTypeArgument]`:
   `WithJob<T>()`, `WithJob<T, TArgs>()` and the tests' `PeriodicJobDefinition.For`. A marked type parameter passes the
   job on to its own callers; an unmarked one is error MJ0004. `JobRegistration.Create<T>` finds the invoker in T's assembly,
@@ -325,7 +326,7 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` and `Microsoft.Extensions.Options`
    (+ polyfills for .NET Framework). Configuration binding is the app's: options are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
-   The last published version is 1.1.0 (2026-12-03). `PackageValidationBaselineVersion` 1.0.0 (`Directory.Build.props`)
+   The last published version is 1.2.0 (2026-12-06). `PackageValidationBaselineVersion` 1.0.0 (`Directory.Build.props`)
    fails a build on a breaking change against it. It stays 1.0.0 for every 1.x release (maintainer decision, like
    dotnet/runtime's servicing branches): don't bump it at a release; it moves at 2.0.
 9. License is **MIT** (LGPL-3.0-only until 1.0). The cron parser is modeled on the Spring Framework's (Apache 2.0, noted in

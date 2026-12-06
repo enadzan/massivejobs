@@ -261,7 +261,7 @@ namespace MassiveJobs.Core.Tests
                 Release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             }
 
-            public override async Task Perform(string mode, CancellationToken cancellationToken)
+            public override async Task PerformAsync(string mode, CancellationToken cancellationToken)
             {
                 ActivityIds.Enqueue(Activity.Current?.Id);
                 Interlocked.Increment(ref Started);

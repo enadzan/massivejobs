@@ -1,8 +1,6 @@
 ﻿#nullable enable
 abstract MassiveJobs.Core.Job<TJob, TArgs>.Perform(TArgs args) -> void
 abstract MassiveJobs.Core.Job<TJob>.Perform() -> void
-abstract MassiveJobs.Core.JobAsync<TJob, TArgs>.Perform(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-abstract MassiveJobs.Core.JobAsync<TJob>.Perform(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 const MassiveJobs.Core.DefaultJobRunner.DefaultJobTimeoutMs = 5000 -> int
 const MassiveJobs.Core.MassiveJobsTelemetry.ActivitySourceName = "MassiveJobs" -> string!
 const MassiveJobs.Core.MassiveJobsTelemetry.MeterName = "MassiveJobs" -> string!
@@ -325,3 +323,7 @@ MassiveJobs.Core.JobContinuation.OnFinish = 2 -> MassiveJobs.Core.JobContinuatio
 MassiveJobs.Core.JobContinuation.OnSuccess = 0 -> MassiveJobs.Core.JobContinuation
 MassiveJobs.Core.JobInfo.ContinueWith(MassiveJobs.Core.JobInfo! continuation, MassiveJobs.Core.JobContinuation when = MassiveJobs.Core.JobContinuation.OnSuccess, System.TimeSpan? delay = null) -> MassiveJobs.Core.JobInfo!
 static MassiveJobs.Core.JobInfo.For<TJob>() -> MassiveJobs.Core.JobInfo!
+virtual MassiveJobs.Core.JobAsync<TJob, TArgs>.Perform(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+virtual MassiveJobs.Core.JobAsync<TJob, TArgs>.PerformAsync(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+virtual MassiveJobs.Core.JobAsync<TJob>.Perform(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+virtual MassiveJobs.Core.JobAsync<TJob>.PerformAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

@@ -37,7 +37,7 @@ queues. This page gets one app doing both, then a second app sharing the work.
 
    `MassiveJobs.RabbitMqBroker` brings `MassiveJobs.Core` with it.
 
-3. **Write a job.** A job is a class with a `Perform` method. Derive it from `Job<TJob, TArgs>` (or `JobAsync<TJob, TArgs>`
+3. **Write a job.** A job is a class with a `PerformAsync` (or `Perform`) method. Derive it from `Job<TJob, TArgs>` (or `JobAsync<TJob, TArgs>`
    for an async one), where `TArgs` is what you pass when you publish it:
 
    ```csharp
@@ -46,7 +46,7 @@ queues. This page gets one app doing both, then a second app sharing the work.
 
    public class SendWelcomeEmail(ILogger<SendWelcomeEmail> logger) : JobAsync<SendWelcomeEmail, int>
    {
-       public override async Task Perform(int customerId, CancellationToken cancellationToken)
+       public override async Task PerformAsync(int customerId, CancellationToken cancellationToken)
        {
            await Task.Delay(500, cancellationToken); // the email
            logger.LogInformation("Welcome email sent to customer {CustomerId}", customerId);

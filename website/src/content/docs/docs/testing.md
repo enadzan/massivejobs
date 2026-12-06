@@ -70,5 +70,5 @@ next run time).
 
 ## Testing a job on its own
 
-A job is a class: construct it with fakes and call `Perform`. That covers its logic; the in-memory broker covers its
+A job is a class: construct it with fakes and call `PerformAsync` (or `Perform`). That covers its logic; the in-memory broker covers its
 registration, arguments and wiring.

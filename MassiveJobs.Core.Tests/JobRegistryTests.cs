@@ -129,7 +129,7 @@ namespace MassiveJobs.Core.Tests
 
         public class UntaggedJob : JobAsync<UntaggedJob>
         {
-            public override Task Perform(CancellationToken cancellationToken) => Task.CompletedTask;
+            public override Task PerformAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         }
 
         public class PlainJob

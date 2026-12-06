@@ -21,7 +21,7 @@ Write jobs so that running one twice does no harm (idempotent): check whether th
 use unique keys, make external calls with idempotency keys where the other side supports them.
 
 ```csharp
-public override async Task Perform(int orderId, CancellationToken cancellationToken)
+public override async Task PerformAsync(int orderId, CancellationToken cancellationToken)
 {
     var order = await db.Orders.FindAsync([orderId], cancellationToken);
     if (order is null || order.InvoiceSentAt != null) return;   // already done

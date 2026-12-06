@@ -3,24 +3,24 @@ title: Jobs
 description: Job classes and their arguments, registering them under tags, publishing them (one, many, from static code), timeouts and cancellation.
 ---
 
-A job is a class with a `Perform` method. A worker creates it for each run, in a DI scope of its own, calls `Perform` with
-the arguments it was published with, and disposes it.
+A job is a class with a `PerformAsync` (or, synchronous, `Perform`) method. A worker creates it for each run, in a DI scope
+of its own, calls that method with the arguments it was published with, and disposes it.
 
 ## Job classes
 
 The usual way is to derive from one of the base classes. `TJob` is the class itself:
 
-| Base class | `Perform` |
+| Base class | Override |
 |---|---|
 | `Job<TJob>` | `void Perform()` |
 | `Job<TJob, TArgs>` | `void Perform(TArgs args)` |
-| `JobAsync<TJob>` | `Task Perform(CancellationToken cancellationToken)` |
-| `JobAsync<TJob, TArgs>` | `Task Perform(TArgs args, CancellationToken cancellationToken)` |
+| `JobAsync<TJob>` | `Task PerformAsync(CancellationToken cancellationToken)` |
+| `JobAsync<TJob, TArgs>` | `Task PerformAsync(TArgs args, CancellationToken cancellationToken)` |
 
 ```csharp
 public class ResizeImage(IBlobStore blobs) : JobAsync<ResizeImage, ResizeArgs>
 {
-    public override async Task Perform(ResizeArgs args, CancellationToken cancellationToken)
+    public override async Task PerformAsync(ResizeArgs args, CancellationToken cancellationToken)
     {
         var image = await blobs.ReadAsync(args.Path, cancellationToken);
         await blobs.WriteAsync(args.Path + ".thumb", Thumbnail(image, args.Width), cancellationToken);
@@ -30,13 +30,14 @@ public class ResizeImage(IBlobStore blobs) : JobAsync<ResizeImage, ResizeArgs>
 public record ResizeArgs(string Path, int Width);
 ```
 
-A **plain class** works too: no base class, just a public `Perform` method. It takes `()`, `(CancellationToken)`,
-`(TArgs)` or `(TArgs, CancellationToken)`, and returns `void`, `Task` or `ValueTask`:
+A **plain class** works too: no base class, just a public `PerformAsync` or `Perform` method. It takes `()`,
+`(CancellationToken)`, `(TArgs)` or `(TArgs, CancellationToken)`, and returns `void`, `Task` or `ValueTask`. A class with
+a public `Perform` runs its `Perform` methods; its `PerformAsync` methods count only when it has none:
 
 ```csharp
 public class RebuildSearchIndex(ISearchIndex index)
 {
-    public Task Perform(CancellationToken cancellationToken) => index.RebuildAsync(cancellationToken);
+    public Task PerformAsync(CancellationToken cancellationToken) => index.RebuildAsync(cancellationToken);
 }
 ```
 
@@ -66,7 +67,7 @@ builder.Services.AddMassiveJobs()
 - `WithJobsFromAssembly(assembly)` and `WithJobsFromAssemblyOf<T>()` register the concrete classes derived from `Job` or
   `JobAsync` in an assembly. The list is made when the project compiles, by MassiveJobs' source generator, so nothing is
   scanned at runtime. Private nested classes can't be listed (warning MJ0005): make them internal.
-- `WithJob<TJob>()` registers one class, a plain one too. A class with `Perform` methods for several argument types
+- `WithJob<TJob>()` registers one class, a plain one too. A class with `PerformAsync`/`Perform` methods for several argument types
   needs `WithJob<TJob, TArgs>()`.
 
 A class that can't be a job is a compile error, not a runtime surprise: see the
@@ -177,4 +178,4 @@ don't hold up short jobs. Pass the token to everything you await: a job that ign
 
 A synchronous job (`Job<…>`, or a plain class with a synchronous `Perform`) runs on the thread pool. Past its timeout it's
 abandoned like any other. A `Job<…>` gets no token, though, so nothing can stop it early: if it may need stopping, make it
-a `JobAsync<…>`, or a plain class whose `Perform` takes a `CancellationToken`.
+a `JobAsync<…>`, or a plain class whose `PerformAsync` takes a `CancellationToken`.

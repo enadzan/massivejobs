@@ -71,7 +71,7 @@ namespace MassiveJobs.AotSmoke
 
     public sealed class DerivedJob : JobAsync<DerivedJob, SmokeArgs>
     {
-        public override Task Perform(SmokeArgs args, CancellationToken cancellationToken)
+        public override Task PerformAsync(SmokeArgs args, CancellationToken cancellationToken)
         {
             if (args.Name == "derived" && args.Count == 1) Program.Done.Signal();
             return Task.CompletedTask;
