@@ -68,6 +68,52 @@ attempt). Time advanced before a timer exists doesn't count for it.
 The same works for retries (advance past the backoff), job timeouts and [periodic jobs](../periodic-jobs/) (advance to the
 next run time).
 
+## Code that publishes with the static API
+
+Code that calls `SendWelcomeEmail.PublishAsync(...)` needs no publisher passed in, and its test needs no broker either.
+Run it inside a [`JobBatch`](../jobs/#several-jobs-together) with a fake `IJobPublisher`: the static methods add their
+jobs to the batch, and the batch hands them to the fake when it ends.
+
+```csharp
+public class FakeJobPublisher : IJobPublisher
+{
+    public List<JobInfo> Jobs { get; } = new();
+
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    public Task PublishAsync(IEnumerable<JobInfo> jobs, CancellationToken cancellationToken = default)
+    {
+        Jobs.AddRange(jobs);
+        return Task.CompletedTask;
+    }
+
+    public void Publish(IEnumerable<JobInfo> jobs) => Jobs.AddRange(jobs);
+
+    public void Dispose() { }
+}
+```
+
+```csharp
+var publisher = new FakeJobPublisher();
+
+await JobBatch.DoAsync(() => customers.RegisterAsync(customer), publisher);
+
+var job = publisher.Jobs.Single();
+Assert.AreEqual(typeof(SendWelcomeEmail), job.JobType);
+Assert.AreEqual(customer.Id, job.Args);
+```
+
+The batch flows with the test's `async` calls, so tests that do this can run in parallel: nothing static is set. A job
+published with `runIn` is due at the fake's `TimeProvider` time plus the delay: give it a `FakeTimeProvider` to check
+`RunAtUtc` exactly. Jobs published with an explicit `IJobPublisher` inside the batch reach the fake too. What differs
+from running without a batch:
+
+- The fake gets all the jobs in one call, when the code under test returns.
+- If the code under test throws, the batch publishes nothing, while without a batch the jobs published before the
+  exception would have gone out.
+- A job published by a task that outlives the call (fire and forget) misses the batch and goes to the static instance,
+  which throws if nothing initialized it.
+
 ## Testing a job on its own
 
 A job is a class: construct it with fakes and call `PerformAsync` (or `Perform`). That covers its logic; the in-memory broker covers its
