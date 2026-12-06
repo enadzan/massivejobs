@@ -1,5 +1,16 @@
 ﻿# Changelog
 
+## Unreleased
+
+### Added
+
+- **RabbitMQ options can change while the app runs.** With reloadable configuration (`BindConfiguration("RabbitMq")`
+  and a provider that reloads: a secret store, service discovery), changed options (credentials, hosts, ...) apply from
+  the next connection on, without a restart; an open connection is kept until it closes (RabbitMQ closes the
+  connections of a deleted user). Reloaded options that fail validation are logged and ignored, and the last valid ones
+  stay. Log events 1013-1014. Moving to another broker strands the jobs waiting on the old one: the new docs page
+  "Moving to another broker" describes how to move them (shovels).
+
 ## 1.2.0 (2026-12-06)
 
 ### Changed

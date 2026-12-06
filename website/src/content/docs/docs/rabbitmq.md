@@ -30,10 +30,39 @@ Or the properties, e.g. for a cluster:
 })
 ```
 
-Each app opens one connection, named `MassiveJobs.NET/{your app's assembly}` in the management UI, with channels for
-publishing and for each worker. A lost connection is re-established: each worker restarts on its own, with a backoff of
+An app opens up to three connections, each named `MassiveJobs.NET/{your app's assembly}` in the management UI: one for
+publishing, at the first publish; one for its workers, with a channel per worker, when they start; and one for
+[`IFailedJobs`](../failures-and-retries/#the-failed-queue), when it's first used. A lost connection is re-established: each worker restarts on its own, with a backoff of
 1 to 60 seconds, and publishing reconnects on demand. Meanwhile the [health check](../observability/#health-check) reports
 the workers as degraded.
+
+### Hosts and credentials that change
+
+MassiveJobs follows the current `RabbitMqOptions`, so options that come from reloadable configuration apply without a
+restart: credentials rotated by a secret store, your cluster's nodes from service discovery. Bind them so that
+.NET knows when they change, with `BindConfiguration` (or `Bind`) and a configuration provider that reloads, such as
+a Key Vault or Consul provider, or a Kubernetes secret mounted as a file with `reloadOnChange` (Kubernetes swaps a
+symlink to update it, which .NET's file watcher misses: set `DOTNET_USE_POLLING_FILE_WATCHER=true`):
+
+```csharp
+builder.Services.AddMassiveJobs().WithJobsFromAssemblyOf<Program>().UseRabbitMq();
+builder.Services.AddOptions<RabbitMqOptions>().BindConfiguration("RabbitMq");
+```
+
+A lambda given to `UseRabbitMq` that reads configuration runs again only when the options are rebuilt, and nothing
+rebuilds them unless something bound to configuration has changed.
+
+- **Changed options apply from the next connection on**: credentials, hosts, port, virtual host, TLS. The open
+  connections are kept. When the broker closes them (RabbitMQ closes the connections of a deleted user, a node that
+  goes away closes its own), the workers and publishing reconnect with the new options.
+- **Another broker** is a different set of queues: the jobs waiting on the old one (scheduled, retries, failed) would
+  stay there, and the open connections stay on it until they close: until the apps restart, publishing and the workers
+  can be on different brokers. Move the messages and restart the apps: see
+  [Moving to another broker](../moving-to-another-broker/).
+- **Options that fail validation** are logged (log event 1014) when they're reloaded, and ignored: the last valid ones
+  stay. Values that didn't change (a reload of unrelated configuration) change nothing.
+- An app that registers a `RabbitMqOptions` instance of its own (`services.AddSingleton(new RabbitMqOptions { … })`,
+  or an `IOptions<RabbitMqOptions>` with `Options.Create`) keeps it as it is.
 
 ## What MassiveJobs declares
 

@@ -47,5 +47,11 @@ namespace MassiveJobs.RabbitMqBroker
 
         [LoggerMessage(EventId = 1012, Level = LogLevel.Debug, Message = "Failed disposing a publisher channel")]
         public static partial void PublisherChannelDisposeFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = 1013, Level = LogLevel.Information, Message = "RabbitMQ options changed: new connections use them")]
+        public static partial void OptionsChanged(ILogger logger);
+
+        [LoggerMessage(EventId = 1014, Level = LogLevel.Error, Message = "Reloaded RabbitMQ options are invalid and were ignored; connecting with the last valid ones")]
+        public static partial void InvalidOptionsIgnored(ILogger logger, Exception exception);
     }
 }

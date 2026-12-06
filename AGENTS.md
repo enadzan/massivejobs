@@ -57,7 +57,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `MassiveJobs.Core.Generators/` | The source generator (`JobsGenerator`, diagnostics MJ0001–MJ0008), packed into the Core package as its analyzer |
 | `MassiveJobs.Core.Generators.Tests/` | MSTest 4: runs the generator on test code with `CSharpGeneratorDriver` and compiles the result |
 | `MassiveJobs.AotSmoke/` | Runs both kinds of jobs with a `JsonSerializerContext`; CI publishes it with Native AOT (warnings are errors) and runs it |
-| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport and `UseRabbitMq` (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4) |
+| `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport and `UseRabbitMq` (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4). Publisher, consumer and queue browser each have a connection; they share the internal `RabbitMqOptionsSource`. It watches the options' change tokens, then builds the options once with the factory (not `IOptions.Value`, which would build them twice); each reload rebuilds them in the change callback, catching (not `IOptionsMonitor`, which would throw invalid options into the configuration provider): valid ones replace the current, invalid ones are logged and ignored. Each (re)connect uses the current options; open connections are kept. Moving to another broker strands delayed and failed messages: restart plus shovels, docs page "Moving to another broker" (a live switch and a same-broker check were tried and dropped). The public constructors and an app-registered `RabbitMqOptions` or `IOptions<RabbitMqOptions>` instance are fixed options |
 | `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages of the 1.0 wire format |
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
 | `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory or RabbitMQ). For comparing commits on one machine |
@@ -119,7 +119,7 @@ Queues are declared once with their arguments; RabbitMQ refuses a redeclaration 
 
 Baseline (2026-12-06): build has 0 warnings. `MassiveJobs.Core.Tests` 226/226 on net10.0 and net11.0, about 10 s per TFM.
 `MassiveJobs.Core.Generators.Tests` 17/17 per TFM, about 1 s.
-`MassiveJobs.RabbitMqBroker.Tests` 17/17 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
+`MassiveJobs.RabbitMqBroker.Tests` 24/24 per TFM, about 40 s per TFM. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
 job; in-memory about 780,000-900,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.
 The benchmark's job is a `JobAsync` that finishes synchronously, so the drain measures the library's overhead. A sync

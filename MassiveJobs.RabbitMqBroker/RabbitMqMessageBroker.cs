@@ -16,34 +16,59 @@ namespace MassiveJobs.RabbitMqBroker
     /// <summary>
     /// Shared connection handling for the RabbitMQ publisher and consumer. Needs RabbitMQ 4.4 or later. The connection is created on first use and
     /// re-created on the next use after it closed; the library's automatic recovery is off, because MassiveJobs'
-    /// workers re-create their receivers themselves.
+    /// workers re-create their receivers themselves. With <c>UseRabbitMq</c>'s registration the options follow reloaded
+    /// configuration from the next connection on (an open connection is kept).
     /// </summary>
     public abstract class RabbitMqMessageBroker : IDisposable, IAsyncDisposable
     {
         private protected readonly ILogger Logger;
         private protected readonly string ExchangeName;
         private protected readonly MassiveJobsOptions MassiveJobsOptions;
-        private protected readonly RabbitMqOptions RabbitMqOptions;
 
         private readonly SemaphoreSlim _connectionLock = new SemaphoreSlim(1, 1);
-        private readonly ConnectionFactory _connectionFactory;
+        private readonly RabbitMqOptionsSource _optionsSource;
+
+        // Built from _options; replaced (under _connectionLock) when the options change.
+        private RabbitMqOptions _options;
+        private ConnectionFactory _connectionFactory;
 
         // The nodes to try, or null to connect to the connection string's host.
-        private readonly IList<string>? _hostNames;
+        private IList<string>? _hostNames;
 
         private volatile IConnection? _connection;
         private int _disposed;
 
-        private protected RabbitMqMessageBroker(RabbitMqOptions rabbitMqOptions, MassiveJobsOptions massiveJobsOptions, ILogger logger)
+        /// <param name="optionsSource">The options: read here and before each connection.</param>
+        private protected RabbitMqMessageBroker(RabbitMqOptionsSource optionsSource, MassiveJobsOptions massiveJobsOptions, ILogger logger)
         {
+            if (optionsSource == null) throw new ArgumentNullException(nameof(optionsSource));
+
             Logger = logger;
             ExchangeName = $"{massiveJobsOptions.NamePrefix}massivejobs.direct";
 
-            RabbitMqOptions = rabbitMqOptions;
             MassiveJobsOptions = massiveJobsOptions;
 
-            _connectionFactory = CreateConnectionFactory(rabbitMqOptions);
-            _hostNames = rabbitMqOptions.GetUri() != null ? null : rabbitMqOptions.HostNames ?? new[] { RabbitMqOptions.DefaultHostName };
+            _optionsSource = optionsSource;
+            _options = optionsSource.Current;
+            _connectionFactory = CreateConnectionFactory(_options);
+            _hostNames = GetHostNames(_options);
+        }
+
+        private static IList<string>? GetHostNames(RabbitMqOptions options)
+            => options.GetUri() != null ? null : options.HostNames ?? new[] { RabbitMqOptions.DefaultHostName };
+
+        /// <summary>
+        /// Uses the current options for the next connection if they changed (the source keeps the last valid ones).
+        /// Called under <see cref="_connectionLock"/>.
+        /// </summary>
+        private void RefreshOptions()
+        {
+            var options = _optionsSource.Current;
+            if (ReferenceEquals(options, _options)) return;
+
+            _connectionFactory = CreateConnectionFactory(options);
+            _hostNames = GetHostNames(options);
+            _options = options;
         }
 
         /// <summary>
@@ -69,7 +94,7 @@ namespace MassiveJobs.RabbitMqBroker
             {
                 factory.Port = options.Port;
                 factory.UserName = options.Username ?? RabbitMqOptions.DefaultUser;
-                factory.Password = options.Password ?? RabbitMqOptions.DefaultUser;
+                factory.Password = options.Password ?? RabbitMqOptions.DefaultPassword;
                 factory.VirtualHost = options.VirtualHost ?? RabbitMqOptions.DefaultVirtualHost;
                 factory.Ssl.Enabled = options.SslEnabled;
             }
@@ -102,6 +127,8 @@ namespace MassiveJobs.RabbitMqBroker
                     _connection = null;
                     await DisposeConnectionAsync(connection).ConfigureAwait(false);
                 }
+
+                RefreshOptions();
 
                 Log.Connecting(Logger);
 
