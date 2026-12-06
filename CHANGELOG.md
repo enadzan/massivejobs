@@ -1,5 +1,20 @@
 ﻿# Changelog
 
+## Unreleased
+
+### Changed
+
+- **`JobAsync` jobs override `PerformAsync`.** `JobAsync<TJob, TArgs>.PerformAsync(TArgs, CancellationToken)` and
+  `JobAsync<TJob>.PerformAsync(CancellationToken)` are the methods to override. `Perform`, their 1.0 name, is obsolete
+  (warning CS0672) but still works: the default `PerformAsync` calls it, so jobs written for 1.0 and 1.1 run unchanged,
+  compiled against 1.2 or not. A `JobAsync` class that overrides neither is the new compile error MJ0008 (from the C#
+  source generator: where it doesn't run, such a class compiles and each run fails with NotImplementedException).
+  Two cases need a change: an override of `Perform` that calls `PerformAsync` without overriding it recurses (override
+  `PerformAsync` instead), and a job class that declares its own `PerformAsync` now hides the base method (warning CS0114:
+  make it the override).
+- **Plain-class jobs can name their method `PerformAsync`**, with the same shapes as `Perform`. It counts only in a class
+  without a public `Perform`, so a class that has one runs it as before.
+
 ## 1.1.0 (2026-12-03)
 
 ### Added

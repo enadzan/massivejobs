@@ -1,1 +1,7 @@
 ﻿#nullable enable
+*REMOVED*abstract MassiveJobs.Core.JobAsync<TJob, TArgs>.Perform(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+*REMOVED*abstract MassiveJobs.Core.JobAsync<TJob>.Perform(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+virtual MassiveJobs.Core.JobAsync<TJob, TArgs>.Perform(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+virtual MassiveJobs.Core.JobAsync<TJob, TArgs>.PerformAsync(TArgs args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+virtual MassiveJobs.Core.JobAsync<TJob>.Perform(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+virtual MassiveJobs.Core.JobAsync<TJob>.PerformAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

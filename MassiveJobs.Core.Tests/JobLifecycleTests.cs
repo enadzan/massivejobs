@@ -326,7 +326,7 @@ namespace MassiveJobs.Core.Tests
             public static int Started;
             public static TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
 
-            public override async Task Perform(CancellationToken cancellationToken)
+            public override async Task PerformAsync(CancellationToken cancellationToken)
             {
                 Interlocked.Increment(ref Started);
 
@@ -341,7 +341,7 @@ namespace MassiveJobs.Core.Tests
             public static int Started;
             public static TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
 
-            public override async Task Perform(CancellationToken cancellationToken)
+            public override async Task PerformAsync(CancellationToken cancellationToken)
             {
                 // Runs inside the runner's call to Perform, before the job's first await.
                 Time?.Advance(TimeSpan.FromMilliseconds(1499));
@@ -384,7 +384,7 @@ namespace MassiveJobs.Core.Tests
                 Service = service;
             }
 
-            public override async Task Perform(CancellationToken cancellationToken)
+            public override async Task PerformAsync(CancellationToken cancellationToken)
             {
                 Interlocked.Increment(ref Started);
 

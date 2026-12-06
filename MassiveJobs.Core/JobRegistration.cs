@@ -122,7 +122,7 @@ namespace MassiveJobs.Core
         // A class derived from JobAsync<…> is awaited. One derived from Job<…> is synchronous: the runner runs it on the
         // thread pool, like a plain class's synchronous Perform, so an explicit timeout can abandon it.
         private static readonly JobInvoker AsyncBaseClassInvoker =
-            new JobInvoker(true, (job, args, ct) => ((IJobPerformer)job).Perform(args, ct));
+            new JobInvoker(true, (job, args, ct) => ((IJobPerformer)job).PerformAsync(args, ct));
 
         private static readonly JobInvoker SyncBaseClassInvoker =
             new JobInvoker(false, (job, args, ct) => { ((ISyncJobPerformer)job).Perform(args); return null; });

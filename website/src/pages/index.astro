@@ -11,7 +11,7 @@ const docs = (slug: string) => `${base}docs/${slug}/`;
 const job = `
 public class SendWelcomeEmail(IMailer mailer) : JobAsync<SendWelcomeEmail, int>
 {
-    public override Task Perform(int customerId, CancellationToken ct)
+    public override Task PerformAsync(int customerId, CancellationToken ct)
         => mailer.SendWelcomeAsync(customerId, ct);
 }
 `;
@@ -25,14 +25,17 @@ builder.Services.AddMassiveJobs()
 
 const publish = `
 // now
-await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id);
+await SendWelcomeEmail.PublishAsync(customer.Id);
 
 // in an hour: the broker holds it until then
-await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id, TimeSpan.FromHours(1));
+await SendWelcomeEmail.PublishAsync(customer.Id, TimeSpan.FromHours(1));
+
+// or through DI, e.g. in a test or a library
+await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id);
 `;
 
 const steps = [
-  { title: 'Write a job', text: 'A class with a <code>Perform</code> method. Its constructor gets your services, from a scope of its own.', code: job, file: 'SendWelcomeEmail.cs', label: 'A job class', more: { href: docs('jobs'), text: 'Jobs' } },
+  { title: 'Write a job', text: 'A class with a <code>PerformAsync</code> method. Its constructor gets your services, from a scope of its own.', code: job, file: 'SendWelcomeEmail.cs', label: 'A job class', more: { href: docs('jobs'), text: 'Jobs' } },
   { title: 'Register it', text: 'Once in every app that publishes or runs jobs. The jobs are found when the project compiles.', code: register, file: 'Program.cs', label: 'Register MassiveJobs and RabbitMQ', more: { href: docs('getting-started'), text: 'Getting started' } },
   { title: 'Publish', text: 'From any app. A worker in any app that runs workers picks it up, now or when it is due.', code: publish, file: 'CustomersController.cs', label: 'Publish a job now and in an hour', more: { href: docs('scheduling'), text: 'Scheduling' } },
 ];

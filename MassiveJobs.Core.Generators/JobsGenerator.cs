@@ -15,7 +15,7 @@ namespace MassiveJobs.Core.Generators
     /// reflection (and under trimming and Native AOT):
     /// <list type="bullet">
     /// <item>the project's classes derived from <c>Job</c>/<c>JobAsync</c>, for <c>WithJobsFromAssembly</c>;</item>
-    /// <item>an invoker for every plain-class job (one with a <c>Perform</c> method, not derived from <c>Job</c>/<c>JobAsync</c>)
+    /// <item>an invoker for every plain-class job (one with a <c>PerformAsync</c> or <c>Perform</c> method, not derived from <c>Job</c>/<c>JobAsync</c>)
     /// passed as a type argument marked <c>[JobTypeArgument]</c>, e.g. at <c>WithJob&lt;T&gt;()</c>.</item>
     /// </list>
     /// The generated code compiles as C# 7.3, the default of .NET Framework projects.
@@ -88,6 +88,12 @@ namespace MassiveJobs.Core.Generators
             // A partial class is declared more than once: report it at its first declaration only.
             if (type.DeclaringSyntaxReferences.Length > 1 && type.DeclaringSyntaxReferences[0].GetSyntax(ct) != ctx.Node) return null;
 
+            if (IsJobAsyncWithoutPerform(type))
+            {
+                var location = ((ClassDeclarationSyntax)ctx.Node).Identifier.GetLocation();
+                return new JobClass(type.ToDisplayString(TypeNameFormat), Diagnostic.Create(Diagnostics.NoPerformAsync, location, type.Name));
+            }
+
             var name = type.ToDisplayString(TypeNameFormat);
 
             if (!ctx.SemanticModel.Compilation.IsSymbolAccessibleWithin(type, ctx.SemanticModel.Compilation.Assembly))
@@ -104,6 +110,25 @@ namespace MassiveJobs.Core.Generators
             for (var t = type; t != null; t = t.ContainingType)
             {
                 if (t.TypeParameters.Length > 0) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// A class derived from <c>JobAsync</c> that overrides neither <c>PerformAsync</c> nor the obsolete <c>Perform</c>
+        /// (its 1.0 name): its run would fail with NotImplementedException.
+        /// </summary>
+        private static bool IsJobAsyncWithoutPerform(INamedTypeSymbol type)
+        {
+            for (var t = type; t != null; t = t.BaseType)
+            {
+                if (t.Name == "JobAsync" && t.ContainingNamespace?.ToDisplayString() == CoreNamespace) return true;
+                if (t.Name == "JobBase" && t.ContainingNamespace?.ToDisplayString() == CoreNamespace) return false;
+
+                var overrides = t.GetMembers("PerformAsync").Concat(t.GetMembers("Perform"))
+                    .OfType<IMethodSymbol>().Any(m => m.IsOverride && !m.IsAbstract);
+                if (overrides) return false;
             }
 
             return false;
@@ -263,7 +288,7 @@ namespace MassiveJobs.Core.Generators
                     if (!argsTypes.Any(t => t == null ? p.ArgsType == null : SymbolEqualityComparer.Default.Equals(t, p.ArgsType))) argsTypes.Add(p.ArgsType);
                 }
 
-                if (argsTypes.Count == 0) return Error(Diagnostics.NotAJob, location, jobName, "it isn't derived from Job or JobAsync, and it has no public Perform method");
+                if (argsTypes.Count == 0) return Error(Diagnostics.NotAJob, location, jobName, "it isn't derived from Job or JobAsync, and it has no public PerformAsync or Perform method");
 
                 if (argsTypes.Count > 1)
                 {
@@ -287,7 +312,8 @@ namespace MassiveJobs.Core.Generators
                 jobType.ToDisplayString(TypeNameFormat),
                 perform.ArgsType?.ToDisplayString(TypeNameFormat) ?? VoidArgsName,
                 shape,
-                GetResult(perform.Method.ReturnType)), null);
+                GetResult(perform.Method.ReturnType),
+                perform.Method.Name), null);
         }
 
         private static JobCall Error(DiagnosticDescriptor descriptor, Location location, params object[] args)
@@ -307,7 +333,7 @@ namespace MassiveJobs.Core.Generators
 
             public IMethodSymbol Method { get; }
 
-            /// <summary>Null for a Perform without arguments (VoidArgs).</summary>
+            /// <summary>Null for a method without arguments (VoidArgs).</summary>
             public ITypeSymbol? ArgsType { get; }
 
             public bool TakesToken { get; }
@@ -315,15 +341,22 @@ namespace MassiveJobs.Core.Generators
 
         /// <summary>
         /// The public instance Perform methods, the type's own and inherited ones: (), (CancellationToken), (TArgs) and
-        /// (TArgs, CancellationToken).
+        /// (TArgs, CancellationToken); the PerformAsync methods instead when it has none. A class with a Perform keeps
+        /// running it as in 1.1, whatever PerformAsync methods it has (helpers, say).
         /// </summary>
         private static List<Perform> GetPerformMethods(ITypeSymbol jobType)
+        {
+            var performs = GetPerformMethods(jobType, "Perform");
+            return performs.Count > 0 ? performs : GetPerformMethods(jobType, "PerformAsync");
+        }
+
+        private static List<Perform> GetPerformMethods(ITypeSymbol jobType, string name)
         {
             var performs = new List<Perform>();
 
             for (var t = jobType; t != null; t = t.BaseType)
             {
-                foreach (var method in t.GetMembers("Perform").OfType<IMethodSymbol>())
+                foreach (var method in t.GetMembers(name).OfType<IMethodSymbol>())
                 {
                     if (method.DeclaredAccessibility != Accessibility.Public || method.IsStatic || method.IsGenericMethod
                         || method.MethodKind != MethodKind.Ordinary || method.Parameters.Any(p => p.RefKind != RefKind.None))
@@ -444,7 +477,7 @@ namespace MassiveJobs.Core.Generators
                     break;
             }
 
-            var call = $"(({job.JobTypeName})job).Perform({arguments})";
+            var call = $"(({job.JobTypeName})job).{job.MethodName}({arguments})";
 
             switch (job.Result)
             {

@@ -12,7 +12,7 @@ wait in the broker. If you need jobs inside your database transactions, see [Xac
 ```csharp
 public class SendWelcomeEmail(IMailer mailer) : JobAsync<SendWelcomeEmail, int>
 {
-    public override Task Perform(int customerId, CancellationToken ct)
+    public override Task PerformAsync(int customerId, CancellationToken ct)
         => mailer.SendWelcomeAsync(customerId, ct);
 }
 

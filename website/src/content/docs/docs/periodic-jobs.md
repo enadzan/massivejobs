@@ -12,7 +12,7 @@ run, however many apps define it.
 [PeriodicJob("report.daily", "0 0 6 * * ?", TimeZone = "Europe/Sarajevo")]
 public class Housekeeping(AppDbContext db) : JobAsync<Housekeeping>
 {
-    public override Task Perform(CancellationToken cancellationToken) => ...;
+    public override Task PerformAsync(CancellationToken cancellationToken) => ...;
 }
 ```
 
@@ -37,7 +37,7 @@ A class can have several attributes, e.g. one per config:
 [PeriodicJob("sync.us", "0 */10 * * * *", Config = "us")]
 public class SyncRegion(IRegionSync sync) : JobAsync<SyncRegion, string>
 {
-    public override Task Perform(string region, CancellationToken cancellationToken) => sync.RunAsync(region, cancellationToken);
+    public override Task PerformAsync(string region, CancellationToken cancellationToken) => sync.RunAsync(region, cancellationToken);
 }
 ```
 
@@ -78,7 +78,7 @@ A run publishes the job whether or not the job of the run before it has finished
 [PeriodicJob("report.orders", "0 */5 * * * *", DisableConcurrentExecution = true, TimeoutMs = 30 * 60_000)]
 public class OrdersReport(ReportBuilder reports) : JobAsync<OrdersReport>
 {
-    public override Task Perform(CancellationToken cancellationToken) => reports.BuildAsync(cancellationToken);
+    public override Task PerformAsync(CancellationToken cancellationToken) => reports.BuildAsync(cancellationToken);
 }
 ```
 

@@ -149,7 +149,7 @@ namespace MassiveJobs.Benchmarks
             _counter = counter;
         }
 
-        public override Task Perform(CancellationToken cancellationToken)
+        public override Task PerformAsync(CancellationToken cancellationToken)
         {
             _counter.Increment();
             return Task.CompletedTask;

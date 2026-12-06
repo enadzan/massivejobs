@@ -188,7 +188,7 @@ namespace MassiveJobs.Core.Tests
                 _counter = counter;
             }
 
-            public override Task Perform(int amount, CancellationToken cancellationToken)
+            public override Task PerformAsync(int amount, CancellationToken cancellationToken)
             {
                 Interlocked.Add(ref _counter.Value, amount);
                 return Task.CompletedTask;
@@ -204,7 +204,7 @@ namespace MassiveJobs.Core.Tests
                 _counter = counter;
             }
 
-            public override Task Perform(CancellationToken cancellationToken)
+            public override Task PerformAsync(CancellationToken cancellationToken)
             {
                 Interlocked.Increment(ref _counter.Value);
                 return Task.CompletedTask;
