@@ -36,9 +36,15 @@ namespace MassiveJobs.RedisBroker.Tests
         [TestCleanup]
         public async Task Cleanup()
         {
-            foreach (var queue in new[] { _queue, _options.FailedQueueName })
+            if (_connection == null) return;
+
+            // Without Redis, Init failed before the database was set: nothing to delete
+            if (_db != null)
             {
-                await _db.KeyDeleteAsync(new[] { RedisKeys.Ready(queue), RedisKeys.Delayed(queue), RedisKeys.Schedule(queue) });
+                foreach (var queue in new[] { _queue, _options.FailedQueueName })
+            {
+                    await _db.KeyDeleteAsync(new[] { RedisKeys.Ready(queue), RedisKeys.Delayed(queue), RedisKeys.Schedule(queue) });
+                }
             }
 
             await _connection.DisposeAsync();
@@ -128,6 +134,50 @@ namespace MassiveJobs.RedisBroker.Tests
         }
 
         [TestMethod]
+        public async Task A_local_delivery_time_is_converted_to_utc()
+        {
+            var deliverAtUtc = DateTime.UtcNow.AddMinutes(5);
+
+            await CreatePublisher().PublishAsync(_queue, new[] { Message("later", deliverAtUtc.ToLocalTime()) });
+
+            var schedule = await _db.SortedSetRangeByRankWithScoresAsync(RedisKeys.Schedule(_queue));
+            Assert.AreEqual(new DateTimeOffset(deliverAtUtc).ToUnixTimeMilliseconds(), (long)schedule[0].Score);
+        }
+
+        [TestMethod]
+        public void A_queues_keys_share_a_hash_slot_whatever_its_name()
+        {
+            Assert.AreEqual(12182, HashSlot("foo"), "CLUSTER KEYSLOT foo");
+
+            foreach (var queue in new[] { _queue, "}odd{name}", "{", "}" })
+            {
+                var slots = new[] { RedisKeys.Ready(queue), RedisKeys.Delayed(queue), RedisKeys.Schedule(queue) }
+                    .Select(k => HashSlot(k)).Distinct().ToArray();
+                Assert.HasCount(1, slots, queue);
+            }
+        }
+
+        /// <summary>Redis Cluster's slot of a key: CRC16 (XMODEM) of its hash tag if it has a non-empty one, else of the key.</summary>
+        private static int HashSlot(string key)
+        {
+            var start = key.IndexOf('{');
+            if (start >= 0)
+            {
+                var end = key.IndexOf('}', start + 1);
+                if (end > start + 1) key = key.Substring(start + 1, end - start - 1);
+            }
+
+            ushort crc = 0;
+            foreach (var b in Encoding.UTF8.GetBytes(key))
+            {
+                crc ^= (ushort)(b << 8);
+                for (var i = 0; i < 8; i++) crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
+            }
+
+            return crc % 16384;
+        }
+
+        [TestMethod]
         public async Task Header_values_are_stored_as_text_and_null_ones_left_out()
         {
             var headers = new Dictionary<string, object>
@@ -192,6 +242,25 @@ namespace MassiveJobs.RedisBroker.Tests
 
             RedisConnection.CheckServerVersion(new Version(8, 8), "redis:6379");
             RedisConnection.CheckServerVersion(new Version(9, 0), "redis:6379");
+        }
+
+        [TestMethod]
+        public async Task A_connect_that_reaches_no_server_fails_and_the_next_use_tries_again()
+        {
+            // abortConnect=false: StackExchange.Redis returns before any server is connected
+            var connection = new RedisConnection(ConfigurationOptions.Parse("localhost:1,abortConnect=false,connectTimeout=200"),
+                NullLogger<RedisConnection>.Instance);
+            try
+            {
+                var ex = await Assert.ThrowsAsync<RedisConnectionException>(() => connection.GetDatabaseAsync(default));
+                StringAssert.Contains(ex.Message, "localhost:1");
+
+                await Assert.ThrowsAsync<RedisConnectionException>(() => connection.GetDatabaseAsync(default));
+            }
+            finally
+            {
+                await connection.DisposeAsync();
+            }
         }
 
         [TestMethod]

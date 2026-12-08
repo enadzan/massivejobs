@@ -3,19 +3,20 @@ using StackExchange.Redis;
 namespace MassiveJobs.RedisBroker
 {
     /// <summary>
-    /// The keys of a queue. They share a hash tag, the queue name in braces, so a Redis Cluster keeps them on one node and
-    /// one script can use all of them.
+    /// The keys of a queue: <c>{mj:queue}:ready</c> and so on. They share a hash tag, so a Redis Cluster keeps them on one
+    /// node and one script can use all of them. The tag starts with <c>mj:</c>, so it's never empty, whatever braces the
+    /// queue name has (an empty tag would hash each whole key).
     /// </summary>
     internal static class RedisKeys
     {
         /// <summary>The stream the workers read: messages to run now.</summary>
-        public static RedisKey Ready(string queueName) => "{" + queueName + "}:ready";
+        public static RedisKey Ready(string queueName) => "{mj:" + queueName + "}:ready";
 
         /// <summary>The stream that holds delayed messages until their time; <see cref="Schedule"/> has their ids.</summary>
-        public static RedisKey Delayed(string queueName) => "{" + queueName + "}:delayed";
+        public static RedisKey Delayed(string queueName) => "{mj:" + queueName + "}:delayed";
 
         /// <summary>The sorted set of the delayed messages' ids, by delivery time (Unix milliseconds).</summary>
-        public static RedisKey Schedule(string queueName) => "{" + queueName + "}:schedule";
+        public static RedisKey Schedule(string queueName) => "{mj:" + queueName + "}:schedule";
     }
 
     /// <summary>The fields of a message in a stream.</summary>

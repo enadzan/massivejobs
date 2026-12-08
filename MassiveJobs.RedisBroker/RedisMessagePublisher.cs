@@ -12,8 +12,10 @@ namespace MassiveJobs.RedisBroker
 {
     /// <summary>
     /// Publishes to a queue's streams: a message to run now to its ready stream, a delayed one (scheduled jobs, retries,
-    /// periodic runs) to its delayed stream, with its id in the schedule by delivery time. One script per call, so a batch
-    /// is stored whole or not at all. The reply means the primary has the messages in memory; how durable they are is the
+    /// periodic runs) to its delayed stream, with its id in the schedule by delivery time. One script per call: no other
+    /// client sees part of a batch, and a server out of memory refuses the script before it writes anything. Redis doesn't
+    /// undo a script's writes, so an error partway (a key of another type) keeps the messages before it; delivery is
+    /// at-least-once anyway. The reply means the primary has the messages in memory; how durable they are is the
     /// server's configuration (persistence, replication), so <see cref="RawMessage.IsPersistent"/> isn't used.
     /// </summary>
     internal sealed class RedisMessagePublisher : IMessagePublisher
@@ -22,8 +24,10 @@ namespace MassiveJobs.RedisBroker
         // ARGV: 1 the queue's length limit (0: none), 2 the message count, then for each message: its delivery time in Unix
         // milliseconds (0: now), its field count, its fields and values.
         // A delivery time that has come (the server's clock, like RabbitMQ's delays) goes to the ready stream at once.
-        // The limit counts the ready stream (read and not yet acknowledged messages too) and the delayed messages.
-        internal const string PublishScript = @"
+        // The limit counts the ready stream (read and not yet acknowledged messages too) and the delayed messages. XLEN counts
+        // every entry, so the consumer must delete what it acknowledges (XACKDEL), or the queue would look full one day.
+        // The shebang: Redis checks for memory before the script runs (deny-oom), not at its first write.
+        internal const string PublishScript = @"#!lua
 local limit = tonumber(ARGV[1])
 local count = tonumber(ARGV[2])
 if limit > 0 and redis.call('XLEN', KEYS[1]) + redis.call('ZCARD', KEYS[3]) + count > limit then
@@ -122,8 +126,10 @@ return count";
         {
             if (!message.DeliverAtUtc.HasValue) return 0;
 
+            // Core passes UTC; a local time is converted, and one of unspecified kind is taken as UTC
             var deliverAt = message.DeliverAtUtc.Value;
-            if (deliverAt.Kind != DateTimeKind.Utc) deliverAt = DateTime.SpecifyKind(deliverAt, DateTimeKind.Utc);
+            if (deliverAt.Kind == DateTimeKind.Local) deliverAt = deliverAt.ToUniversalTime();
+            else if (deliverAt.Kind != DateTimeKind.Utc) deliverAt = DateTime.SpecifyKind(deliverAt, DateTimeKind.Utc);
 
             return Math.Max(1, new DateTimeOffset(deliverAt).ToUnixTimeMilliseconds());
         }
