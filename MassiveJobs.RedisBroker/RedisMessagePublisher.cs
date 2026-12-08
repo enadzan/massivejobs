@@ -26,6 +26,8 @@ namespace MassiveJobs.RedisBroker
         // A delivery time that has come (the server's clock, like RabbitMQ's delays) goes to the ready stream at once.
         // The limit counts the ready stream (read and not yet acknowledged messages too) and the delayed messages. XLEN counts
         // every entry, so the consumer must delete what it acknowledges (XACKDEL), or the queue would look full one day.
+        // A call over the limit is refused whole (RabbitMQ rejects per message, but then the call fails too, and the caller
+        // republishes the accepted ones); calls are batches of PublishBatchSize (default 100) or single messages.
         // The shebang: Redis checks for memory before the script runs (deny-oom), not at its first write.
         internal const string PublishScript = @"#!lua
 local limit = tonumber(ARGV[1])
@@ -134,7 +136,10 @@ return count";
             return Math.Max(1, new DateTimeOffset(deliverAt).ToUnixTimeMilliseconds());
         }
 
-        /// <summary>Text: the workers read header values as strings (numbers in invariant format).</summary>
+        /// <summary>
+        /// Text: the workers read header values as strings (numbers in invariant format). Headers are strings, byte arrays
+        /// (UTF-8 text) or integers, all Core writes; other types (dates, doubles) wouldn't come back exactly.
+        /// </summary>
         private static RedisValue ToHeaderValue(object value)
         {
             switch (value)

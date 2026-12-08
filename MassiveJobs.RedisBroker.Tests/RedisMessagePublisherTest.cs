@@ -42,7 +42,7 @@ namespace MassiveJobs.RedisBroker.Tests
             if (_db != null)
             {
                 foreach (var queue in new[] { _queue, _options.FailedQueueName })
-            {
+                {
                     await _db.KeyDeleteAsync(new[] { RedisKeys.Ready(queue), RedisKeys.Delayed(queue), RedisKeys.Schedule(queue) });
                 }
             }
@@ -123,7 +123,7 @@ namespace MassiveJobs.RedisBroker.Tests
         }
 
         [TestMethod]
-        public async Task A_local_delivery_time_is_taken_as_utc()
+        public async Task An_unspecified_delivery_time_is_taken_as_utc()
         {
             var deliverAt = DateTime.SpecifyKind(DateTime.UtcNow.AddMinutes(5), DateTimeKind.Unspecified);
 

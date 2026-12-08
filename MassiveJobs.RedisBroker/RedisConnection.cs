@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -25,6 +27,10 @@ namespace MassiveJobs.RedisBroker
         private readonly ConfigurationOptions _configuration;
         private readonly ILogger _logger;
         private readonly SemaphoreSlim _connectLock = new SemaphoreSlim(1, 1);
+
+        // The endpoints whose failure was logged as a warning: StackExchange.Redis reports every failed reconnect attempt,
+        // so the repeats are logged at Debug until the endpoint is restored
+        private readonly ConcurrentDictionary<string, bool> _failingEndPoints = new ConcurrentDictionary<string, bool>();
 
         // Read with Volatile.Read, written with Interlocked.Exchange (a full fence: see GetDatabaseAsync)
         private ConnectionMultiplexer? _multiplexer;
@@ -114,11 +120,29 @@ namespace MassiveJobs.RedisBroker
             }
         }
 
-        private void OnConnectionFailed(object? sender, ConnectionFailedEventArgs e)
-            => Log.ConnectionFailed(_logger, e.Exception, e.EndPoint, e.FailureType);
+        private void OnConnectionFailed(object? sender, ConnectionFailedEventArgs e) => ReportFailed(e.EndPoint, e.FailureType, e.Exception);
 
-        private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs e)
-            => Log.ConnectionRestored(_logger, e.EndPoint);
+        private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs e) => ReportRestored(e.EndPoint);
+
+        internal void ReportFailed(EndPoint? endPoint, ConnectionFailureType failureType, Exception? exception)
+        {
+            if (_failingEndPoints.TryAdd(EndPointKey(endPoint), true))
+            {
+                Log.ConnectionFailed(_logger, exception, endPoint, failureType);
+            }
+            else
+            {
+                Log.ConnectionStillFailing(_logger, exception, endPoint, failureType);
+            }
+        }
+
+        internal void ReportRestored(EndPoint? endPoint)
+        {
+            _failingEndPoints.TryRemove(EndPointKey(endPoint), out _);
+            Log.ConnectionRestored(_logger, endPoint);
+        }
+
+        private static string EndPointKey(EndPoint? endPoint) => endPoint?.ToString() ?? "";
 
         // Not Assembly.Location: it's empty in single-file and Native AOT apps.
         private static string GetEntryName() => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "unknown";

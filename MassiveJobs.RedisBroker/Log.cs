@@ -24,5 +24,8 @@ namespace MassiveJobs.RedisBroker
 
         [LoggerMessage(EventId = 2004, Level = LogLevel.Information, Message = "Redis connection to {EndPoint} restored")]
         public static partial void ConnectionRestored(ILogger logger, EndPoint? endPoint);
+
+        [LoggerMessage(EventId = 2005, Level = LogLevel.Debug, Message = "Redis connection to {EndPoint} still failing: {FailureType}")]
+        public static partial void ConnectionStillFailing(ILogger logger, Exception? exception, EndPoint? endPoint, ConnectionFailureType failureType);
     }
 }
