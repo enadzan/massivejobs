@@ -18,7 +18,13 @@ namespace MassiveJobs.RabbitMqBroker
     public sealed class RabbitMqQueueBrowser : RabbitMqMessageBroker, IQueueBrowser
     {
         public RabbitMqQueueBrowser(RabbitMqOptions rabbitMqOptions, MassiveJobsOptions massiveJobsOptions, ILogger<RabbitMqQueueBrowser> logger)
-            : base(rabbitMqOptions, massiveJobsOptions, logger)
+            : this(new RabbitMqOptionsSource(rabbitMqOptions), massiveJobsOptions, logger)
+        {
+        }
+
+        /// <summary>Follows reloaded options (<c>UseRabbitMq</c>'s registration).</summary>
+        internal RabbitMqQueueBrowser(RabbitMqOptionsSource optionsSource, MassiveJobsOptions massiveJobsOptions, ILogger<RabbitMqQueueBrowser> logger)
+            : base(optionsSource, massiveJobsOptions, logger)
         {
         }
 

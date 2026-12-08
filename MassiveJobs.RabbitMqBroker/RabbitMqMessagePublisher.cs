@@ -22,7 +22,13 @@ namespace MassiveJobs.RabbitMqBroker
         private readonly ConcurrentBag<IChannel> _channels = new ConcurrentBag<IChannel>();
 
         public RabbitMqMessagePublisher(RabbitMqOptions rmqOptions, MassiveJobsOptions jobsOptions, ILogger<RabbitMqMessagePublisher> logger)
-            : base(rmqOptions, jobsOptions, logger)
+            : this(new RabbitMqOptionsSource(rmqOptions), jobsOptions, logger)
+        {
+        }
+
+        /// <summary>Follows reloaded options (<c>UseRabbitMq</c>'s registration).</summary>
+        internal RabbitMqMessagePublisher(RabbitMqOptionsSource optionsSource, MassiveJobsOptions jobsOptions, ILogger<RabbitMqMessagePublisher> logger)
+            : base(optionsSource, jobsOptions, logger)
         {
         }
 

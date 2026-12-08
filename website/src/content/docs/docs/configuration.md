@@ -5,7 +5,9 @@ description: Every option of MassiveJobsOptions and RabbitMqOptions, with its de
 
 Both sets of options are standard .NET options (`IOptions<MassiveJobsOptions>`, `IOptions<RabbitMqOptions>`): set them in
 code, bind them from configuration, or both. They're validated when MassiveJobs starts; invalid options stop the host from
-starting.
+starting. With `UseRabbitMq`'s registration, `RabbitMqOptions` follow reloaded configuration without a restart, from the next
+connection on (an app that registers a `RabbitMqOptions` instance of its own keeps it as it is): see
+[Hosts and credentials that change](../rabbitmq/#hosts-and-credentials-that-change).
 
 ```csharp
 builder.Services.AddMassiveJobs(o =>

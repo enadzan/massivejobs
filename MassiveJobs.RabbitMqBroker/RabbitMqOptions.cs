@@ -49,6 +49,7 @@ namespace MassiveJobs.RabbitMqBroker
         internal const string DefaultHostName = "localhost";
         internal const string DefaultVirtualHost = "/";
         internal const string DefaultUser = "guest";
+        internal const string DefaultPassword = "guest";
 
         /// <summary>The connection string as a URI, or null without one. Validated at startup.</summary>
         internal Uri? GetUri()

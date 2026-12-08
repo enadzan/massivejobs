@@ -21,7 +21,16 @@ namespace MassiveJobs.RabbitMqBroker
             MassiveJobsOptions jobsOptions,
             ILoggerFactory loggerFactory,
             ILogger<RabbitMqMessageConsumer> consumerLogger)
-            : base(rmqOptions, jobsOptions, consumerLogger)
+            : this(new RabbitMqOptionsSource(rmqOptions), jobsOptions, loggerFactory, consumerLogger)
+        {
+        }
+
+        /// <summary>Follows reloaded options (<c>UseRabbitMq</c>'s registration).</summary>
+        internal RabbitMqMessageConsumer(RabbitMqOptionsSource optionsSource,
+            MassiveJobsOptions jobsOptions,
+            ILoggerFactory loggerFactory,
+            ILogger<RabbitMqMessageConsumer> consumerLogger)
+            : base(optionsSource, jobsOptions, consumerLogger)
         {
             _loggerFactory = loggerFactory;
         }
