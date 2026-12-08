@@ -3,7 +3,7 @@
 Guidance for coding agents (and humans) working in this repository.
 
 > **Status:** 1.0.0 released (2026-12-02), MIT; 1.0.1 (2026-12-03) added the packages' README; 1.1.0 (2026-12-03) added
-> DisableConcurrentExecution, `[JobRetry]` and continuations; 1.2.0 (2026-12-06) renamed `JobAsync`'s method to `PerformAsync`. The revival of the legacy codebase (last functional change April 2023,
+> DisableConcurrentExecution, `[JobRetry]` and continuations; 1.2.0 (2026-12-06) renamed `JobAsync`'s method to `PerformAsync`; 1.3.0 (2026-12-08) follows reloaded RabbitMQ options without a restart. The revival of the legacy codebase (last functional change April 2023,
 > `e77c2fc`) went through Phases 0 (tooling), 1 (target frameworks, dependencies), 2 (cut short after C3/H1) and 3 (async
 > core, RabbitMQ.Client 7, scheduling redesign). 1.0 is a breaking release:
 > it needs **RabbitMQ 4.4+**, uses quorum queues only, and doesn't keep compatibility with 0.4x queues (maintainer decision
@@ -64,7 +64,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `website/` | The landing page and the docs (Astro 7 + Starlight, like XactJobs' site; its own look), plus `/llms.txt` and `/llms-full.txt`. See its README |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols). The libraries and the generator treat warnings as errors in every build; the libraries also get the threading analyzers and PublicApiAnalyzers |
-| `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers): released API (1.2.0) in Shipped, later additions in Unshipped |
+| `*/PublicAPI.Shipped.txt`, `*/PublicAPI.Unshipped.txt` | The public API of Core and RabbitMqBroker (PublicApiAnalyzers): released API (1.3.0) in Shipped, later additions in Unshipped |
 | `Directory.Packages.props` | Central Package Management: **every package version lives here**, csproj files use `<PackageReference Include="…" />` with no version |
 | `global.json` | SDK 11.0.100, `rollForward: latestFeature` (SDK 11 is required for `net11.0`) |
 | `publish.sh` | Builds the two packages in Release (`GeneratePackageOnBuild`, into each project's `bin/Release`) at `VersionPrefix` and pushes them to nuget.org; prompts for the API key. Run by the maintainer, never by an agent |
@@ -326,7 +326,7 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 7. **Keep dependencies minimal.** Core must only depend on `Microsoft.Extensions.*.Abstractions` and `Microsoft.Extensions.Options`
    (+ polyfills for .NET Framework). Configuration binding is the app's: options are POCOs, no `Configuration.Binder` dependency.
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
-   The last published version is 1.2.0 (2026-12-06). `PackageValidationBaselineVersion` 1.0.0 (`Directory.Build.props`)
+   The last published version is 1.3.0 (2026-12-08). `PackageValidationBaselineVersion` 1.0.0 (`Directory.Build.props`)
    fails a build on a breaking change against it. It stays 1.0.0 for every 1.x release (maintainer decision, like
    dotnet/runtime's servicing branches): don't bump it at a release; it moves at 2.0.
 9. License is **MIT** (LGPL-3.0-only until 1.0). The cron parser is modeled on the Spring Framework's (Apache 2.0, noted in
