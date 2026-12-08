@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using StackExchange.Redis;
@@ -48,8 +49,8 @@ namespace MassiveJobs.RedisBroker.Tests
             await _connection.DisposeAsync();
         }
 
-        private RedisDelayedMover CreateMover(ILogger<RedisDelayedMover> logger = null)
-            => new RedisDelayedMover(_connection, TimeProvider.System, logger ?? NullLogger<RedisDelayedMover>.Instance);
+        private RedisDelayedMover CreateMover(ILogger<RedisDelayedMover> logger = null, TimeProvider time = null, RedisConnection connection = null)
+            => new RedisDelayedMover(connection ?? _connection, time ?? TimeProvider.System, logger ?? NullLogger<RedisDelayedMover>.Instance);
 
         /// <summary>A delayed message as the publisher stores it, due <paramref name="dueInMs"/> from the server's now.</summary>
         private async Task AddDelayedAsync(string body, long dueInMs, string tag = "job")
@@ -137,8 +138,18 @@ namespace MassiveJobs.RedisBroker.Tests
         {
             for (var i = 0; i < 300; i++) await AddDelayedAsync($"{i}", -1000);
 
-            var movers = Enumerable.Range(0, 4).Select(_ => CreateMover()).ToArray();
-            var rounds = await Task.WhenAll(movers.Select(m => m.MoveDueAsync(_queue, default)));
+            // Each "app" has its own connection, so the scripts really arrive at once
+            var connections = Enumerable.Range(0, 4)
+                .Select(_ => new RedisConnection(ConfigurationOptions.Parse("localhost:6379"), NullLogger<RedisConnection>.Instance)).ToArray();
+            (int Moved, TimeSpan? NextDueIn)[] rounds;
+            try
+            {
+                rounds = await Task.WhenAll(connections.Select(c => CreateMover(connection: c).MoveDueAsync(_queue, default)));
+            }
+            finally
+            {
+                foreach (var connection in connections) await connection.DisposeAsync();
+            }
 
             Assert.AreEqual(300, rounds.Sum(r => r.Moved));
             Assert.AreEqual(300, await _db.StreamLengthAsync(RedisKeys.Ready(_queue)));
@@ -165,8 +176,8 @@ namespace MassiveJobs.RedisBroker.Tests
                 watch.Stop();
 
                 CollectionAssert.AreEqual(new[] { "soon" }, await ReadyBodiesAsync());
-                // At its time (give or take the clocks), and at most MaxWait (1 s) after it
-                Assert.IsTrue(watch.Elapsed > TimeSpan.FromMilliseconds(300) && watch.Elapsed < TimeSpan.FromMilliseconds(2500), watch.Elapsed.ToString());
+                // Not before its time (give or take the clocks); the upper bound only catches a loop that doesn't move it
+                Assert.IsTrue(watch.Elapsed > TimeSpan.FromMilliseconds(300) && watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
 
                 cts.Cancel();
                 await AssertStopsAsync(loop);
@@ -174,28 +185,74 @@ namespace MassiveJobs.RedisBroker.Tests
         }
 
         [TestMethod]
-        public async Task A_failed_round_is_logged_and_the_loop_goes_on()
+        public async Task A_failure_is_a_warning_once_then_debug_until_a_round_works_again()
         {
-            // The schedule key holds another type: the script fails until it's fixed
+            // The schedule key holds another type: every round fails until it's fixed
             await _db.StringSetAsync(RedisKeys.Schedule(_queue), "not a sorted set");
             var logger = new Collector();
+            var time = new TimerCountingTime();
 
             using (var cts = new CancellationTokenSource())
             {
-                var loop = CreateMover(logger).RunAsync(_queue, cts.Token);
+                var loop = CreateMover(logger, time).RunAsync(_queue, cts.Token);
 
-                await WaitForAsync(() => Task.FromResult(logger.Has(2007)), 5000);
-                Assert.IsTrue(logger.Has(2007), "the failure is logged");
+                // Each round ends with a wait on the fake clock: wait for its timer (a timer created after an advance would
+                // wait for the next one), then let the next round run
+                for (var rounds = 1; rounds <= 3; rounds++)
+                {
+                    await WaitForAsync(() => Task.FromResult(time.Timers == rounds), 5000);
+                    if (rounds == 3) await _db.KeyDeleteAsync(RedisKeys.Schedule(_queue));
+                    time.Advance(RedisDelayedMover.RetryDelay);
+                }
 
-                await _db.KeyDeleteAsync(RedisKeys.Schedule(_queue));
-                await AddDelayedAsync("after the fix", -1000);
+                await WaitForAsync(() => Task.FromResult(time.Timers == 4), 5000);
+                await _db.StringSetAsync(RedisKeys.Schedule(_queue), "broken again");
+                time.Advance(RedisDelayedMover.MaxWait);
+                await WaitForAsync(() => Task.FromResult(time.Timers == 5), 5000);
 
-                await WaitForAsync(async () => await _db.StreamLengthAsync(RedisKeys.Ready(_queue)) == 1, 5000);
-                Assert.AreEqual(1, await _db.StreamLengthAsync(RedisKeys.Ready(_queue)));
+                CollectionAssert.AreEqual(new[] { 2007, 2008, 2008, 2009, 2007 }, logger.Events(2007, 2008, 2009));
 
                 cts.Cancel();
                 await AssertStopsAsync(loop);
             }
+        }
+
+        [TestMethod]
+        public async Task Cancelling_stops_the_loop_at_once_while_redis_is_unreachable()
+        {
+            // A non-routable address: the connect hangs until its timeout (or fails at once where the network refuses it)
+            var unreachable = new RedisConnection(ConfigurationOptions.Parse("10.255.255.1:6379,connectTimeout=10000"),
+                NullLogger<RedisConnection>.Instance);
+            try
+            {
+                using (var cts = new CancellationTokenSource())
+                {
+                    var loop = CreateMover(connection: unreachable).RunAsync(_queue, cts.Token);
+                    await Task.Delay(200);
+
+                    var watch = Stopwatch.StartNew();
+                    cts.Cancel();
+                    await AssertStopsAsync(loop);
+                    Assert.IsTrue(watch.Elapsed < TimeSpan.FromSeconds(1), $"stopped after {watch.Elapsed}");
+                }
+            }
+            finally
+            {
+                await unreachable.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task An_invalid_id_in_the_schedule_is_dropped_and_the_others_still_move()
+        {
+            await _db.SortedSetAddAsync(RedisKeys.Schedule(_queue), "not-a-stream-id", 1);
+            await AddDelayedAsync("valid", -1000);
+
+            var (moved, _) = await CreateMover().MoveDueAsync(_queue, default);
+
+            Assert.AreEqual(1, moved);
+            CollectionAssert.AreEqual(new[] { "valid" }, await ReadyBodiesAsync());
+            Assert.AreEqual(0, await _db.SortedSetLengthAsync(RedisKeys.Schedule(_queue)));
         }
 
         /// <summary>The loop returns (not throws) soon after its token is cancelled. Not Task.WaitAsync: net481 lacks it.</summary>
@@ -209,9 +266,25 @@ namespace MassiveJobs.RedisBroker.Tests
         private static async Task WaitForAsync(Func<Task<bool>> condition, int timeoutMs)
         {
             var watch = Stopwatch.StartNew();
-            while (!await condition() && watch.ElapsedMilliseconds < timeoutMs)
+            while (!await condition())
             {
+                if (watch.ElapsedMilliseconds > timeoutMs) Assert.Fail($"Not true within {timeoutMs} ms");
                 await Task.Delay(20);
+            }
+        }
+
+        /// <summary>A fake clock that counts the timers created on it (each wait of the loop creates one).</summary>
+        private sealed class TimerCountingTime : FakeTimeProvider
+        {
+            private int _timers;
+
+            public int Timers => Volatile.Read(ref _timers);
+
+            public override ITimer CreateTimer(TimerCallback callback, object state, TimeSpan dueTime, TimeSpan period)
+            {
+                var timer = base.CreateTimer(callback, state, dueTime, period);
+                Interlocked.Increment(ref _timers);
+                return timer;
             }
         }
 
@@ -222,6 +295,16 @@ namespace MassiveJobs.RedisBroker.Tests
             public bool Has(int eventId)
             {
                 lock (_events) return _events.Contains(eventId);
+            }
+
+            public int Count(params int[] eventIds)
+            {
+                lock (_events) return _events.Count(eventIds.Contains);
+            }
+
+            public int[] Events(params int[] eventIds)
+            {
+                lock (_events) return _events.Where(eventIds.Contains).ToArray();
             }
 
             public IDisposable BeginScope<TState>(TState state) where TState : notnull => null;

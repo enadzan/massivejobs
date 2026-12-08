@@ -28,21 +28,24 @@ namespace MassiveJobs.RedisBroker
         internal static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
 
         // KEYS: 1 ready stream, 2 delayed stream, 3 schedule (sorted set). ARGV: 1 the most messages to move.
-        // Moves the due messages in order of their time: each one's fields from the delayed stream to a new ready entry.
-        // An id whose delayed entry is gone is dropped from the schedule. Returns the moved count and the milliseconds
-        // until the next message is due (0: more are due now; -1: none is waiting).
-        internal const string MoveScript = @"#!lua
+        // Moves the due messages in order of their time (messages due in the same millisecond in no particular order: ties
+        // are sorted as text): each one's fields from the delayed stream to a new ready entry. An id whose delayed entry is
+        // gone, or that isn't a stream id (pcall: one bad entry would fail every round), is dropped from the schedule.
+        // Returns the moved count and the milliseconds until the next message is due (0: more are due now; -1: none).
+        // allow-oom: a move adds an entry and deletes one, and it's what lets the workers drain a queue and free memory, so
+        // it runs when the server is out of memory (the publisher's script doesn't).
+        internal const string MoveScript = @"#!lua flags=allow-oom
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 local ids = redis.call('ZRANGE', KEYS[3], '-inf', now, 'BYSCORE', 'LIMIT', 0, tonumber(ARGV[1]))
 local moved = 0
 for _, id in ipairs(ids) do
-  local entries = redis.call('XRANGE', KEYS[2], id, id)
-  if #entries > 0 then
+  local entries = redis.pcall('XRANGE', KEYS[2], id, id)
+  if type(entries) == 'table' and not entries.err and #entries > 0 then
     redis.call('XADD', KEYS[1], '*', unpack(entries[1][2]))
     moved = moved + 1
   end
-  redis.call('XDEL', KEYS[2], id)
+  redis.pcall('XDEL', KEYS[2], id)
   redis.call('ZREM', KEYS[3], id)
 end
 local first = redis.call('ZRANGE', KEYS[3], 0, 0, 'WITHSCORES')
@@ -64,26 +67,46 @@ return { moved, wait }";
         }
 
         /// <summary>
-        /// Moves the queue's due messages until <paramref name="cancellationToken"/> is cancelled, then returns. A failed
-        /// round is logged, and the next one is tried after <see cref="RetryDelay"/>.
+        /// Moves the queue's due messages until <paramref name="cancellationToken"/> is cancelled, then returns at once (a
+        /// round in flight finishes on its own: Redis calls take no token) and never throws. A failed round is logged, as a
+        /// warning the first time and at Debug until a round works again, and the next one is tried after <see cref="RetryDelay"/>.
         /// </summary>
         public async Task RunAsync(string queueName, CancellationToken cancellationToken)
         {
+            var failing = false;
+
             while (!cancellationToken.IsCancellationRequested)
             {
                 TimeSpan wait;
                 try
                 {
-                    var round = await MoveDueAsync(queueName, cancellationToken).ConfigureAwait(false);
-                    wait = round.NextDueIn is TimeSpan next && next < MaxWait ? next : MaxWait;
+                    var round = await MoveDueUntilCancelledAsync(queueName, cancellationToken).ConfigureAwait(false);
+                    if (round == null) return;
+
+                    if (failing)
+                    {
+                        failing = false;
+                        Log.MoveRecovered(_logger, queueName);
+                    }
+
+                    var next = round.Value.NextDueIn;
+                    wait = next.HasValue && next.Value < MaxWait ? next.Value : MaxWait;
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (Exception ex)
                 {
-                    return;
-                }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    Log.MoveFailed(_logger, ex, queueName);
+                    // Also an error that arrives after the stop (Redis down, the connection disposed): not a failure then
+                    if (cancellationToken.IsCancellationRequested) return;
+
+                    if (failing)
+                    {
+                        Log.MoveStillFailing(_logger, ex, queueName);
+                    }
+                    else
+                    {
+                        failing = true;
+                        Log.MoveFailed(_logger, ex, queueName);
+                    }
+
                     wait = RetryDelay;
                 }
 
@@ -98,6 +121,34 @@ return { moved, wait }";
                     return;
                 }
             }
+        }
+
+        /// <summary>
+        /// A round's result, or null as soon as the token is cancelled; the round then finishes on its own, and its error,
+        /// if any, is observed (not left unobserved).
+        /// </summary>
+        private async Task<(int Moved, TimeSpan? NextDueIn)?> MoveDueUntilCancelledAsync(string queueName, CancellationToken cancellationToken)
+        {
+            var round = MoveDueAsync(queueName, cancellationToken);
+
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var registration = cancellationToken.Register(() => cancelled.TrySetResult(true));
+            try
+            {
+                if (await Task.WhenAny(round, cancelled.Task).ConfigureAwait(false) == round) return await round.ConfigureAwait(false);
+            }
+            finally
+            {
+#if NET
+                await registration.DisposeAsync().ConfigureAwait(false);
+#else
+                registration.Dispose();
+#endif
+            }
+
+            _ = round.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return null;
         }
 
         /// <summary>

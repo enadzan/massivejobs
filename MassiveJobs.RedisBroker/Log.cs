@@ -33,5 +33,11 @@ namespace MassiveJobs.RedisBroker
 
         [LoggerMessage(EventId = 2007, Level = LogLevel.Warning, Message = "Moving the due delayed messages of {QueueName} failed; trying again")]
         public static partial void MoveFailed(ILogger logger, Exception exception, string queueName);
+
+        [LoggerMessage(EventId = 2008, Level = LogLevel.Debug, Message = "Moving the due delayed messages of {QueueName} still fails; trying again")]
+        public static partial void MoveStillFailing(ILogger logger, Exception exception, string queueName);
+
+        [LoggerMessage(EventId = 2009, Level = LogLevel.Information, Message = "Moving the due delayed messages of {QueueName} works again")]
+        public static partial void MoveRecovered(ILogger logger, string queueName);
     }
 }
