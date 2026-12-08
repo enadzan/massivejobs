@@ -44,7 +44,7 @@
 
   <!-- Package metadata (the SDK ignores it for IsPackable=false projects) -->
   <PropertyGroup>
-    <VersionPrefix>1.2.0</VersionPrefix>
+    <VersionPrefix>1.3.0</VersionPrefix>
     <Authors>MassiveJobs.NET</Authors>
     <Copyright>Copyright © MassiveJobs.NET contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

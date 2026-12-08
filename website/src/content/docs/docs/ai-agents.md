@@ -12,7 +12,7 @@ Coding assistants know MassiveJobs from its older releases, whose API is differe
 A line like this in your `AGENTS.md` or `CLAUDE.md` is usually enough:
 
 ```markdown
-Background jobs use MassiveJobs 1.2 (RabbitMQ). Its docs, as markdown: https://massivejobs.net/llms-full.txt
+Background jobs use MassiveJobs 1.3 (RabbitMQ). Its docs, as markdown: https://massivejobs.net/llms-full.txt
 Don't use the 0.4x API (JobsBuilder, PublishPeriodic, MassiveJobs.*.Hosting packages).
 ```
 
