@@ -1,0 +1,32 @@
+using StackExchange.Redis;
+
+namespace MassiveJobs.RedisBroker
+{
+    /// <summary>
+    /// The keys of a queue. They share a hash tag, the queue name in braces, so a Redis Cluster keeps them on one node and
+    /// one script can use all of them.
+    /// </summary>
+    internal static class RedisKeys
+    {
+        /// <summary>The stream the workers read: messages to run now.</summary>
+        public static RedisKey Ready(string queueName) => "{" + queueName + "}:ready";
+
+        /// <summary>The stream that holds delayed messages until their time; <see cref="Schedule"/> has their ids.</summary>
+        public static RedisKey Delayed(string queueName) => "{" + queueName + "}:delayed";
+
+        /// <summary>The sorted set of the delayed messages' ids, by delivery time (Unix milliseconds).</summary>
+        public static RedisKey Schedule(string queueName) => "{" + queueName + "}:schedule";
+    }
+
+    /// <summary>The fields of a message in a stream.</summary>
+    internal static class RedisFields
+    {
+        /// <summary>The message type (the job's tag); left out when it has none.</summary>
+        public const string TypeTag = "t";
+
+        public const string Body = "b";
+
+        /// <summary>The prefix of a header's field, before its name. Header values are stored as text.</summary>
+        public const string HeaderPrefix = "h:";
+    }
+}

@@ -1,0 +1,141 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.Logging;
+
+using StackExchange.Redis;
+
+namespace MassiveJobs.RedisBroker
+{
+    /// <summary>
+    /// The connection the publisher, the consumer and the queue browser share (one multiplexer per app, as StackExchange.Redis
+    /// recommends). Connects on first use, and checks the server version then; a failed connect throws, and the next use
+    /// tries again. Once connected, StackExchange.Redis reconnects by itself.
+    /// </summary>
+    internal sealed class RedisConnection : IDisposable, IAsyncDisposable
+    {
+        /// <summary>
+        /// The oldest Redis with what the broker uses: <c>XREADGROUP … CLAIM</c> (8.4) and <c>XNACK</c> (8.8).
+        /// </summary>
+        public static readonly Version MinimumServerVersion = new Version(8, 8);
+
+        private readonly ConfigurationOptions _configuration;
+        private readonly ILogger _logger;
+        private readonly SemaphoreSlim _connectLock = new SemaphoreSlim(1, 1);
+
+        private volatile ConnectionMultiplexer? _multiplexer;
+        private int _disposed;
+
+        public RedisConnection(ConfigurationOptions configuration, ILogger<RedisConnection> logger)
+        {
+            if (configuration == null) throw new ArgumentNullException(nameof(configuration));
+
+            _configuration = configuration.Clone();
+            // The app's name, e.g. "MassiveJobs.NET/MyApp" in CLIENT LIST, unless the app named the connection
+            _configuration.ClientName ??= $"MassiveJobs.NET/{GetEntryName()}";
+            _logger = logger;
+        }
+
+        public async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken)
+        {
+            var multiplexer = _multiplexer;
+            if (multiplexer != null) return multiplexer.GetDatabase();
+
+            await _connectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(RedisConnection));
+
+                multiplexer = _multiplexer;
+                if (multiplexer != null) return multiplexer.GetDatabase();
+
+                Log.Connecting(_logger);
+
+                multiplexer = await ConnectionMultiplexer.ConnectAsync(_configuration).ConfigureAwait(false);
+                try
+                {
+                    foreach (var server in multiplexer.GetServers().Where(s => s.IsConnected))
+                    {
+                        CheckServerVersion(server.Version, server.EndPoint.ToString() ?? "the server");
+                    }
+                }
+                catch
+                {
+                    await multiplexer.DisposeAsync().ConfigureAwait(false);
+                    throw;
+                }
+
+                multiplexer.ConnectionFailed += OnConnectionFailed;
+                multiplexer.ConnectionRestored += OnConnectionRestored;
+
+                _multiplexer = multiplexer;
+
+                // Disposed while connecting: Dispose saw no multiplexer, so this one is closed here
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    await (Detach()?.DisposeAsync() ?? default).ConfigureAwait(false);
+                    throw new ObjectDisposedException(nameof(RedisConnection));
+                }
+
+                Log.Connected(_logger);
+
+                return multiplexer.GetDatabase();
+            }
+            finally
+            {
+                _connectLock.Release();
+            }
+        }
+
+        /// <summary>Refuses a server older than <see cref="MinimumServerVersion"/> (Valkey reports 7.2).</summary>
+        internal static void CheckServerVersion(Version version, string server)
+        {
+            if (version < MinimumServerVersion)
+            {
+                throw new NotSupportedException(
+                    $"Redis {version} on {server} is too old. MassiveJobs needs Redis {MinimumServerVersion} or later (XREADGROUP CLAIM, XNACK).");
+            }
+        }
+
+        private void OnConnectionFailed(object? sender, ConnectionFailedEventArgs e)
+            => Log.ConnectionFailed(_logger, e.Exception, e.EndPoint, e.FailureType);
+
+        private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs e)
+            => Log.ConnectionRestored(_logger, e.EndPoint);
+
+        // Not Assembly.Location: it's empty in single-file and Native AOT apps.
+        private static string GetEntryName() => System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "unknown";
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+            var multiplexer = Detach();
+            multiplexer?.Dispose();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+            var multiplexer = Detach();
+            if (multiplexer != null) await multiplexer.DisposeAsync().ConfigureAwait(false);
+        }
+
+        private ConnectionMultiplexer? Detach()
+        {
+            var multiplexer = _multiplexer;
+            _multiplexer = null;
+
+            if (multiplexer != null)
+            {
+                multiplexer.ConnectionFailed -= OnConnectionFailed;
+                multiplexer.ConnectionRestored -= OnConnectionRestored;
+            }
+
+            return multiplexer;
+        }
+    }
+}

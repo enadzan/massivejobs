@@ -27,5 +27,6 @@
     <Project Path="MassiveJobs.Core.Generators.Tests/MassiveJobs.Core.Generators.Tests.csproj" />
     <Project Path="MassiveJobs.Core.Tests/MassiveJobs.Core.Tests.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker.Tests/MassiveJobs.RabbitMqBroker.Tests.csproj" />
+    <Project Path="MassiveJobs.RedisBroker.Tests/MassiveJobs.RedisBroker.Tests.csproj" />
   </Folder>
 </Solution>
