@@ -77,7 +77,7 @@ namespace MassiveJobs.Core.Tests
         /// <summary>If set, only publishes of messages with this type tag fail.</summary>
         public string FailingTypeTag;
 
-        public Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
+        public async Task PublishAsync(string routingKey, IReadOnlyList<RawMessage> messages, CancellationToken cancellationToken = default)
         {
             var delayed = 0;
             foreach (var message in messages)
@@ -92,8 +92,11 @@ namespace MassiveJobs.Core.Tests
                 throw new InvalidOperationException($"Simulated publish failure to {routingKey}");
             }
 
+            await _inner.PublishAsync(routingKey, messages, cancellationToken);
+
+            // Counted once published: a test that waits for the count then advances the clock, and the delayed message's
+            // timer must exist by then (a timer created after the advance waits for the next one)
             Interlocked.Add(ref DelayedPublishCount, delayed);
-            return _inner.PublishAsync(routingKey, messages, cancellationToken);
         }
 
         public void Dispose() => _inner.Dispose();

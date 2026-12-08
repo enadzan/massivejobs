@@ -9,13 +9,18 @@
     <AnalysisLevel>latest</AnalysisLevel>
   </PropertyGroup>
 
+  <!-- The published libraries (one package each); the generator is packed into Core's. -->
+  <PropertyGroup>
+    <IsMassiveJobsLibrary Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker' or '$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'">true</IsMassiveJobsLibrary>
+  </PropertyGroup>
+
   <!-- The published libraries and the generator are annotated for nullable reference types (the tests and the benchmark aren't). -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker' or '$(MSBuildProjectName)' == 'MassiveJobs.Core.Generators'">
+  <PropertyGroup Condition="'$(IsMassiveJobsLibrary)' == 'true' or '$(MSBuildProjectName)' == 'MassiveJobs.Core.Generators'">
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <!-- Trim and Native AOT analyzers on the libraries' .NET targets (the netstandard2.0 asset can't be analyzed). -->
-  <PropertyGroup Condition="('$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker') and '$(TargetFramework)' != 'netstandard2.0'">
+  <PropertyGroup Condition="'$(IsMassiveJobsLibrary)' == 'true' and '$(TargetFramework)' != 'netstandard2.0'">
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
@@ -35,7 +40,7 @@
   </PropertyGroup>
 
   <!-- The published libraries and the generator fail on a warning in every build, not only in CI. -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker' or '$(MSBuildProjectName)' == 'MassiveJobs.Core.Generators'">
+  <PropertyGroup Condition="'$(IsMassiveJobsLibrary)' == 'true' or '$(MSBuildProjectName)' == 'MassiveJobs.Core.Generators'">
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
@@ -69,7 +74,7 @@
     <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker'">
+  <ItemGroup Condition="'$(IsMassiveJobsLibrary)' == 'true'">
     <PackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
@@ -77,9 +82,15 @@
 
   <!-- The packages: the build creates them (in bin/<Configuration>), and a Release build is deterministic, with the paths
        normalized, so the same commit builds the same assemblies on any machine. publish.sh builds and pushes them. -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.Core' or '$(MSBuildProjectName)' == 'MassiveJobs.RabbitMqBroker'">
+  <PropertyGroup Condition="'$(IsMassiveJobsLibrary)' == 'true'">
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- Not packed until its first release, which also gives it its own README (the repository's is about RabbitMQ) and its
+       package validation baseline: its first released version, as it has no 1.0.0 -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'">
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsPackable)' != 'false'">

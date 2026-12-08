@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
+    <Description>Distributed background jobs for .NET on Redis 8.8+: immediate, scheduled, periodic and retried jobs, run by workers on any number of machines.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="StackExchange.Redis" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MassiveJobs.Core\MassiveJobs.Core.csproj" />
+  </ItemGroup>
+
+</Project>
