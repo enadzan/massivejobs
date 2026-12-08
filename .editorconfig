@@ -39,7 +39,7 @@ dotnet_naming_style.underscore_camel.required_prefix = _
 
 # Library code: every await must use ConfigureAwait(false). The sync Publish/Stop wrappers block on async code,
 # which deadlocks under a SynchronizationContext (ASP.NET on .NET Framework, WinForms, WPF) without it.
-[{MassiveJobs.Core,MassiveJobs.RabbitMqBroker}/**.cs]
+[{MassiveJobs.Core,MassiveJobs.RabbitMqBroker,MassiveJobs.RedisBroker}/**.cs]
 dotnet_diagnostic.CA2007.severity = warning
 
 # The public API is listed in PublicAPI.Shipped.txt (released) and PublicAPI.Unshipped.txt (since) next to each package

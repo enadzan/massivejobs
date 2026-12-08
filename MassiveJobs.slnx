@@ -17,6 +17,7 @@
     <Project Path="MassiveJobs.Core/MassiveJobs.Core.csproj" />
     <Project Path="MassiveJobs.Core.Generators/MassiveJobs.Core.Generators.csproj" />
     <Project Path="MassiveJobs.RabbitMqBroker/MassiveJobs.RabbitMqBroker.csproj" />
+    <Project Path="MassiveJobs.RedisBroker/MassiveJobs.RedisBroker.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="MassiveJobs.Benchmarks/MassiveJobs.Benchmarks.csproj" />
