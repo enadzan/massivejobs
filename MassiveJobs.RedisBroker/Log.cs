@@ -27,5 +27,11 @@ namespace MassiveJobs.RedisBroker
 
         [LoggerMessage(EventId = 2005, Level = LogLevel.Debug, Message = "Redis connection to {EndPoint} still failing: {FailureType}")]
         public static partial void ConnectionStillFailing(ILogger logger, Exception? exception, EndPoint? endPoint, ConnectionFailureType failureType);
+
+        [LoggerMessage(EventId = 2006, Level = LogLevel.Debug, Message = "Moved {Count} delayed messages to {QueueName}")]
+        public static partial void DelayedMoved(ILogger logger, int count, string queueName);
+
+        [LoggerMessage(EventId = 2007, Level = LogLevel.Warning, Message = "Moving the due delayed messages of {QueueName} failed; trying again")]
+        public static partial void MoveFailed(ILogger logger, Exception exception, string queueName);
     }
 }
