@@ -58,7 +58,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `MassiveJobs.Core.Generators.Tests/` | MSTest 4: runs the generator on test code with `CSharpGeneratorDriver` and compiles the result |
 | `MassiveJobs.AotSmoke/` | Runs both kinds of jobs with a `JsonSerializerContext`; CI publishes it with Native AOT (warnings are errors) and runs it |
 | `MassiveJobs.RabbitMqBroker/` | RabbitMQ transport and `UseRabbitMq` (RabbitMQ.Client 7.3, async `IChannel` API, publisher confirms, quorum queues, `x-opt-delivery-time`; refuses RabbitMQ < 4.4). Publisher, consumer and queue browser each have a connection; they share the internal `RabbitMqOptionsSource`. It watches the options' change tokens, then builds the options once with the factory (not `IOptions.Value`, which would build them twice); each reload rebuilds them in the change callback, catching (not `IOptionsMonitor`, which would throw invalid options into the configuration provider): valid ones replace the current, invalid ones are logged and ignored. Each (re)connect uses the current options; open connections are kept. Moving to another broker strands delayed and failed messages: restart plus shovels, docs page "Moving to another broker" (a live switch and a same-broker check were tried and dropped). The public constructors and an app-registered `RabbitMqOptions` or `IOptions<RabbitMqOptions>` instance are fixed options |
-| `MassiveJobs.RedisBroker/` | Redis transport, being built: only the project so far. Needs Redis 8.8+ (`XREADGROUP ... CLAIM`, 8.4, and `XNACK`, 8.8); StackExchange.Redis 3.5 (trims without warnings; Native AOT not checked yet). Not in `publish.sh`, and no package validation baseline, until its first release |
+| `MassiveJobs.RedisBroker/` | Redis transport, being built: only the project so far. Needs Redis 8.8+ (`XREADGROUP ... CLAIM`, 8.4, and `XNACK`, 8.8); StackExchange.Redis 3.5 (a trimmed scratch app had no warnings; not checked in CI until `MassiveJobs.AotSmoke` uses Redis). Not packed (`IsPackable=false` in `Directory.Build.props`) and not in `publish.sh` until its first release, which also gives it its own README and its baseline (rule 8) |
 | `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages of the 1.0 wire format |
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
 | `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory or RabbitMQ). For comparing commits on one machine |
@@ -256,7 +256,7 @@ and writes one class, `MassiveJobsGenerated.Jobs_{assembly}` (an `IGeneratedJobs
   initializers. `GeneratorTests.The_generated_code_compiles_as_csharp_7_3` checks it.
 Job arguments are (de)serialized with System.Text.Json metadata: `MassiveJobsOptions.JsonTypeInfoResolver` (an app's
 `JsonSerializerContext`), else reflection where it's enabled; primitives and strings need none. `DefaultSerializer` writes
-and reads the envelope with `Utf8JsonWriter`/`Utf8JsonReader`. Both libraries are `IsAotCompatible` on .NET.
+and reads the envelope with `Utf8JsonWriter`/`Utf8JsonReader`. The libraries are `IsAotCompatible` on .NET.
 
 Time: every clock read and wait goes through the `TimeProvider` in DI (`TimeProvider.System` unless the app registers one):
 `runIn` and retry times (`IJobPublisher.TimeProvider`), job timeouts, ack batching, restart backoff, unknown-tag delays, the
@@ -316,7 +316,7 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
    `TimeProviderExtensions` has the helpers that work on netstandard2.0 too.
 5. **Don't add sync-over-async.** The only allowed spots are the documented sync wrappers (`IJobPublisher.Publish`,
    `IWorkerCoordinator.StartJobWorkers/StopJobWorkers`, `JobBatch.Do`, sync `Dispose` of the RabbitMQ broker, of `WorkerCoordinator` and of `MassiveJobsMediator`). Every `await` in
-   library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the two library projects, so a missing one fails
+   library code uses `ConfigureAwait(false)`; `.editorconfig` turns CA2007 on for the library projects, so a missing one fails
    the build. The threading analyzers flag blocking on a task (VSTHRD002): the allowed spots suppress it with
    `#pragma warning disable VSTHRD002 // a documented sync wrapper`. Inside async code, await `CancelAsync()` (and
    `DisposeAsync()` of a registration) rather than the sync versions (VSTHRD103; `CancellationPolyfills` covers
@@ -329,7 +329,8 @@ Key types: `IMessagePublisher`, `IMessageConsumer`, `IMessageReceiver` (`Channel
 8. Don't commit generated `bin/`/`obj/`/`artifacts/` output, and don't bump `VersionPrefix` or publish to NuGet unless asked.
    The last published version is 1.3.0 (2026-12-08). `PackageValidationBaselineVersion` 1.0.0 (`Directory.Build.props`)
    fails a build on a breaking change against it. It stays 1.0.0 for every 1.x release (maintainer decision, like
-   dotnet/runtime's servicing branches): don't bump it at a release; it moves at 2.0.
+   dotnet/runtime's servicing branches): don't bump it at a release; it moves at 2.0. A package first released after 1.0.0
+   (RedisBroker) takes its first released version as its baseline instead.
 9. License is **MIT** (LGPL-3.0-only until 1.0). The cron parser is modeled on the Spring Framework's (Apache 2.0, noted in
    its header and `LICENSE-APACHE-2.0.txt`). Don't paste in code under licenses incompatible with MIT (GPL, LGPL).
 10. **No reflection over job types, no trim or AOT warnings.** Jobs are found and invoked by generated code; don't add

@@ -91,7 +91,6 @@ jobs:
           path: |
             MassiveJobs.Core/bin/Release/*nupkg
             MassiveJobs.RabbitMqBroker/bin/Release/*nupkg
-            MassiveJobs.RedisBroker/bin/Release/*nupkg
 
   aot:
     name: Native AOT smoke test

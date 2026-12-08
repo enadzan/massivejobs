@@ -72,8 +72,6 @@
          dotnet/runtime, whose servicing releases keep the major version's x.0.0): each one is checked against 1.0.0 itself. -->
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
-    <!-- Not released in 1.0.0: nothing to compare with until its first release -->
-    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'"></PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsMassiveJobsLibrary)' == 'true'">
@@ -87,6 +85,12 @@
   <PropertyGroup Condition="'$(IsMassiveJobsLibrary)' == 'true'">
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- Not packed until its first release, which also gives it its own README (the repository's is about RabbitMQ) and its
+       package validation baseline: its first released version, as it has no 1.0.0 -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'">
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
