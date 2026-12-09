@@ -67,7 +67,10 @@ namespace MassiveJobs.RedisBroker
         [LoggerMessage(EventId = 2018, Level = LogLevel.Information, Message = "This receiver took the lease of {QueueName} and reads it now")]
         public static partial void LeaseTaken(ILogger logger, string queueName);
 
-        [LoggerMessage(EventId = 2019, Level = LogLevel.Warning, Message = "Another receiver took the lease of {QueueName} (this one didn't renew it for {LeaseTime}); this one stops reading")]
-        public static partial void LeaseLost(ILogger logger, string queueName, TimeSpan leaseTime);
+        [LoggerMessage(EventId = 2019, Level = LogLevel.Warning, Message = "Another receiver holds the lease of {QueueName} now; this one stops reading")]
+        public static partial void LeaseLost(ILogger logger, string queueName);
+
+        [LoggerMessage(EventId = 2020, Level = LogLevel.Warning, Message = "Releasing the lease of {QueueName} failed; another receiver takes it after {LeaseTime}")]
+        public static partial void ReleasingLeaseFailed(ILogger logger, Exception exception, string queueName, TimeSpan leaseTime);
     }
 }

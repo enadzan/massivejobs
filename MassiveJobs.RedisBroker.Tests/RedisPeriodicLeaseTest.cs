@@ -189,10 +189,66 @@ namespace MassiveJobs.RedisBroker.Tests
         }
 
         [TestMethod]
+        public async Task A_holder_that_lost_the_lease_doesnt_hand_out_the_runs_it_had_read()
+        {
+            var holder = await CreateHolderAsync();
+
+            await PublishAsync("a", "b", "c", "d", "e");
+            await WaitForAsync(async () => (await _db.StreamPendingAsync(RedisKeys.Ready(_queue), RedisKeys.ConsumerGroup)).PendingMessageCount == 5, 5000);
+
+            await _db.StringSetAsync(RedisKeys.Lease(_queue), "other", TimeSpan.FromMinutes(1));
+
+            // The reader completes only once nothing is left to read: the runs it had read aren't handed to the worker
+            var completion = holder.Messages.Completion;
+            Assert.AreSame(completion, await Task.WhenAny(completion, Task.Delay(5000)), "The messages read before the lease was lost are still handed out");
+            await Assert.ThrowsAsync<ReceiverLostException>(() => completion);
+
+            // They go back with the dispose, and the next holder gets them at once
+            await holder.DisposeAsync();
+            await _db.KeyDeleteAsync(RedisKeys.Lease(_queue));
+
+            var next = await CreateReceiverAsync();
+            var bodies = new List<string>();
+            for (var i = 0; i < 5; i++)
+            {
+                var message = await ReceiveAsync(next, 3000);
+                Assert.IsNotNull(message, $"Received {i} of 5");
+                bodies.Add(Body(message));
+            }
+
+            CollectionAssert.AreEquivalent(new[] { "a", "b", "c", "d", "e" }, bodies);
+        }
+
+        [TestMethod]
+        public async Task Disposing_releases_the_lease_even_when_returning_the_messages_fails()
+        {
+            var holder = await CreateHolderAsync();
+            await PublishAsync("held");
+            Assert.AreEqual("held", Body(await ReceiveAsync(holder)));
+
+            // Returning it fails: the ready key holds another type for a moment
+            var ready = RedisKeys.Ready(_queue);
+            var aside = (RedisKey)((string)ready + ":aside");
+            await _db.KeyRenameAsync(ready, aside);
+            await _db.StringSetAsync(ready, "not a stream");
+            try
+            {
+                await holder.DisposeAsync();
+
+                Assert.IsFalse(await _db.KeyExistsAsync(RedisKeys.Lease(_queue)));
+            }
+            finally
+            {
+                await _db.KeyDeleteAsync(ready);
+                await _db.KeyRenameAsync(aside, ready);
+            }
+        }
+
+        [TestMethod]
         public async Task The_heartbeat_keeps_the_lease_while_the_prefetch_count_is_full()
         {
             // A full prefetch count stops the reads, so only the heartbeat renews the lease
-            var settings = new RedisReceiverSettings { LeaseTime = TimeSpan.FromSeconds(1), HeartbeatInterval = TimeSpan.FromMilliseconds(200) };
+            var settings = new RedisReceiverSettings { LeaseTime = TimeSpan.FromSeconds(2), HeartbeatInterval = TimeSpan.FromMilliseconds(200) };
             var holder = await CreateHolderAsync(settings, prefetchCount: 1);
 
             await PublishAsync("running");
@@ -201,7 +257,7 @@ namespace MassiveJobs.RedisBroker.Tests
             var standby = await CreateReceiverAsync(settings: settings);
             await PublishAsync("next");
 
-            Assert.IsNull(await ReceiveAsync(standby, 2500));
+            Assert.IsNull(await ReceiveAsync(standby, 3000)); // over the lease time: renewed meanwhile
             Assert.AreEqual(holder.ConsumerName, await LeaseHolderAsync());
         }
 

@@ -245,8 +245,8 @@ return 0";
 
         /// <summary>
         /// Takes or renews the queue's lease; true while this receiver holds it. Once it held the lease, finding another
-        /// receiver's in its place means this one stopped reading: <see cref="Messages"/> completes with
-        /// <see cref="ReceiverLostException"/> and the worker creates a new receiver, a standby.
+        /// receiver's in its place means this one stopped reading: <see cref="Messages"/> drops what it hasn't handed out
+        /// and completes with <see cref="ReceiverLostException"/>, and the worker creates a new receiver, a standby.
         /// </summary>
         private async Task<bool> HoldLeaseAsync(IDatabase database)
         {
@@ -263,8 +263,13 @@ return 0";
 
             if (Interlocked.CompareExchange(ref _lease, Lost, Holding) == Holding)
             {
-                Log.LeaseLost(_logger, _queueName, _settings.LeaseTime);
+                Log.LeaseLost(_logger, _queueName);
                 _messages.Writer.TryComplete(new ReceiverLostException($"Another receiver took the lease of {_queueName}"));
+
+                // Completing doesn't drop what's buffered, and the worker would run it next to the new holder. Taken out, it
+                // stays unsettled, so the dispose returns it and the new holder reads it at once. (A message the worker
+                // takes at this moment still runs.)
+                while (_messages.Reader.TryRead(out _)) { }
             }
 
             return false;
@@ -598,19 +603,28 @@ return 0";
                         .ConfigureAwait(false);
                 }
 
-                // After the messages are back, so the next holder reads them at once. Released even when it was lost: it may
-                // have taken it again since.
-                if (_leased)
-                {
-                    await database.ScriptEvaluateAsync(ReleaseLeaseScript, new[] { _leaseKey }, new RedisValue[] { ConsumerName })
-                        .ConfigureAwait(false);
-                }
-
                 await RemoveIdleConsumersAsync(database, _queueName, _settings.IdleConsumerTimeout, ConsumerName, _logger).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 Log.ReturningMessagesFailed(_logger, ex, ids.Length, _queueName, _settings.ClaimIdleTime);
+            }
+
+            // On its own: this app's next receiver has another name, and would wait the whole lease time for a lease left behind.
+            // After the messages are back (when that worked), so the next holder reads them at once. Released even when it was
+            // lost: it may have taken it again since.
+            if (_leased)
+            {
+                try
+                {
+                    var database = await _connection.GetDatabaseAsync(CancellationToken.None).ConfigureAwait(false);
+                    await database.ScriptEvaluateAsync(ReleaseLeaseScript, new[] { _leaseKey }, new RedisValue[] { ConsumerName })
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.ReleasingLeaseFailed(_logger, ex, _queueName, _settings.LeaseTime);
+                }
             }
 
             _stop.Dispose();
