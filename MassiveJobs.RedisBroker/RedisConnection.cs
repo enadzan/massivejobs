@@ -15,7 +15,11 @@ namespace MassiveJobs.RedisBroker
     /// The connection the publisher, the consumer and the queue browser share (one multiplexer per app, as StackExchange.Redis
     /// recommends). Connects on first use, and checks the server version then; a failed connect throws, and the next use
     /// tries again (also with abortConnect=false, when no server was reached to check). Once connected, StackExchange.Redis
-    /// reconnects by itself.
+    /// reconnects by itself, with the options it was made with. Reloaded options (<see cref="RedisOptionsSource"/>), like
+    /// RabbitMQ's, apply to the next connection, and an open one is kept: once the multiplexer has no server connected
+    /// (rotated credentials refuse its reconnects, the old hosts are gone) and the options changed, the next use replaces
+    /// it with one made with the current options. What was in flight on the old one fails (a receiver is lost, and its
+    /// worker creates a new one).
     /// </summary>
     internal sealed class RedisConnection : IDisposable, IAsyncDisposable
     {
@@ -24,7 +28,9 @@ namespace MassiveJobs.RedisBroker
         /// </summary>
         public static readonly Version MinimumServerVersion = new Version(8, 8);
 
-        private readonly ConfigurationOptions _configuration;
+        // Null with a fixed configuration
+        private readonly RedisOptionsSource? _optionsSource;
+        private ConfigurationOptions _configuration; // under _connectLock
         private readonly ILogger _logger;
         private readonly SemaphoreSlim _connectLock = new SemaphoreSlim(1, 1);
 
@@ -34,22 +40,44 @@ namespace MassiveJobs.RedisBroker
 
         // Read with Volatile.Read, written with Interlocked.Exchange (a full fence: see GetDatabaseAsync)
         private ConnectionMultiplexer? _multiplexer;
+        private RedisOptions? _connectedOptions; // the options _multiplexer was made with
         private int _disposed;
 
+        /// <summary>A configuration that never changes.</summary>
         public RedisConnection(ConfigurationOptions configuration, ILogger<RedisConnection> logger)
         {
             if (configuration == null) throw new ArgumentNullException(nameof(configuration));
 
-            _configuration = configuration.Clone();
-            // The app's name, e.g. "MassiveJobs.NET/MyApp" in CLIENT LIST, unless the app named the connection
-            _configuration.ClientName ??= $"MassiveJobs.NET/{GetEntryName()}";
+            _configuration = WithClientName(configuration.Clone());
             _logger = logger;
         }
+
+        /// <summary>The source's options, also reloaded ones.</summary>
+        public RedisConnection(RedisOptionsSource optionsSource, ILogger<RedisConnection> logger)
+        {
+            _optionsSource = optionsSource ?? throw new ArgumentNullException(nameof(optionsSource));
+            _configuration = WithClientName(optionsSource.Current.GetConfiguration());
+            _logger = logger;
+        }
+
+        // The app's name, e.g. "MassiveJobs.NET/MyApp" in CLIENT LIST, unless the app named the connection
+        private static ConfigurationOptions WithClientName(ConfigurationOptions configuration)
+        {
+            configuration.ClientName ??= $"MassiveJobs.NET/{GetEntryName()}";
+            return configuration;
+        }
+
+        /// <summary>
+        /// Kept while a server is connected, or while the options are the ones it was made with (StackExchange.Redis
+        /// reconnects it); replaced when it has none connected and the options changed.
+        /// </summary>
+        private bool IsCurrent(ConnectionMultiplexer multiplexer)
+            => _optionsSource == null || multiplexer.IsConnected || ReferenceEquals(_optionsSource.Current, Volatile.Read(ref _connectedOptions));
 
         public async Task<IDatabase> GetDatabaseAsync(CancellationToken cancellationToken)
         {
             var multiplexer = Volatile.Read(ref _multiplexer);
-            if (multiplexer != null) return multiplexer.GetDatabase();
+            if (multiplexer != null && IsCurrent(multiplexer)) return multiplexer.GetDatabase();
 
             await _connectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -57,7 +85,19 @@ namespace MassiveJobs.RedisBroker
                 if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(RedisConnection));
 
                 multiplexer = Volatile.Read(ref _multiplexer);
-                if (multiplexer != null) return multiplexer.GetDatabase();
+                if (multiplexer != null)
+                {
+                    if (IsCurrent(multiplexer)) return multiplexer.GetDatabase();
+
+                    Log.ReconnectingWithNewOptions(_logger);
+                    await (Detach()?.DisposeAsync() ?? default).ConfigureAwait(false);
+                }
+
+                var options = _optionsSource?.Current;
+                if (options != null && !ReferenceEquals(options, Volatile.Read(ref _connectedOptions)))
+                {
+                    _configuration = WithClientName(options.GetConfiguration());
+                }
 
                 Log.Connecting(_logger);
 
@@ -87,6 +127,9 @@ namespace MassiveJobs.RedisBroker
 
                 multiplexer.ConnectionFailed += OnConnectionFailed;
                 multiplexer.ConnectionRestored += OnConnectionRestored;
+
+                // Before the multiplexer is published, so a reader that sees it sees its options too
+                Volatile.Write(ref _connectedOptions, options);
 
                 // A full fence: Dispose sets _disposed, then takes the multiplexer. Either it takes this one, or this check
                 // sees _disposed (a volatile write followed by a volatile read could be reordered, and both miss it)
