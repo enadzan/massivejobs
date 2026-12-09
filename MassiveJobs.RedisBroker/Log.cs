@@ -72,5 +72,20 @@ namespace MassiveJobs.RedisBroker
 
         [LoggerMessage(EventId = 2020, Level = LogLevel.Warning, Message = "Releasing the lease of {QueueName} failed; another receiver takes it after {LeaseTime}")]
         public static partial void ReleasingLeaseFailed(ILogger logger, Exception exception, string queueName, TimeSpan leaseTime);
+
+        [LoggerMessage(EventId = 2021, Level = LogLevel.Information, Message = "Redis options changed: the connection uses them once it's lost and made again")]
+        public static partial void OptionsChanged(ILogger logger);
+
+        [LoggerMessage(EventId = 2022, Level = LogLevel.Error, Message = "Reloaded Redis options are invalid and were ignored; connecting with the last valid ones")]
+        public static partial void InvalidOptionsIgnored(ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = 2023, Level = LogLevel.Information, Message = "The Redis connection was lost and the options changed: connecting with the new ones")]
+        public static partial void ReconnectingWithNewOptions(ILogger logger);
+
+        [LoggerMessage(EventId = 2024, Level = LogLevel.Warning, Message = "Connecting to Redis with the changed options failed; the old connection is kept, and the next use tries again")]
+        public static partial void ReplacingConnectionFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = 2025, Level = LogLevel.Debug, Message = "Connecting to Redis with the changed options still fails")]
+        public static partial void ReplacingConnectionStillFailing(ILogger logger, Exception exception);
     }
 }
