@@ -29,16 +29,18 @@ namespace MassiveJobs.RedisBroker.Tests
         private const int OptionsChanged = 2021;
         private const int InvalidOptionsIgnored = 2022;
         private const int ReconnectingWithNewOptions = 2023;
+        private const int ReplacingConnectionFailed = 2024;
 
         private const string Unreachable = "localhost:1,connectTimeout=200";
 
         private static readonly RawMessage[] Message = { new RawMessage { TypeTag = "t", Body = new byte[] { 1 } } };
 
         [TestMethod]
-        public async Task New_hosts_apply_once_the_open_connection_is_lost()
+        public async Task New_hosts_apply_once_the_open_connection_is_lost_and_the_new_one_is_reachable()
         {
             await using var admin = await ConnectionMultiplexer.ConnectAsync("localhost:6379");
-            using var proxy = new TcpProxy(6379);
+            using var oldHost = new TcpProxy();
+            using var newHost = new TcpProxy(start: false);
             await using var app = new App(Unreachable);
 
             var refused = await Assert.ThrowsAsync<Exception>(() => app.PublishAsync(), "no server");
@@ -52,34 +54,55 @@ namespace MassiveJobs.RedisBroker.Tests
             Assert.IsNotInstanceOfType<OptionsValidationException>(stillRefused);
 
             // A reachable host: the next connection works.
-            app.Source.Reload($"127.0.0.1:{proxy.Port}");
+            app.Source.Reload($"127.0.0.1:{oldHost.Port}");
             await app.PublishAsync();
             Assert.AreEqual(1, app.Logged(Connected));
 
-            // Another host (rotated credentials alike): the open connection is kept.
-            app.Source.Reload("localhost:6379");
+            // Another host (rotated credentials alike), not up yet: the open connection is kept.
+            app.Source.Reload($"127.0.0.1:{newHost.Port},connectTimeout=200");
             await app.PublishAsync();
-            Assert.AreEqual(1, app.Logged(Connected), "the same connection");
-            var proxied = proxy.Accepted;
 
-            // The old host goes away: StackExchange.Redis can't reconnect to it, so the next use connects to the new one.
-            proxy.Stop();
-            await WaitForAsync(async () =>
-            {
-                try
-                {
-                    await app.PublishAsync();
-                    return true;
-                }
-                catch (Exception)
-                {
-                    return false;
-                }
-            }, 20000);
+            // The old host goes away for a moment: the connect to the new one fails, and the old connection is kept, so
+            // StackExchange.Redis reconnects it once its host is back.
+            oldHost.Stop();
+            await WaitForAsync(async () => !await app.IsConnectedAsync(), 10000);
+            await WaitForAsync(() => Task.FromResult(app.Logged(ReplacingConnectionFailed) == 1), 10000);
+            Assert.AreEqual(1, app.FailingEndPoints, "the old host's failure");
 
-            Assert.AreEqual(2, app.Logged(Connected));
-            Assert.AreEqual(1, app.Logged(ReconnectingWithNewOptions));
-            Assert.AreEqual(proxied, proxy.Accepted, "not through the old host");
+            oldHost.Start();
+            await WaitForPublishAsync(app);
+            Assert.AreEqual(1, app.Logged(Connected), "the old connection, reconnected");
+            Assert.AreEqual(oldHost.Port, await app.PortAsync());
+
+            // Gone for good, and the new host is up: the next use connects to it, and the old connection is closed.
+            oldHost.Stop();
+            newHost.Start();
+            await WaitForPublishAsync(app);
+            await WaitForAsync(() => Task.FromResult(app.Logged(Connected) == 2), 10000);
+            Assert.AreEqual(newHost.Port, await app.PortAsync());
+            Assert.AreEqual(0, app.FailingEndPoints, "a later failure of an endpoint is a warning again");
+
+            await app.DeleteQueueAsync(admin.GetDatabase());
+        }
+
+        [TestMethod]
+        public async Task Options_reloaded_back_to_the_connected_ones_dont_replace_the_connection()
+        {
+            await using var admin = await ConnectionMultiplexer.ConnectAsync("localhost:6379");
+            using var host = new TcpProxy();
+            await using var app = new App($"127.0.0.1:{host.Port}");
+            await app.PublishAsync();
+
+            app.Source.Reload(Unreachable);
+            app.Source.Reload($"127.0.0.1:{host.Port}"); // equal values, another instance
+
+            host.Stop();
+            await WaitForAsync(async () => !await app.IsConnectedAsync(), 10000);
+            host.Start();
+            await WaitForPublishAsync(app);
+
+            Assert.AreEqual(0, app.Logged(ReconnectingWithNewOptions));
+            Assert.AreEqual(1, app.Logged(Connected));
             await app.DeleteQueueAsync(admin.GetDatabase());
         }
 
@@ -171,6 +194,19 @@ namespace MassiveJobs.RedisBroker.Tests
             Assert.AreEqual("localhost:6379", source.Current.ConnectionString, "the last valid options stay");
         }
 
+        private static Task WaitForPublishAsync(App app) => WaitForAsync(async () =>
+        {
+            try
+            {
+                await app.PublishAsync();
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }, 30000);
+
         private static async Task WaitForAsync(Func<Task<bool>> condition, int timeoutMs)
         {
             var watch = Stopwatch.StartNew();
@@ -209,6 +245,16 @@ namespace MassiveJobs.RedisBroker.Tests
             public Task PublishAsync() => _provider.GetRequiredService<IMessagePublisher>().PublishAsync(Queue, Message);
 
             public int Logged(int eventId) => _log.Events.Count(e => e.Id == eventId);
+
+            private RedisConnection Connection => _provider.GetRequiredService<RedisConnection>();
+
+            public int FailingEndPoints => Connection.FailingEndPointCount;
+
+            public async Task<bool> IsConnectedAsync() => (await Connection.GetDatabaseAsync(default)).Multiplexer.IsConnected;
+
+            /// <summary>The port of the server the connection uses now.</summary>
+            public async Task<int> PortAsync()
+                => ((System.Net.IPEndPoint)(await Connection.GetDatabaseAsync(default)).Multiplexer.GetServers().Single(x => x.IsConnected).EndPoint).Port;
 
             public Task DeleteQueueAsync(IDatabase db) => db.KeyDeleteAsync(RedisKeys.Ready(Queue));
 
@@ -278,35 +324,41 @@ namespace MassiveJobs.RedisBroker.Tests
             }
         }
 
-        /// <summary>A host that can go away: forwards connections to Redis until stopped, then closes them.</summary>
+        /// <summary>A host that can go away and come back: forwards connections to Redis while started.</summary>
         private sealed class TcpProxy : IDisposable
         {
-            private readonly System.Net.Sockets.TcpListener _listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
             private readonly ConcurrentBag<System.Net.Sockets.TcpClient> _clients = new ConcurrentBag<System.Net.Sockets.TcpClient>();
-            private readonly int _targetPort;
-            private int _accepted;
+            private System.Net.Sockets.TcpListener _listener;
 
-            public TcpProxy(int targetPort)
+            /// <summary>On a free port; started unless <paramref name="start"/> is false (a host that isn't up yet).</summary>
+            public TcpProxy(bool start = true)
             {
-                _targetPort = targetPort;
-                _listener.Start();
-                _ = AcceptAsync();
+                var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                probe.Start();
+                Port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+
+                if (start) Start();
             }
 
-            public int Port => ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            public int Port { get; }
 
-            public int Accepted => Volatile.Read(ref _accepted);
+            public void Start()
+            {
+                _listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, Port);
+                _listener.Start();
+                _ = AcceptAsync(_listener);
+            }
 
-            private async Task AcceptAsync()
+            private async Task AcceptAsync(System.Net.Sockets.TcpListener listener)
             {
                 try
                 {
                     while (true)
                     {
-                        var client = await _listener.AcceptTcpClientAsync();
-                        Interlocked.Increment(ref _accepted);
+                        var client = await listener.AcceptTcpClientAsync();
                         var server = new System.Net.Sockets.TcpClient();
-                        await server.ConnectAsync("localhost", _targetPort);
+                        await server.ConnectAsync("localhost", 6379);
                         _clients.Add(client);
                         _clients.Add(server);
                         _ = PumpAsync(client, server);
@@ -335,9 +387,11 @@ namespace MassiveJobs.RedisBroker.Tests
                 }
             }
 
+            /// <summary>Stops accepting and closes the open connections.</summary>
             public void Stop()
             {
-                _listener.Stop();
+                _listener?.Stop();
+                _listener = null;
                 foreach (var client in _clients) client.Close();
             }
 

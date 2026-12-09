@@ -259,8 +259,11 @@ namespace MassiveJobs.RedisBroker.Tests
             await using var app3 = new App(_prefix, Define);
             await Task.WhenAll(app1.StartAsync(), app2.StartAsync(), app3.StartAsync());
 
+            // Counted from the first run (it can come up to about 2 s late), over a fixed window
+            await WaitForFirstRunAsync();
+            var first = _performCount;
             await Task.Delay(TimeSpan.FromSeconds(5.5));
-            var runs = _performCount;
+            var runs = _performCount - first;
 
             Assert.IsTrue(runs >= 4 && runs <= 6, $"expected 4-6 runs in 5.5 s, got {runs}");
         }
@@ -278,8 +281,7 @@ namespace MassiveJobs.RedisBroker.Tests
             await using var withPeriodic = new App(_prefix, b => b.WithJob<EverySecondJob>());
             await withPeriodic.StartAsync();
 
-            await Task.Delay(TimeSpan.FromSeconds(3.5));
-            Assert.IsTrue(_performCount >= 2, $"the periodic job should run each second; ran {_performCount} times");
+            await WaitForRunsAsync(() => _performCount, 2, "the periodic job should run each second");
         }
 
         [TestMethod]
@@ -297,10 +299,9 @@ namespace MassiveJobs.RedisBroker.Tests
 
             await using var after = new App(_prefix, b => b.WithJob<RemovedJobV2>().WithJob<KeptJob>());
             await after.StartAsync();
-            await Task.Delay(3500);
+            await WaitForRunsAsync(() => _otherCount, otherBefore + 2, "the kept job goes on");
 
             Assert.AreEqual(runsBefore, _performCount, "a job whose attribute was removed must not run again");
-            Assert.IsTrue(_otherCount >= otherBefore + 2, "the kept job goes on");
         }
 
         [TestMethod]
@@ -318,7 +319,7 @@ namespace MassiveJobs.RedisBroker.Tests
             // Another config: a new version. The old version's pending run is dropped, the new one runs each second.
             await using var after = new App(_prefix, b => b.WithJob<ChangedJobV2>());
             await after.StartAsync();
-            await Task.Delay(3500);
+            await WaitForRunsAsync(() => _performCount, oldRuns + 2000, "the new version should run each second");
 
             var added = _performCount - oldRuns;
             Assert.AreEqual(0, added % 1000, $"only the new version (+1000 per run) must run; added {added}");
@@ -335,6 +336,14 @@ namespace MassiveJobs.RedisBroker.Tests
             var stopwatch = Stopwatch.StartNew();
             while (Volatile.Read(ref _performCount) == 0 && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
             Assert.IsTrue(_performCount >= 1, "the job ran while it was periodic");
+        }
+
+        /// <summary>Until <paramref name="count"/> reaches <paramref name="expected"/>, within 10 s.</summary>
+        private static async Task WaitForRunsAsync(Func<int> count, int expected, string message)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            while (count() < expected && stopwatch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
+            Assert.IsGreaterThanOrEqualTo(expected, count(), message);
         }
 
         // The periodic jobs aren't derived from Job, so the assembly scan doesn't register them (they'd run in every

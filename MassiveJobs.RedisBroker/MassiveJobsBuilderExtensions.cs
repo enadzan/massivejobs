@@ -98,7 +98,8 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         private static RedisOptionsSource CreateOptionsSource(IServiceProvider serviceProvider)
         {
-            var options = serviceProvider.GetRequiredService<RedisOptions>();   // validated (startup)
+            // Validated at startup; an app-registered instance isn't (like UseRabbitMq's): a bad one fails with StackExchange.Redis's message
+            var options = serviceProvider.GetRequiredService<RedisOptions>();
             var registered = serviceProvider.GetRequiredService<DefaultRedisOptions>();
 
             return registered.Source != null && ReferenceEquals(options, registered.Instance)
