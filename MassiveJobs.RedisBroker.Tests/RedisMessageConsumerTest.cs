@@ -320,6 +320,68 @@ namespace MassiveJobs.RedisBroker.Tests
         }
 
         [TestMethod]
+        public async Task A_late_heartbeat_doesnt_deliver_a_held_message_to_its_receiver_again()
+        {
+            // No heartbeat within the claim idle time (a starved thread pool, a failing script): the receiver's own reads claim
+            // the message back
+            var settings = new RedisReceiverSettings { ClaimIdleTime = TimeSpan.FromSeconds(1), HeartbeatInterval = TimeSpan.FromHours(1) };
+            await PublishAsync("long job");
+
+            var holder = await CreateReceiverAsync(settings: settings);
+            var message = await ReceiveAsync(holder);
+            Assert.IsNotNull(message);
+
+            Assert.IsNull(await ReceiveAsync(holder, 2500), "delivered to the worker a second time while it runs");
+
+            await holder.AckAsync(message.DeliveryTag);
+            Assert.IsEmpty(await PendingAsync());
+            Assert.AreEqual(0, await _db.StreamLengthAsync(RedisKeys.Ready(_queue)));
+        }
+
+        [TestMethod]
+        public async Task A_message_whose_ack_failed_is_returned_at_once_when_the_receiver_is_disposed()
+        {
+            await PublishAsync("unlucky");
+            var first = await CreateReceiverAsync();
+            var message = await ReceiveAsync(first);
+
+            // The ack fails: the ready key holds another type for a moment
+            var ready = RedisKeys.Ready(_queue);
+            var aside = (RedisKey)((string)ready + ":aside");
+            await _db.KeyRenameAsync(ready, aside);
+            await _db.StringSetAsync(ready, "not a stream");
+            await Assert.ThrowsAsync<RedisServerException>(() => first.AckAsync(message.DeliveryTag));
+            await _db.KeyDeleteAsync(ready);
+            await _db.KeyRenameAsync(aside, ready);
+
+            await first.DisposeAsync();
+
+            // Not after the claim idle time (30 s)
+            var second = await CreateReceiverAsync();
+            Assert.AreEqual("unlucky", Body(await ReceiveAsync(second, 3000)));
+        }
+
+        [TestMethod]
+        public async Task A_failed_move_to_the_failed_queue_still_delivers_the_other_messages_of_the_read()
+        {
+            var id = await ReadAsDeadConsumerAsync("crasher");
+            await _db.ExecuteAsync("XCLAIM", RedisKeys.Ready(_queue), RedisKeys.ConsumerGroup, "dead", 0, id,
+                "IDLE", 60000, "RETRYCOUNT", RedisMessageReceiver.MaxDeliveries, "JUSTID");
+            await PublishAsync("fine");
+
+            // Publishing to the failed queue fails: its key holds another type
+            await _db.StringSetAsync(RedisKeys.Ready(_options.FailedQueueName), "not a stream");
+
+            var receiver = await CreateReceiverAsync();
+
+            Assert.AreEqual("fine", Body(await ReceiveAsync(receiver)));
+            using (var cts = new CancellationTokenSource(5000))
+            {
+                await Assert.ThrowsAsync<ReceiverLostException>(async () => await receiver.Messages.WaitToReadAsync(cts.Token));
+            }
+        }
+
+        [TestMethod]
         public async Task A_message_delivered_fewer_times_than_the_limit_is_delivered()
         {
             var id = await ReadAsDeadConsumerAsync("still ok");
@@ -368,12 +430,16 @@ namespace MassiveJobs.RedisBroker.Tests
             await RedisMessageConsumer.CreateGroupAsync(_db, _queue);
             await _db.StreamReadGroupAsync(RedisKeys.Ready(_queue), RedisKeys.ConsumerGroup, "with-message", StreamPosition.NewMessages, 1);
             await _db.StreamReadGroupAsync(RedisKeys.Ready(_queue), RedisKeys.ConsumerGroup, "without", StreamPosition.NewMessages, 1);
-            await Task.Delay(50);
 
             await RedisMessageReceiver.RemoveIdleConsumersAsync(_db, _queue, TimeSpan.FromHours(1), null, NullLogger.Instance);
             CollectionAssert.AreEquivalent(new[] { "with-message", "without" }, await ConsumerNamesAsync());
 
-            await RedisMessageReceiver.RemoveIdleConsumersAsync(_db, _queue, TimeSpan.FromMilliseconds(10), null, NullLogger.Instance);
+            // Once it has been idle for 10 ms (Redis's clock)
+            await WaitForAsync(async () =>
+            {
+                await RedisMessageReceiver.RemoveIdleConsumersAsync(_db, _queue, TimeSpan.FromMilliseconds(10), null, NullLogger.Instance);
+                return !(await ConsumerNamesAsync()).Contains("without");
+            }, 5000);
             CollectionAssert.AreEqual(new[] { "with-message" }, await ConsumerNamesAsync());
 
             // The named one goes whatever its idle time, but never with messages

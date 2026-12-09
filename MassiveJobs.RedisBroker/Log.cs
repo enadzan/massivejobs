@@ -60,5 +60,8 @@ namespace MassiveJobs.RedisBroker
 
         [LoggerMessage(EventId = 2016, Level = LogLevel.Debug, Message = "Removing the idle consumers of {QueueName} failed")]
         public static partial void RemovingIdleConsumersFailed(ILogger logger, Exception exception, string queueName);
+
+        [LoggerMessage(EventId = 2017, Level = LogLevel.Debug, Message = "Message {MessageId} of {QueueName} was claimed back by its own receiver (a late heartbeat); not delivered again while its job runs")]
+        public static partial void ClaimedBackOwnMessage(ILogger logger, string messageId, string queueName);
     }
 }

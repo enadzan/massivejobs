@@ -91,10 +91,12 @@ return removed";
         // The prefetch count's free places; null when it's unlimited
         private readonly SemaphoreSlim? _slots;
 
-        // The messages delivered and not yet acknowledged or rejected: delivery tag -> stream id. Under _lock.
+        // The messages delivered and not yet acknowledged or rejected: delivery tag -> stream id, and their ids. Under _lock.
         private readonly SortedDictionary<ulong, RedisValue> _unsettled = new SortedDictionary<ulong, RedisValue>();
+        private readonly HashSet<RedisValue> _unsettledIds = new HashSet<RedisValue>();
         private readonly object _lock = new object();
         private ulong _lastTag;
+        private bool _returned; // the dispose took the unsettled messages to return them
 
         private Task _readLoop = Task.CompletedTask;
         private Task _heartbeatLoop = Task.CompletedTask;
@@ -154,18 +156,25 @@ return removed";
                         entries = await database.StreamReadGroupAsync(_readyKey, RedisKeys.ConsumerGroup, ConsumerName,
                             StreamPosition.NewMessages, count, noAck: false, claimMinIdleTime: _settings.ClaimIdleTime).ConfigureAwait(false);
 
+                        // The others first: a failed move then leaves only the messages over the limit behind (claimed later)
+                        List<StreamEntry>? overLimit = null;
                         foreach (var entry in entries)
                         {
                             if (entry.DeliveryCount >= MaxDeliveries)
                             {
-                                Log.DeliveryLimitReached(_logger, entry.Id.ToString(), _queueName, entry.DeliveryCount, _failedQueueName);
-                                await MoveToFailedQueueAsync(database, entry, "Delivered too many times without being acknowledged (does the job crash the process?)")
-                                    .ConfigureAwait(false);
-                                continue;
+                                (overLimit ??= new List<StreamEntry>()).Add(entry);
                             }
+                            else if (Deliver(entry))
+                            {
+                                delivered++;
+                            }
+                        }
 
-                            Deliver(entry);
-                            delivered++;
+                        foreach (var entry in overLimit ?? (IEnumerable<StreamEntry>)Array.Empty<StreamEntry>())
+                        {
+                            Log.DeliveryLimitReached(_logger, entry.Id.ToString(), _queueName, entry.DeliveryCount, _failedQueueName);
+                            await MoveToFailedQueueAsync(database, entry, "Delivered too many times without being acknowledged (does the job crash the process?)")
+                                .ConfigureAwait(false);
                         }
                     }
                     finally
@@ -217,17 +226,28 @@ return removed";
             if (count > 0) _slots?.Release(count);
         }
 
-        private void Deliver(StreamEntry entry)
+        /// <summary>
+        /// Hands the message to the worker, unless this receiver holds it already: its heartbeat came too late (a starved thread
+        /// pool, a failing script), and its own read claimed it back. Its job is running; a second run is what the heartbeat is for.
+        /// </summary>
+        private bool Deliver(StreamEntry entry)
         {
             var message = ToRawMessage(entry);
 
             lock (_lock)
             {
+                if (!_unsettledIds.Add(entry.Id))
+                {
+                    Log.ClaimedBackOwnMessage(_logger, entry.Id.ToString(), _queueName);
+                    return false;
+                }
+
                 message.DeliveryTag = ++_lastTag;
                 _unsettled.Add(message.DeliveryTag, entry.Id);
             }
 
             _messages.Writer.TryWrite(message);
+            return true;
         }
 
         internal static RawMessage ToRawMessage(StreamEntry entry)
@@ -261,21 +281,24 @@ return removed";
 
         public async Task AckAsync(ulong deliveryTag, bool multiple = false, CancellationToken cancellationToken = default)
         {
-            var ids = Settle(deliveryTag, multiple);
-            if (ids.Length == 0) return;
+            var settled = Settle(deliveryTag, multiple);
+            if (settled.Count == 0) return;
 
             try
             {
                 var database = await _connection.GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
 
                 // Deletes the entries too: the queue's length limit counts the stream's entries
-                await database.StreamAcknowledgeAndDeleteAsync(_readyKey, RedisKeys.ConsumerGroup, StreamTrimMode.DeleteReferences, ids)
+                await database.StreamAcknowledgeAndDeleteAsync(_readyKey, RedisKeys.ConsumerGroup, StreamTrimMode.DeleteReferences, Ids(settled))
                     .ConfigureAwait(false);
             }
-            finally
+            catch
             {
-                ReleaseSlots(ids.Length);
+                Unsettle(settled);
+                throw;
             }
+
+            ReleaseSlots(settled.Count);
         }
 
         /// <summary>
@@ -285,9 +308,10 @@ return removed";
         /// </summary>
         public async Task RejectAsync(ulong deliveryTag, bool requeue, CancellationToken cancellationToken = default)
         {
-            var ids = Settle(deliveryTag, false);
-            if (ids.Length == 0) return;
+            var settled = Settle(deliveryTag, false);
+            if (settled.Count == 0) return;
 
+            var ids = Ids(settled);
             try
             {
                 var database = await _connection.GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
@@ -296,53 +320,84 @@ return removed";
                 {
                     await database.StreamNegativeAcknowledgeAsync(_readyKey, RedisKeys.ConsumerGroup, StreamNackMode.Fail, ids)
                         .ConfigureAwait(false);
-                    return;
-                }
-
-                var entries = await database.StreamRangeAsync(_readyKey, ids[0], ids[0]).ConfigureAwait(false);
-                if (entries.Length > 0)
-                {
-                    await MoveToFailedQueueAsync(database, entries[0], "Rejected by the worker").ConfigureAwait(false);
                 }
                 else
                 {
-                    await database.StreamAcknowledgeAndDeleteAsync(_readyKey, RedisKeys.ConsumerGroup, StreamTrimMode.DeleteReferences, ids)
-                        .ConfigureAwait(false);
+                    var entries = await database.StreamRangeAsync(_readyKey, ids[0], ids[0]).ConfigureAwait(false);
+                    if (entries.Length > 0)
+                    {
+                        await MoveToFailedQueueAsync(database, entries[0], "Rejected by the worker").ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await database.StreamAcknowledgeAndDeleteAsync(_readyKey, RedisKeys.ConsumerGroup, StreamTrimMode.DeleteReferences, ids)
+                            .ConfigureAwait(false);
+                    }
                 }
             }
-            finally
+            catch
             {
-                ReleaseSlots(ids.Length);
+                Unsettle(settled);
+                throw;
             }
+
+            ReleaseSlots(settled.Count);
         }
 
-        /// <summary>The stream ids of the messages an ack or reject settles, no longer unsettled. Unknown tags are ignored.</summary>
-        private RedisValue[] Settle(ulong deliveryTag, bool multiple)
+        /// <summary>The messages an ack or reject settles (tag and stream id), no longer unsettled. Unknown tags are ignored.</summary>
+        private List<KeyValuePair<ulong, RedisValue>> Settle(ulong deliveryTag, bool multiple)
         {
+            var settled = new List<KeyValuePair<ulong, RedisValue>>();
+
             lock (_lock)
             {
                 if (!multiple)
                 {
-                    if (!_unsettled.TryGetValue(deliveryTag, out var id)) return Array.Empty<RedisValue>();
-
-                    _unsettled.Remove(deliveryTag);
-                    return new[] { id };
+                    if (_unsettled.TryGetValue(deliveryTag, out var id)) settled.Add(new KeyValuePair<ulong, RedisValue>(deliveryTag, id));
                 }
-
-                var tags = new List<ulong>();
-                var ids = new List<RedisValue>();
-                foreach (var pair in _unsettled)
+                else
                 {
-                    if (pair.Key > deliveryTag) break;
-
-                    tags.Add(pair.Key);
-                    ids.Add(pair.Value);
+                    foreach (var pair in _unsettled)
+                    {
+                        if (pair.Key > deliveryTag) break;
+                        settled.Add(pair);
+                    }
                 }
 
-                foreach (var tag in tags) _unsettled.Remove(tag);
-
-                return ids.ToArray();
+                foreach (var pair in settled)
+                {
+                    _unsettled.Remove(pair.Key);
+                    _unsettledIds.Remove(pair.Value);
+                }
             }
+
+            return settled;
+        }
+
+        /// <summary>
+        /// Unsettled again after the ack or reject failed: the message is still this consumer's in Redis, so disposing returns it
+        /// at once (not only after the claim idle time). It keeps its place of the prefetch count.
+        /// </summary>
+        private void Unsettle(List<KeyValuePair<ulong, RedisValue>> settled)
+        {
+            lock (_lock)
+            {
+                // Not after the dispose took the unsettled messages: then it's claimed after the idle time
+                if (_returned) return;
+
+                foreach (var pair in settled)
+                {
+                    _unsettled[pair.Key] = pair.Value;
+                    _unsettledIds.Add(pair.Value);
+                }
+            }
+        }
+
+        private static RedisValue[] Ids(List<KeyValuePair<ulong, RedisValue>> settled)
+        {
+            var ids = new RedisValue[settled.Count];
+            for (var i = 0; i < ids.Length; i++) ids[i] = settled[i].Value;
+            return ids;
         }
 
         /// <summary>
@@ -461,6 +516,8 @@ return removed";
                 ids = new RedisValue[_unsettled.Count];
                 _unsettled.Values.CopyTo(ids, 0);
                 _unsettled.Clear();
+                _unsettledIds.Clear();
+                _returned = true;
             }
 
             try
