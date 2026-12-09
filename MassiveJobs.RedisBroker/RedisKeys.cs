@@ -18,6 +18,12 @@ namespace MassiveJobs.RedisBroker
         /// <summary>The sorted set of the delayed messages' ids, by delivery time (Unix milliseconds).</summary>
         public static RedisKey Schedule(string queueName) => "{mj:" + queueName + "}:schedule";
 
+        /// <summary>
+        /// The periodic queue's lease: the consumer that reads the queue now, with a time limit. Every copy of a periodic run
+        /// must reach the same consumer (it drops copies by what it remembers), like RabbitMQ's single active consumer.
+        /// </summary>
+        public static RedisKey Lease(string queueName) => "{mj:" + queueName + "}:lease";
+
         /// <summary>The consumer group of every ready stream: all apps' receivers of a queue share it.</summary>
         public const string ConsumerGroup = "massivejobs";
     }

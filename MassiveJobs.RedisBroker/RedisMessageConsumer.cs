@@ -54,8 +54,11 @@ namespace MassiveJobs.RedisBroker
 
             var mover = new RedisDelayedMover(_connection, _timeProvider, _loggerFactory.CreateLogger<RedisDelayedMover>());
 
+            // Only one receiver of all apps reads the periodic queue at a time (see RedisKeys.Lease)
+            var leased = queueName == _jobsOptions.PeriodicQueueName;
+
             var receiver = new RedisMessageReceiver(_connection, _publisher, mover, queueName, _jobsOptions.FailedQueueName,
-                options?.PrefetchCount ?? 0, Settings, _timeProvider, _loggerFactory.CreateLogger<RedisMessageReceiver>());
+                options?.PrefetchCount ?? 0, leased, Settings, _timeProvider, _loggerFactory.CreateLogger<RedisMessageReceiver>());
 
             receiver.Start();
 
@@ -101,6 +104,12 @@ namespace MassiveJobs.RedisBroker
 
         /// <summary>The longest wait between reads of an empty queue: a message published then waits at most this long.</summary>
         public TimeSpan MaxPollDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// How long the periodic queue's lease lasts without a renewal: a crashed holder's standby takes over after this long.
+        /// The holder renews it at each read and heartbeat, so it must be well over <see cref="HeartbeatInterval"/>.
+        /// </summary>
+        public TimeSpan LeaseTime { get; set; } = TimeSpan.FromSeconds(30);
 
         /// <summary>A consumer without messages that hasn't read for this long (its app is gone) is removed from the group.</summary>
         public TimeSpan IdleConsumerTimeout { get; set; } = TimeSpan.FromHours(1);
