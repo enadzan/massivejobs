@@ -66,7 +66,12 @@ namespace MassiveJobs.RedisBroker.Tests
             // StackExchange.Redis reconnects it once its host is back.
             oldHost.Stop();
             await WaitForAsync(async () => !await app.IsConnectedAsync(), 10000);
-            await WaitForAsync(() => Task.FromResult(app.Logged(ReplacingConnectionFailed) == 1), 10000);
+            // A use starts the attempt: the use that saw it disconnected may have come just before it was, so keep using it.
+            await WaitForAsync(async () =>
+            {
+                await app.IsConnectedAsync();
+                return app.Logged(ReplacingConnectionFailed) == 1;
+            }, 10000);
             Assert.AreEqual(1, app.FailingEndPoints, "the old host's failure");
 
             oldHost.Start();

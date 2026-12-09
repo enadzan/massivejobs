@@ -72,9 +72,8 @@
          dotnet/runtime, whose servicing releases keep the major version's x.0.0): each one is checked against 1.0.0 itself. -->
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
-    <!-- MassiveJobs.RedisBroker was first released at 1.4.0, so it has no 1.0.0: its first release has no baseline (the
-         TFM checks still run); after it, its baseline is 1.4.0, and stays that for every 1.x release. -->
-    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'"></PackageValidationBaselineVersion>
+    <!-- MassiveJobs.RedisBroker was first released at 1.4.0 (it has no 1.0.0): that's its baseline, for every 1.x release -->
+    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'">1.4.0</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsMassiveJobsLibrary)' == 'true'">
