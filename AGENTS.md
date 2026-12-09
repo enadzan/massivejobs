@@ -62,7 +62,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `MassiveJobs.RedisBroker/` | Redis transport and `UseRedis` (since 1.4.0; its own package README, `README.md` in the project, docs page `redis.md`). Public: only `UseRedis` and `RedisOptions` (`ConnectionString`, a StackExchange.Redis configuration string, default `localhost:6379`; validated at startup without showing the string); the broker classes are internal, and the timings (`RedisReceiverSettings`) are internal constants. Reloaded options like RabbitMQ's: `RedisOptionsSource` (a copy of `RabbitMqOptionsSource`, same registration: an app-registered `RedisOptions` or `IOptions<RedisOptions>` instance is fixed). StackExchange.Redis reconnects its multiplexer by itself with the options it was made with, so the connection keeps it while a server is connected; once none is and the connection string changed (by value), a use starts one connect with the current options in the background (Information, 2023), and the new multiplexer replaces the old one only once it's connected. Uses never wait for it: they get the old one, which StackExchange.Redis goes on reconnecting; a failed attempt is a warning once per connection string (2024), then Debug (2025), and a later use tries again. What was in flight on the old one fails. The multiplexer and its options are one object, swapped atomically; a swap clears the failing endpoints (their restore would never be reported). The parts: `RedisConnection` (one shared multiplexer, connects on first use; refuses servers older than 8.8, and a connect that reached no server to check; only the servers reached at the first connect are checked, not nodes that join later; a failed reconnect is a warning once per endpoint, then debug until restored), `RedisMessagePublisher`, `RedisDelayedMover` and `RedisMessageConsumer`/`RedisMessageReceiver`, with the periodic queue's lease, and `RedisQueueBrowser` (see Redis topology). Needs Redis 8.8+ (`XREADGROUP ... CLAIM`, 8.4, and `XNACK`, 8.8); StackExchange.Redis 3.5 (`MassiveJobs.AotSmoke --redis` checks trimming and AOT). Its package takes its README from the project (`MassiveJobsReadme` in `Directory.Build.props`) and its package validation baseline is 1.4.0, its first release (rule 8) |
 | `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages of the 1.0 wire format |
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
-| `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory or RabbitMQ). For comparing commits on one machine |
+| `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory, RabbitMQ or Redis). For comparing commits on one machine |
 | `website/` | The landing page and the docs (Astro 7 + Starlight, like XactJobs' site; its own look), plus `/llms.txt` and `/llms-full.txt`. See its README |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols). `IsMassiveJobsLibrary` marks the published libraries. The libraries and the generator treat warnings as errors in every build; the libraries also get the threading analyzers and PublicApiAnalyzers |
@@ -101,7 +101,7 @@ docker run -d --name mj-redis -p 6379:6379 redis:8.12
 dotnet test MassiveJobs.RedisBroker.Tests
 docker rm -fv mj-redis
 
-# Drain benchmark (Release). --rabbitmq needs the container above; --batch-size N sets MassiveJobsOptions.BatchSize
+# Drain benchmark (Release). --rabbitmq and --redis need the containers above; --batch-size N sets MassiveJobsOptions.BatchSize
 dotnet build MassiveJobs.Benchmarks -c Release
 # Defaults: 100,000 jobs, 3 runs, the library's 4 workers x parallelism 1, batch 250 (--workers, --parallelism, --batch-size)
 dotnet MassiveJobs.Benchmarks/bin/Release/net10.0/MassiveJobs.Benchmarks.dll drain --rabbitmq
@@ -129,7 +129,10 @@ Baseline (2026-12-06): build has 0 warnings. `MassiveJobs.Core.Tests` 226/226 on
 `MassiveJobs.Core.Generators.Tests` 17/17 per TFM, about 1 s.
 `MassiveJobs.RabbitMqBroker.Tests` 24/24 per TFM, about 40 s per TFM. `MassiveJobs.RedisBroker.Tests` 85/85 per TFM, about 60 s. Drain (the benchmark's defaults: 100,000 no-op jobs, 4 workers x 1, batch 250; 4 vCPU):
 RabbitMQ 4.4 about 95,000-100,000 jobs/s (single runs vary up to 15%: compare alternating rounds), 1.7 KB allocated per
-job; in-memory about 780,000-900,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.
+job; Redis 8.12 (2026-12-09, alternating with RabbitMQ at about 105,000 that day) about 120,000-136,000 jobs/s with the
+append-only file on (`--appendonly yes`, fsync every second), 145,000-167,000 without (the container's default; no
+persistence, not a production setup), 1.1 KB per job: Redis is ahead partly because it confirms before the disk, unlike a quorum queue;
+in-memory about 780,000-900,000 jobs/s with --runs 7 (its first runs can still be at warm-up speed), 0.7 KB per job.
 The benchmark's job is a `JobAsync` that finishes synchronously, so the drain measures the library's overhead. A sync
 `Job<…>` runs on the thread pool (so its timeout can be enforced): 0.7 KB more per job, and on RabbitMQ about 15% more CPU
 per job at the same throughput (in memory about 470,000 jobs/s).

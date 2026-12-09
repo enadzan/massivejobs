@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MassiveJobs.RabbitMqBroker\MassiveJobs.RabbitMqBroker.csproj" />
+    <ProjectReference Include="..\MassiveJobs.RedisBroker\MassiveJobs.RedisBroker.csproj" />
     <!-- MassiveJobs.Core's source generator; apps get it from the MassiveJobs.Core package. -->
     <ProjectReference Include="..\MassiveJobs.Core.Generators\MassiveJobs.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

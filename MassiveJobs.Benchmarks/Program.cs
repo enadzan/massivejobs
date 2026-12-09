@@ -29,7 +29,7 @@ namespace MassiveJobs.Benchmarks
                 return 1;
             }
 
-            Console.WriteLine($"drain: {options.Jobs} jobs, {options.Runs} runs, broker {(options.RabbitMq ? "RabbitMQ" : "in-memory")}, " +
+            Console.WriteLine($"drain: {options.Jobs} jobs, {options.Runs} runs, broker {(options.RabbitMq ? "RabbitMQ" : options.Redis ? "Redis" : "in-memory")}, " +
                               $"{options.Workers} workers x parallelism {options.Parallelism}" +
                               (options.BatchSize.HasValue ? $", batch size {options.BatchSize}" : ", default batch size"));
 
@@ -72,6 +72,10 @@ namespace MassiveJobs.Benchmarks
             if (options.RabbitMq)
             {
                 builder.UseRabbitMq(s => s.VirtualHost = options.VirtualHost);
+            }
+            else if (options.Redis)
+            {
+                builder.UseRedis();
             }
             else
             {
@@ -219,12 +223,14 @@ namespace MassiveJobs.Benchmarks
     internal sealed class Options
     {
         public const string Usage =
-            "usage: drain [--jobs N] [--runs N] [--rabbitmq] [--vhost NAME] [--workers N] [--parallelism N] [--batch-size N]";
+            "usage: drain [--jobs N] [--runs N] [--rabbitmq | --redis] [--vhost NAME] [--workers N] [--parallelism N] [--batch-size N]";
 
         // 100,000 jobs: shorter drains (a few hundred ms) vary 20-30% between runs on RabbitMQ.
         public int Jobs { get; private set; } = 100_000;
         public int Runs { get; private set; } = 3;
         public bool RabbitMq { get; private set; }
+
+        public bool Redis { get; private set; }
         public string VirtualHost { get; private set; } = "massivejobs.tests";
         // The library's defaults (MassiveJobsOptions.ImmediateWorkersCount, MaxDegreeOfParallelismPerWorker).
         public int Workers { get; private set; } = 4;
@@ -246,6 +252,7 @@ namespace MassiveJobs.Benchmarks
                     case "--jobs": options.Jobs = int.Parse(Next()); break;
                     case "--runs": options.Runs = int.Parse(Next()); break;
                     case "--rabbitmq": options.RabbitMq = true; break;
+                    case "--redis": options.Redis = true; break;
                     case "--vhost": options.VirtualHost = Next(); break;
                     case "--workers": options.Workers = int.Parse(Next()); break;
                     case "--parallelism": options.Parallelism = int.Parse(Next()); break;
