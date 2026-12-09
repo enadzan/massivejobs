@@ -5,7 +5,9 @@
     serialized by a JsonSerializerContext. Published with Native AOT in CI; locally (no C toolchain) publish it trimmed:
       dotnet publish MassiveJobs.AotSmoke -c Release -f net10.0 -p:SmokeTrimmedOnly=true -o artifacts/aot-smoke
     (-p:PublishTrimmed would reach the referenced projects too, and their netstandard2.0 builds can't be trimmed.)
-    Either way the publish must not warn, and the app must print "OK".
+    Either way the publish must not warn, and the app must print "OK". With no argument it runs on the in-memory broker;
+    the arguments rabbitmq and redis (each with two leading dashes) run it on a local broker instead (Redis: localhost:6379;
+    its keys stay, prefixed aot-smoke.).
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -24,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MassiveJobs.RabbitMqBroker\MassiveJobs.RabbitMqBroker.csproj" />
+    <ProjectReference Include="..\MassiveJobs.RedisBroker\MassiveJobs.RedisBroker.csproj" />
     <!-- MassiveJobs.Core's source generator; apps get it from the MassiveJobs.Core package. -->
     <ProjectReference Include="..\MassiveJobs.Core.Generators\MassiveJobs.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

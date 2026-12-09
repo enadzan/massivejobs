@@ -27,6 +27,7 @@ export const sidebar = [
     items: [
       { label: 'Configuration', slug: 'docs/configuration' },
       { label: 'RabbitMQ', slug: 'docs/rabbitmq' },
+      { label: 'Redis', slug: 'docs/redis' },
       { label: 'Moving to another broker', slug: 'docs/moving-to-another-broker' },
       { label: 'Throughput and benchmarks', slug: 'docs/throughput' },
       { label: 'Upgrading from 0.45', slug: 'docs/upgrading' },

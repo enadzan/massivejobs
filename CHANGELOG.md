@@ -1,5 +1,18 @@
 ﻿# Changelog
 
+## 1.4.0 (2026-12-09)
+
+### Added
+
+- **The Redis broker**, a new package: `MassiveJobs.RedisBroker`, with `.UseRedis(o => o.ConnectionString = "…")` in
+  place of `.UseRabbitMq(…)`. It needs Redis 8.8 or later (checked when it connects) and runs the same jobs, retries,
+  periodic jobs and continuations, at least once; each queue is a Redis stream read by one consumer group, and delayed
+  jobs wait in a second stream and a sorted set. `RedisOptions.ConnectionString` is a StackExchange.Redis configuration
+  string, and follows reloaded configuration like `RabbitMqOptions`. Differences from RabbitMQ: idle workers poll (a
+  delayed job can start up to about 2 s after its time), an app that dies leaves its jobs to the others after 30 s, and
+  `IFailedJobs` holds nothing while it reads, so two requeues at once publish the jobs twice. Log events 2001-2025. The
+  docs page "Redis" has the details and the server settings (persistence, no eviction).
+
 ## 1.3.0 (2026-12-08)
 
 ### Added

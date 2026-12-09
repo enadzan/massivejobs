@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the MassiveJobs.Core and MassiveJobs.RabbitMqBroker packages in Release, at the VersionPrefix in Directory.Build.props,
+# Builds the MassiveJobs.Core, MassiveJobs.RabbitMqBroker and MassiveJobs.RedisBroker packages in Release, at the VersionPrefix in Directory.Build.props,
 # and pushes them to nuget.org. Prompts for the API key; it's never written to disk. The symbols (.snupkg) next to each package
 # are pushed with it.
 set -euo pipefail
@@ -24,6 +24,7 @@ fi
 packages=(
     "MassiveJobs.Core/bin/Release/MassiveJobs.Core.$version.nupkg"
     "MassiveJobs.RabbitMqBroker/bin/Release/MassiveJobs.RabbitMqBroker.$version.nupkg"
+    "MassiveJobs.RedisBroker/bin/Release/MassiveJobs.RedisBroker.$version.nupkg"
 )
 
 # GeneratePackageOnBuild: the build creates the packages (no dotnet pack: it would pack again, and fails). Old ones are
@@ -32,6 +33,7 @@ rm -f "${packages[@]}" "${packages[@]/%.nupkg/.snupkg}"
 
 dotnet build -c Release --disable-build-servers MassiveJobs.Core/MassiveJobs.Core.csproj
 dotnet build -c Release --disable-build-servers MassiveJobs.RabbitMqBroker/MassiveJobs.RabbitMqBroker.csproj
+dotnet build -c Release --disable-build-servers MassiveJobs.RedisBroker/MassiveJobs.RedisBroker.csproj
 
 for package in "${packages[@]}"; do
     [[ -f "$package" ]] || { echo "Missing $package" >&2; exit 1; }
@@ -47,4 +49,4 @@ done
 
 unset api_key
 
-echo "Pushed MassiveJobs.Core and MassiveJobs.RabbitMqBroker $version."
+echo "Pushed MassiveJobs.Core, MassiveJobs.RabbitMqBroker and MassiveJobs.RedisBroker $version."

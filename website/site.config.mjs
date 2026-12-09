@@ -6,3 +6,4 @@ export const SITE_URL = 'https://massivejobs.net/';
 export const GITHUB_URL = 'https://github.com/enadzan/massivejobs';
 export const NUGET_CORE_URL = 'https://www.nuget.org/packages/MassiveJobs.Core';
 export const NUGET_RABBITMQ_URL = 'https://www.nuget.org/packages/MassiveJobs.RabbitMqBroker';
+export const NUGET_REDIS_URL = 'https://www.nuget.org/packages/MassiveJobs.RedisBroker';

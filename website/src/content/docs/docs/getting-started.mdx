@@ -11,7 +11,8 @@ queues. This page gets one app doing both, then a second app sharing the work.
 ## Requirements
 
 - **RabbitMQ 4.4 or later.** Scheduled jobs and retries use the delayed delivery of quorum queues, new in 4.4. MassiveJobs
-  refuses to connect to an older server.
+  refuses to connect to an older server. Or **Redis 8.8 or later**: this page uses RabbitMQ, and only the package and
+  the `Use…` call differ (see [Redis](../redis/)).
 - **.NET 10 or 11**, or anything that runs `netstandard2.0`: .NET 8 and 9, and .NET Framework 4.6.2 or later.
 - **A C# compiler from the .NET 8 SDK or Visual Studio 2022 17.8 on**, in the projects that register jobs: MassiveJobs'
   source generator runs there.

@@ -17,6 +17,8 @@ runs at least once**, and sometimes more than once:
 - **A publish is retried.** If the connection breaks while RabbitMQ confirms a publish, the publisher can't tell whether
   the message arrived, and publishing again can make a copy.
 
+On Redis, a job is also only as safe as Redis' persistence: see [The server](../redis/#the-server).
+
 Write jobs so that running one twice does no harm (idempotent): check whether the work is already done before doing it,
 use unique keys, make external calls with idempotency keys where the other side supports them.
 
@@ -43,7 +45,7 @@ A job leaves the queues only by finishing, or by landing in the **failed queue**
 - it failed and ran out of retries (25 by default);
 - its message couldn't be read (a corrupt body, arguments that don't deserialize);
 - no app registered its tag for 30 minutes (`UnknownJobTimeout`);
-- RabbitMQ delivered it 20 times without an acknowledgement (a job that crashes the process).
+- the broker delivered it 20 times without an acknowledgement (a job that crashes the process).
 
 Nothing consumes the failed queue: [`IFailedJobs`](../failures-and-retries/#the-failed-queue) shows what's there, and
 requeues or purges it.

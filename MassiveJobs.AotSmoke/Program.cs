@@ -17,6 +17,7 @@ namespace MassiveJobs.AotSmoke
         public static async Task<int> Main(string[] args)
         {
             var rabbitMq = Array.IndexOf(args, "--rabbitmq") >= 0;
+            var redis = Array.IndexOf(args, "--redis") >= 0;
 
             var services = new ServiceCollection();
             services.AddLogging();
@@ -31,6 +32,7 @@ namespace MassiveJobs.AotSmoke
                 .WithJob<PlainVoidJob>();
 
             if (rabbitMq) builder.UseRabbitMq(o => o.VirtualHost = "massivejobs.tests");
+            else if (redis) builder.UseRedis();
             else builder.UseInMemoryBroker();
 
             await using var provider = services.BuildServiceProvider();

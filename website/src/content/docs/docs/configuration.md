@@ -1,13 +1,14 @@
 ---
 title: Configuration
-description: Every option of MassiveJobsOptions and RabbitMqOptions, with its default, and how to bind them from configuration.
+description: Every option of MassiveJobsOptions, RabbitMqOptions and RedisOptions, with its default, and how to bind them from configuration.
 ---
 
-Both sets of options are standard .NET options (`IOptions<MassiveJobsOptions>`, `IOptions<RabbitMqOptions>`): set them in
+The options are standard .NET options (`IOptions<MassiveJobsOptions>`, `IOptions<RabbitMqOptions>`): set them in
 code, bind them from configuration, or both. They're validated when MassiveJobs starts; invalid options stop the host from
 starting. With `UseRabbitMq`'s registration, `RabbitMqOptions` follow reloaded configuration without a restart, from the next
 connection on (an app that registers a `RabbitMqOptions` instance of its own keeps it as it is): see
-[Hosts and credentials that change](../rabbitmq/#hosts-and-credentials-that-change).
+[Hosts and credentials that change](../rabbitmq/#hosts-and-credentials-that-change). `RedisOptions` work the same way
+with `UseRedis`: see [A connection string that changes](../redis/#a-connection-string-that-changes).
 
 ```csharp
 builder.Services.AddMassiveJobs(o =>
@@ -84,6 +85,15 @@ Set either `ConnectionString` or the connection properties, not both. Without ei
 
 The prefetch count is `MassiveJobsOptions.BatchSize`. See [RabbitMQ](../rabbitmq/) for what MassiveJobs declares on the
 broker.
+
+## `RedisOptions`
+
+| Option | Default | |
+|---|---|---|
+| `ConnectionString` | `localhost:6379` | A [StackExchange.Redis configuration string](https://stackexchange.github.io/StackExchange.Redis/Configuration): `host:port,user=…,password=…,ssl=true`, with every option StackExchange.Redis supports. |
+
+The timings (how often idle workers poll, when the jobs of an app that died are taken over) are fixed: see
+[Redis](../redis/#how-it-differs-from-rabbitmq).
 
 ## Other services
 
