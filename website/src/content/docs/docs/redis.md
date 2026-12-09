@@ -20,7 +20,8 @@ Without a connection string it connects to `localhost:6379`.
 
 ## Version
 
-MassiveJobs needs **Redis 8.8 or later**, and checks it when it connects: on an older server it refuses to start. It
+MassiveJobs needs **Redis 8.8 or later**, and checks it when it connects: it refuses to connect to an older server (the
+app starts, but publishes fail and the workers keep restarting, logging why). It
 uses `XREADGROUP … CLAIM` (Redis 8.4) to take over the jobs of an app that died, and `XNACK` (8.8) to return the jobs a
 worker didn't run.
 

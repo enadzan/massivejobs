@@ -7,7 +7,7 @@
     (-p:PublishTrimmed would reach the referenced projects too, and their netstandard2.0 builds can't be trimmed.)
     Either way the publish must not warn, and the app must print "OK". With no argument it runs on the in-memory broker;
     the arguments rabbitmq and redis (each with two leading dashes) run it on a local broker instead (Redis: localhost:6379;
-    its keys stay, prefixed aot-smoke.).
+    each run's keys stay, named {mj:aot-smoke.(a new id per run).…}).
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

@@ -5,8 +5,9 @@ description: What MassiveJobs promises (at-least-once runs, nothing silently dro
 
 ## At least once
 
-A job's message stays in RabbitMQ until a worker has run the job and acknowledged it. If the worker's app dies, loses its
-connection or is stopped first, the broker delivers the message again, to that app or another. So **every published job
+A job's message stays in the broker until a worker has run the job and acknowledged it. If the worker's app dies, loses its
+connection or is stopped first, the broker delivers the message again, to that app or another (on Redis, the jobs of an
+app that died come back after 30 seconds). So **every published job
 runs at least once**, and sometimes more than once:
 
 - **The app dies right after a job finished.** Finished jobs are acknowledged in batches, at most about 100 ms later. A

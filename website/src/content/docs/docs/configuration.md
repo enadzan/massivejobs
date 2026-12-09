@@ -3,7 +3,8 @@ title: Configuration
 description: Every option of MassiveJobsOptions, RabbitMqOptions and RedisOptions, with its default, and how to bind them from configuration.
 ---
 
-The options are standard .NET options (`IOptions<MassiveJobsOptions>`, `IOptions<RabbitMqOptions>`): set them in
+The options are standard .NET options (`IOptions<MassiveJobsOptions>`, `IOptions<RabbitMqOptions>`,
+`IOptions<RedisOptions>`): set them in
 code, bind them from configuration, or both. They're validated when MassiveJobs starts; invalid options stop the host from
 starting. With `UseRabbitMq`'s registration, `RabbitMqOptions` follow reloaded configuration without a restart, from the next
 connection on (an app that registers a `RabbitMqOptions` instance of its own keeps it as it is): see
@@ -36,6 +37,20 @@ builder.Services.AddOptions<RabbitMqOptions>().BindConfiguration("RabbitMq");
   },
   "RabbitMq": {
     "ConnectionString": "amqps://shop:secret@rabbit.example.com/shop"
+  }
+}
+```
+
+On Redis, bind `RedisOptions` instead:
+
+```csharp
+builder.Services.AddOptions<RedisOptions>().BindConfiguration("Redis");
+```
+
+```json
+{
+  "Redis": {
+    "ConnectionString": "redis.example.com:6380,user=shop,password=secret,ssl=true"
   }
 }
 ```

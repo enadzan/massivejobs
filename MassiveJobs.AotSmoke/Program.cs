@@ -24,7 +24,9 @@ namespace MassiveJobs.AotSmoke
 
             var builder = services.AddMassiveJobs(o =>
                 {
-                    o.NamePrefix = "aot-smoke.";
+                    // On Redis each run has its own prefix: the keys stay, and messages a failed run left would count
+                    // as this run's jobs. RabbitMQ keeps one, or each run would leave its queues behind.
+                    o.NamePrefix = redis ? "aot-smoke." + Guid.NewGuid().ToString("N") + "." : "aot-smoke.";
                     o.JsonTypeInfoResolver = SmokeJsonContext.Default;
                 })
                 .WithJobsFromAssembly(typeof(Program).Assembly)

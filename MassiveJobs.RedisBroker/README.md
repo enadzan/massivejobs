@@ -27,13 +27,15 @@ await publisher.PublishAsync<SendWelcomeEmail, int>(customer.Id, TimeSpan.FromHo
 ```
 
 - **Not in your database.** Each queue is a Redis stream that every app's workers read as one consumer group.
-- **Delays live in Redis.** Scheduled jobs and retries wait in a sorted set; the workers move them to their queue when
-  they're due, by Redis' clock.
+- **Delays live in Redis.** Scheduled jobs and retries wait in a second stream, ordered by a sorted set; the workers
+  move them to their queue when they're due, by Redis' clock.
 - **At least once.** A job's message stays until its job has run; a worker that dies leaves its jobs to the others
   after 30 seconds.
 - **Periodic jobs in code.** `[PeriodicJob("nightly", "0 0 3 * * ?")]` on the class; one app runs each run.
 - **Retries, then the failed queue.** 25 retries over about three weeks; `IFailedJobs` peeks, requeues and purges.
-- **Options that change.** Bound to reloadable configuration, a new connection string applies without a restart.
+- **Options that change.** Bound to reloadable configuration, a new connection string applies without a restart, once
+  the current connection is lost: see
+  [A connection string that changes](https://massivejobs.net/docs/redis/#a-connection-string-that-changes).
 - **No reflection.** A source generator registers and calls the jobs: trimming and Native AOT without warnings.
 
 | | |
