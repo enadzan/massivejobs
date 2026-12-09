@@ -18,7 +18,8 @@ namespace MassiveJobs.RedisBroker
     /// wait that grows to <see cref="RedisReceiverSettings.MaxPollDelay"/> while there are none. Each read also claims the
     /// messages other consumers have held for <see cref="RedisReceiverSettings.ClaimIdleTime"/> (their app crashed); a
     /// heartbeat keeps the messages this receiver holds from being claimed while their jobs run. It also runs the queue's
-    /// <see cref="RedisDelayedMover"/>.
+    /// <see cref="RedisDelayedMover"/>. A receiver of the periodic queue reads it only while it holds the queue's lease
+    /// (<see cref="RedisKeys.Lease"/>); until then it's a standby that tries to take the lease at each poll.
     /// </summary>
     internal sealed class RedisMessageReceiver : IMessageReceiver
     {
@@ -74,12 +75,31 @@ for _, consumer in ipairs(redis.call('XINFO', 'CONSUMERS', KEYS[1], ARGV[1])) do
 end
 return removed";
 
+        // KEYS: 1 lease. ARGV: 1 consumer, 2 lease time in milliseconds.
+        // Takes the lease when nobody holds it, or renews it when this consumer does: 1; another consumer holds it: 0.
+        // allow-oom: the key is small, and refusing it would stop the periodic jobs when the server is out of memory.
+        internal const string HoldLeaseScript = @"#!lua flags=allow-oom
+local holder = redis.call('GET', KEYS[1])
+if holder and holder ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1";
+
+        // KEYS: 1 lease. ARGV: 1 consumer. Deletes the lease if this consumer holds it.
+        internal const string ReleaseLeaseScript = @"#!lua flags=allow-oom
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0";
+
+        // The lease's states (_lease)
+        private const int Standby = 0, Holding = 1, Lost = 2;
+
         private readonly RedisConnection _connection;
         private readonly IMessagePublisher _publisher;
         private readonly RedisDelayedMover _mover;
         private readonly string _queueName;
         private readonly string _failedQueueName;
         private readonly RedisKey _readyKey;
+        private readonly bool _leased; // the queue has a lease (the periodic queue)
+        private readonly RedisKey _leaseKey;
         private readonly RedisReceiverSettings _settings;
         private readonly TimeProvider _timeProvider;
         private readonly ILogger _logger;
@@ -97,6 +117,7 @@ return removed";
         private readonly object _lock = new object();
         private ulong _lastTag;
         private bool _returned; // the dispose took the unsettled messages to return them
+        private int _lease = Standby;
 
         private Task _readLoop = Task.CompletedTask;
         private Task _heartbeatLoop = Task.CompletedTask;
@@ -104,7 +125,8 @@ return removed";
         private int _disposed;
 
         public RedisMessageReceiver(RedisConnection connection, IMessagePublisher publisher, RedisDelayedMover mover, string queueName,
-            string failedQueueName, ushort prefetchCount, RedisReceiverSettings settings, TimeProvider timeProvider, ILogger<RedisMessageReceiver> logger)
+            string failedQueueName, ushort prefetchCount, bool leased, RedisReceiverSettings settings, TimeProvider timeProvider,
+            ILogger<RedisMessageReceiver> logger)
         {
             _connection = connection;
             _publisher = publisher;
@@ -112,6 +134,8 @@ return removed";
             _queueName = queueName;
             _failedQueueName = failedQueueName;
             _readyKey = RedisKeys.Ready(queueName);
+            _leased = leased;
+            _leaseKey = RedisKeys.Lease(queueName);
             _settings = settings;
             _timeProvider = timeProvider;
             _logger = logger;
@@ -151,10 +175,21 @@ return removed";
                     {
                         var database = await _connection.GetDatabaseAsync(stop).ConfigureAwait(false);
 
-                        // With CLAIM, the messages other consumers held too long come first (and messages returned with XNACK at
-                        // once), then new ones. Each claimed one carries how many times it was delivered before.
-                        entries = await database.StreamReadGroupAsync(_readyKey, RedisKeys.ConsumerGroup, ConsumerName,
-                            StreamPosition.NewMessages, count, noAck: false, claimMinIdleTime: _settings.ClaimIdleTime).ConfigureAwait(false);
+                        // Right before the read, so the lease can't run out in between (unless the process stalls for the
+                        // whole lease time: then this read and the new holder's can overlap once, at-least-once)
+                        if (_leased && !await HoldLeaseAsync(database).ConfigureAwait(false))
+                        {
+                            if (Volatile.Read(ref _lease) == Lost) return;
+
+                            entries = Array.Empty<StreamEntry>(); // a standby: waits like an empty read, then tries again
+                        }
+                        else
+                        {
+                            // With CLAIM, the messages other consumers held too long come first (and messages returned with
+                            // XNACK at once), then new ones. Each claimed one carries how many times it was delivered before.
+                            entries = await database.StreamReadGroupAsync(_readyKey, RedisKeys.ConsumerGroup, ConsumerName,
+                                StreamPosition.NewMessages, count, noAck: false, claimMinIdleTime: _settings.ClaimIdleTime).ConfigureAwait(false);
+                        }
 
                         // The others first: a failed move then leaves only the messages over the limit behind (claimed later)
                         List<StreamEntry>? overLimit = null;
@@ -206,6 +241,38 @@ return removed";
                     _messages.Writer.TryComplete(new ReceiverLostException($"Reading {_queueName} from Redis failed", ex));
                 }
             }
+        }
+
+        /// <summary>
+        /// Takes or renews the queue's lease; true while this receiver holds it. Once it held the lease, finding another
+        /// receiver's in its place means this one stopped reading: <see cref="Messages"/> drops what it hasn't handed out
+        /// and completes with <see cref="ReceiverLostException"/>, and the worker creates a new receiver, a standby.
+        /// </summary>
+        private async Task<bool> HoldLeaseAsync(IDatabase database)
+        {
+            var held = (int)await database.ScriptEvaluateAsync(HoldLeaseScript, new[] { _leaseKey },
+                new RedisValue[] { ConsumerName, (long)_settings.LeaseTime.TotalMilliseconds }).ConfigureAwait(false) == 1;
+
+            if (held)
+            {
+                if (Interlocked.CompareExchange(ref _lease, Holding, Standby) == Standby) Log.LeaseTaken(_logger, _queueName);
+
+                // Not after it was lost: it took the lease again only because nobody had (the dispose releases it)
+                return Volatile.Read(ref _lease) == Holding;
+            }
+
+            if (Interlocked.CompareExchange(ref _lease, Lost, Holding) == Holding)
+            {
+                Log.LeaseLost(_logger, _queueName);
+                _messages.Writer.TryComplete(new ReceiverLostException($"Another receiver took the lease of {_queueName}"));
+
+                // Completing doesn't drop what's buffered, and the worker would run it next to the new holder. Taken out, it
+                // stays unsettled, so the dispose returns it and the new holder reads it at once. (A message the worker
+                // takes at this moment still runs.)
+                while (_messages.Reader.TryRead(out _)) { }
+            }
+
+            return false;
         }
 
         /// <summary>Waits for a free place of the prefetch count, then takes the others that are free, up to one read's worth.</summary>
@@ -440,6 +507,9 @@ return removed";
                     await database.ScriptEvaluateAsync(HeartbeatScript, new[] { _readyKey },
                         new RedisValue[] { RedisKeys.ConsumerGroup, ConsumerName }).ConfigureAwait(false);
 
+                    // The reads renew the lease too, but they stop while the prefetch count is full
+                    if (Volatile.Read(ref _lease) == Holding) await HoldLeaseAsync(database).ConfigureAwait(false);
+
                     if (failing)
                     {
                         failing = false;
@@ -490,8 +560,9 @@ return removed";
 
         /// <summary>
         /// Stops reading, then returns the messages not acknowledged or rejected to the group at once (<c>XNACK SILENT</c>: not
-        /// counted as a delivery), and removes this consumer from it. If Redis can't be reached, other receivers claim them after
-        /// <see cref="RedisReceiverSettings.ClaimIdleTime"/>.
+        /// counted as a delivery), releases the lease and removes this consumer from the group. If Redis can't be reached, other
+        /// receivers claim them after <see cref="RedisReceiverSettings.ClaimIdleTime"/> (and take the lease after
+        /// <see cref="RedisReceiverSettings.LeaseTime"/>).
         /// </summary>
         public async ValueTask DisposeAsync()
         {
@@ -537,6 +608,23 @@ return removed";
             catch (Exception ex)
             {
                 Log.ReturningMessagesFailed(_logger, ex, ids.Length, _queueName, _settings.ClaimIdleTime);
+            }
+
+            // On its own: this app's next receiver has another name, and would wait the whole lease time for a lease left behind.
+            // After the messages are back (when that worked), so the next holder reads them at once. Released even when it was
+            // lost: it may have taken it again since.
+            if (_leased)
+            {
+                try
+                {
+                    var database = await _connection.GetDatabaseAsync(CancellationToken.None).ConfigureAwait(false);
+                    await database.ScriptEvaluateAsync(ReleaseLeaseScript, new[] { _leaseKey }, new RedisValue[] { ConsumerName })
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.ReleasingLeaseFailed(_logger, ex, _queueName, _settings.LeaseTime);
+                }
             }
 
             _stop.Dispose();
