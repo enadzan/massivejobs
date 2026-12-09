@@ -39,5 +39,26 @@ namespace MassiveJobs.RedisBroker
 
         [LoggerMessage(EventId = 2009, Level = LogLevel.Information, Message = "Moving the due delayed messages of {QueueName} works again")]
         public static partial void MoveRecovered(ILogger logger, string queueName);
+
+        [LoggerMessage(EventId = 2010, Level = LogLevel.Warning, Message = "Message {MessageId} of {QueueName} was delivered {DeliveryCount} times without being acknowledged; moving it to {FailedQueueName}")]
+        public static partial void DeliveryLimitReached(ILogger logger, string messageId, string queueName, int deliveryCount, string failedQueueName);
+
+        [LoggerMessage(EventId = 2011, Level = LogLevel.Warning, Message = "The heartbeat of the messages held from {QueueName} failed; other apps claim them after {ClaimIdleTime} without one")]
+        public static partial void HeartbeatFailed(ILogger logger, Exception exception, string queueName, TimeSpan claimIdleTime);
+
+        [LoggerMessage(EventId = 2012, Level = LogLevel.Debug, Message = "The heartbeat of the messages held from {QueueName} still fails")]
+        public static partial void HeartbeatStillFailing(ILogger logger, Exception exception, string queueName);
+
+        [LoggerMessage(EventId = 2013, Level = LogLevel.Information, Message = "The heartbeat of the messages held from {QueueName} works again")]
+        public static partial void HeartbeatRecovered(ILogger logger, string queueName);
+
+        [LoggerMessage(EventId = 2014, Level = LogLevel.Warning, Message = "Returning {Count} unacknowledged messages of {QueueName} failed; other apps claim them after {ClaimIdleTime}")]
+        public static partial void ReturningMessagesFailed(ILogger logger, Exception exception, int count, string queueName, TimeSpan claimIdleTime);
+
+        [LoggerMessage(EventId = 2015, Level = LogLevel.Debug, Message = "Removed {Count} idle consumers without messages from {QueueName}")]
+        public static partial void IdleConsumersRemoved(ILogger logger, int count, string queueName);
+
+        [LoggerMessage(EventId = 2016, Level = LogLevel.Debug, Message = "Removing the idle consumers of {QueueName} failed")]
+        public static partial void RemovingIdleConsumersFailed(ILogger logger, Exception exception, string queueName);
     }
 }

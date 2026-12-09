@@ -17,6 +17,9 @@ namespace MassiveJobs.RedisBroker
 
         /// <summary>The sorted set of the delayed messages' ids, by delivery time (Unix milliseconds).</summary>
         public static RedisKey Schedule(string queueName) => "{mj:" + queueName + "}:schedule";
+
+        /// <summary>The consumer group of every ready stream: all apps' receivers of a queue share it.</summary>
+        public const string ConsumerGroup = "massivejobs";
     }
 
     /// <summary>The fields of a message in a stream.</summary>
