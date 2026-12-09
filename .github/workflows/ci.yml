@@ -91,10 +91,21 @@ jobs:
           path: |
             MassiveJobs.Core/bin/Release/*nupkg
             MassiveJobs.RabbitMqBroker/bin/Release/*nupkg
+            MassiveJobs.RedisBroker/bin/Release/*nupkg
 
   aot:
     name: Native AOT smoke test
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8.12
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v7
 
@@ -110,6 +121,10 @@ jobs:
 
       - name: Run
         run: ./aot-smoke/MassiveJobs.AotSmoke
+
+      # The Redis broker's code paths that only run against a server (StackExchange.Redis, the scripts)
+      - name: Run on Redis
+        run: ./aot-smoke/MassiveJobs.AotSmoke --redis
 
   integration:
     name: RabbitMQ integration tests

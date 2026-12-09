@@ -56,7 +56,7 @@ three weeks.
 ## The failed queue
 
 Jobs that ran out of retries end up in the failed queue (`{prefix}massivejobs.failed`), together with messages that
-couldn't be read as a job, jobs no app registered, and messages RabbitMQ gave up on. Nothing consumes it. Inject
+couldn't be read as a job, jobs no app registered, and messages the broker gave up on (delivered 20 times). Nothing consumes it. Inject
 `IFailedJobs` to look at it and act on it, e.g. from an admin endpoint:
 
 ```csharp
@@ -86,7 +86,8 @@ A message the app can't read (a tag it doesn't register, a corrupt body) goes ba
 if that's known. A requeued run of a periodic job runs once, as an ordinary job.
 
 A queue has no random access: each call reads the messages from the front, and holds the ones it reads until it returns.
-Meanwhile, other calls don't see them.
+Meanwhile, other calls don't see them. On [Redis](../redis/#how-it-differs-from-rabbitmq) it holds nothing: two calls at
+once see the same messages, so two requeues at the same time publish the jobs twice.
 
 ## Unknown jobs
 
@@ -118,4 +119,5 @@ builder.Services.AddMassiveJobs(o => o.ShutdownTimeout = TimeSpan.FromSeconds(45
 ```
 
 Messages a worker had received but not started go back to the queue at once. RabbitMQ counts each such return as a
-delivery: a message returned 20 times goes to the failed queue, from where you can requeue it.
+delivery: a message returned 20 times goes to the failed queue, from where you can requeue it. Redis doesn't count them, as long as the worker can return them: if Redis is unreachable
+when it stops, they're taken over after 30 seconds, and that counts.

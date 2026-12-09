@@ -1,7 +1,1 @@
-#nullable enable
-MassiveJobs.RedisBroker.RedisOptions
-MassiveJobs.RedisBroker.RedisOptions.ConnectionString.get -> string?
-MassiveJobs.RedisBroker.RedisOptions.ConnectionString.set -> void
-MassiveJobs.RedisBroker.RedisOptions.RedisOptions() -> void
-Microsoft.Extensions.DependencyInjection.RedisMassiveJobsBuilderExtensions
-static Microsoft.Extensions.DependencyInjection.RedisMassiveJobsBuilderExtensions.UseRedis(this MassiveJobs.Core.MassiveJobsBuilder! builder, System.Action<MassiveJobs.RedisBroker.RedisOptions!>? configure = null) -> MassiveJobs.Core.MassiveJobsBuilder!
+﻿#nullable enable

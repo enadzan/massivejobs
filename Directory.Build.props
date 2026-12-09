@@ -49,7 +49,7 @@
 
   <!-- Package metadata (the SDK ignores it for IsPackable=false projects) -->
   <PropertyGroup>
-    <VersionPrefix>1.3.0</VersionPrefix>
+    <VersionPrefix>1.4.0</VersionPrefix>
     <Authors>MassiveJobs.NET</Authors>
     <Copyright>Copyright © MassiveJobs.NET contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -72,6 +72,9 @@
          dotnet/runtime, whose servicing releases keep the major version's x.0.0): each one is checked against 1.0.0 itself. -->
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
+    <!-- MassiveJobs.RedisBroker was first released at 1.4.0, so it has no 1.0.0: its first release has no baseline (the
+         TFM checks still run); after it, its baseline is 1.4.0, and stays that for every 1.x release. -->
+    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'"></PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsMassiveJobsLibrary)' == 'true'">
@@ -87,15 +90,15 @@
     <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
-  <!-- Not packed until its first release, which also gives it its own README (the repository's is about RabbitMQ) and its
-       package validation baseline: its first released version, as it has no 1.0.0 -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'">
-    <IsPackable>false</IsPackable>
+  <!-- The package's README: the repository's, which is about RabbitMQ; MassiveJobs.RedisBroker has its own -->
+  <PropertyGroup>
+    <MassiveJobsReadme>$(MSBuildThisFileDirectory)README.md</MassiveJobsReadme>
+    <MassiveJobsReadme Condition="'$(MSBuildProjectName)' == 'MassiveJobs.RedisBroker'">$(MSBuildProjectDirectory)/README.md</MassiveJobsReadme>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
     <None Include="$(MSBuildThisFileDirectory)icon.png" Pack="true" PackagePath="" Visible="false" />
-    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="" Visible="false" />
+    <None Include="$(MassiveJobsReadme)" Pack="true" PackagePath="README.md" Visible="false" />
   </ItemGroup>
 
 </Project>

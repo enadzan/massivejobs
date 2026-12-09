@@ -100,11 +100,11 @@ const retries = [
   <section class="hero">
     <div class="container hero-grid">
       <div class="hero-copy">
-        <p class="label"><span class="label-num">.NET</span> Background jobs on RabbitMQ</p>
+        <p class="label"><span class="label-num">.NET</span> Background jobs on RabbitMQ or Redis</p>
         <h1><em>Distributed</em> background jobs for .NET.</h1>
         <p class="lead">
           For apps that run thousands of jobs per second and don't want them in their database: MassiveJobs publishes jobs to
-          RabbitMQ, and workers on as many machines as you like take them from there. Scheduled jobs, retries and periodic
+          RabbitMQ (or Redis), and workers on as many machines as you like take them from there. Scheduled jobs, retries and periodic
           runs wait in the broker. If you need jobs inside your database transactions, see <a href="https://xactjobs.com/">XactJobs</a>.
         </p>
         <div class="actions">
@@ -117,7 +117,7 @@ const retries = [
         <p class="install"><span class="prompt" aria-hidden="true">&gt;</span><code>dotnet add package MassiveJobs.RabbitMqBroker</code></p>
         <ul class="specs" aria-label="Requirements">
           <li><span>runtime</span>.NET 10, 11 · Framework 4.6.2+</li>
-          <li><span>broker</span>RabbitMQ 4.4+</li>
+          <li><span>broker</span>RabbitMQ 4.4+ · Redis 8.8+</li>
           <li><span>license</span>MIT</li>
         </ul>
       </div>
@@ -284,7 +284,7 @@ const retries = [
         </p>
       </div>
       <ul class="status-list">
-        <li><strong>On NuGet.</strong> <code>MassiveJobs.Core</code> and <code>MassiveJobs.RabbitMqBroker</code> 1.3.0. These docs describe 1.3; 0.45.1 and older have a different API.</li>
+        <li><strong>On NuGet.</strong> <code>MassiveJobs.Core</code>, <code>MassiveJobs.RabbitMqBroker</code> and, new in 1.4, <code>MassiveJobs.RedisBroker</code> 1.4.0. These docs describe 1.4; 0.45.1 and older have a different API.</li>
         <li><strong>A breaking release.</strong> RabbitMQ 4.4+, new queues, jobs registered in code. <a href={docs('upgrading')}>Upgrading from 0.45</a></li>
         <li><strong>Semantic versioning.</strong> Within 1.x the message format is a contract, so apps of different 1.x versions share queues during a rolling deployment.</li>
         <li><strong>Open source</strong>, under the <a href={`${GITHUB_URL}/blob/master/LICENSE`}>MIT license</a>. Issues and feedback welcome on <a href={GITHUB_URL}>GitHub</a>.</li>

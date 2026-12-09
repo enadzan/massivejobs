@@ -96,5 +96,6 @@ disk: `docker rm -fv rabbit` removes the container with its data.
 
 ## Other brokers
 
-MassiveJobs.Core also has an in-memory broker (`UseInMemoryBroker()`), for [tests](../testing/) and for single-process apps:
-jobs run in the process that published them, and are lost when it stops.
+[Redis](../redis/) 8.8 or later, with the `MassiveJobs.RedisBroker` package. MassiveJobs.Core also has an in-memory broker
+(`UseInMemoryBroker()`), for [tests](../testing/) and for single-process apps: jobs run in the process that published
+them, and are lost when it stops.

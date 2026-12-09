@@ -17,13 +17,16 @@ namespace MassiveJobs.AotSmoke
         public static async Task<int> Main(string[] args)
         {
             var rabbitMq = Array.IndexOf(args, "--rabbitmq") >= 0;
+            var redis = Array.IndexOf(args, "--redis") >= 0;
 
             var services = new ServiceCollection();
             services.AddLogging();
 
             var builder = services.AddMassiveJobs(o =>
                 {
-                    o.NamePrefix = "aot-smoke.";
+                    // On Redis each run has its own prefix: the keys stay, and messages a failed run left would count
+                    // as this run's jobs. RabbitMQ keeps one, or each run would leave its queues behind.
+                    o.NamePrefix = redis ? "aot-smoke." + Guid.NewGuid().ToString("N") + "." : "aot-smoke.";
                     o.JsonTypeInfoResolver = SmokeJsonContext.Default;
                 })
                 .WithJobsFromAssembly(typeof(Program).Assembly)
@@ -31,6 +34,7 @@ namespace MassiveJobs.AotSmoke
                 .WithJob<PlainVoidJob>();
 
             if (rabbitMq) builder.UseRabbitMq(o => o.VirtualHost = "massivejobs.tests");
+            else if (redis) builder.UseRedis();
             else builder.UseInMemoryBroker();
 
             await using var provider = services.BuildServiceProvider();
