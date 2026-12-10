@@ -5,8 +5,9 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # The 10.0.x packages depend on each other at the same version: one alone fails restore (a package downgrade)
       microsoft-extensions:
-        patterns: ["Microsoft.Extensions.*", "System.Text.Json"]
+        patterns: ["Microsoft.Extensions.*", "System.Text.Json", "Microsoft.Bcl.*", "System.Threading.Channels", "System.Diagnostics.DiagnosticSource"]
       test-stack:
         patterns: ["MSTest.*", "Microsoft.NET.Test.Sdk", "coverlet.*"]
     ignore:
@@ -17,6 +18,10 @@ updates:
       - dependency-name: "System.Text.Json"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Bcl.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Threading.Channels"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Diagnostics.DiagnosticSource"
         update-types: ["version-update:semver-major"]
       # The source generator builds against the oldest Roslyn it supports (Directory.Packages.props).
       - dependency-name: "Microsoft.CodeAnalysis.*"
