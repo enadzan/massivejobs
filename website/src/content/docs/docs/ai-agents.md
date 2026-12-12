@@ -1,9 +1,24 @@
 ---
 title: Using MassiveJobs with AI agents
-description: The llms.txt and llms-full.txt files of these docs, for coding assistants and agents that write code with MassiveJobs.
+description: The MassiveJobs agent skill and the llms.txt and llms-full.txt files of these docs, for coding assistants and agents that write code with MassiveJobs.
 ---
 
-Coding assistants know MassiveJobs from its older releases, whose API is different. Point them at the current docs:
+Coding assistants know MassiveJobs from its older releases, whose API is different. Give them the current API.
+
+## The agent skill
+
+MassiveJobs has an [agent skill](https://github.com/enadzan/massivejobs/tree/master/skills/massivejobs): instructions an
+assistant loads when it works with MassiveJobs. It covers the jobs, registering and publishing them, periodic jobs, retries,
+continuations and tests. Install it into your project with the [skills](https://skills.sh) tool, which supports Claude
+Code, Codex, Cursor and many others:
+
+```bash
+npx skills add enadzan/massivejobs
+```
+
+## The docs as markdown
+
+For assistants that don't take skills, or for anything the skill doesn't cover:
 
 - [`/llms.txt`](/llms.txt): an index of these pages, with a line on each.
 - [`/llms-full.txt`](/llms-full.txt): every page as plain markdown, in one file. Give it to an agent as context, or put
