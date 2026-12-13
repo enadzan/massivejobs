@@ -86,7 +86,8 @@ builder.Services.AddMassiveJobs()
 
 - A message carries the job's **tag**. The tag is the one given to `WithJob`, else the class's `[JobTag("...")]`, else
   its full class name. Without an explicit tag, renaming or moving the class breaks the messages already queued.
-  Suggest `[JobTag]` for jobs that already have messages in production.
+  To make an existing job safe to rename, tag it with its **current** full name (`[JobTag("Shop.Jobs.ResizeImage")]`).
+  Any other tag is a new tag: the messages already queued no longer match it.
 - **Register the same jobs in every app whose workers share the queues**, continuations included. A worker that gets a
   tag it doesn't know delays the message. After 30 min (`UnknownJobTimeout`) the message goes to the failed queue.
   Deploy the apps that run a new job before, or together with, the apps that publish it.
@@ -110,9 +111,11 @@ await publisher.PublishAsync<ExportReport, int>(reportId, jobTimeoutMs: 10 * 60_
 - To publish many jobs in one go, use `await JobBatch.DoAsync(async () => { ... })`. The static calls inside it only
   collect jobs, and the batch sends them all when it ends.
 - Every method has a blocking `Publish` twin. Use it only where `await` is impossible.
-- **The timeout picks the queue.** With `jobTimeoutMs` of 10 s or more (`LongRunningThreshold`), the job goes to the
-  long-running queues, and it is abandoned and retried when it runs past the timeout. A job without a timeout gets a
-  token that is cancelled after 5 s, but that is only a signal: it isn't abandoned.
+- **A job that can take more than 5 s needs a timeout.** Without one, its token is cancelled after 5 s. If the job
+  observes the cancellation (it passes the token on, as it should), that attempt fails and is retried. Publish with
+  `jobTimeoutMs`, or set `TimeoutMs` on `[PeriodicJob]`. A job that runs past its timeout is abandoned a second later
+  and retried. With a timeout of 10 s or more (`LongRunningThreshold`), the job also goes to the long-running queues,
+  so it doesn't hold up short jobs.
 - **A published job can't be cancelled.** To drop a scheduled job, make it check when it runs whether it's still wanted.
 - **Publishing isn't part of your database transaction.** Publish last (a failed publish throws before the commit), and
   make the job check that its data exists. Or commit first and publish afterwards. If the job must exist exactly when
@@ -126,10 +129,11 @@ job, only one runs each run.
 
 ```csharp
 [PeriodicJob("cleanup.sessions", 300)]                                         // every 5 minutes, aligned to the epoch
-[PeriodicJob("report.daily", "0 0 6 * * ?", TimeZone = "Europe/Sarajevo")]     // cron with seconds first: 6 fields
-public class Housekeeping(AppDbContext db) : JobAsync<Housekeeping>
+[PeriodicJob("report.daily", "0 0 6 * * ?", TimeZone = "Europe/Sarajevo",
+    TimeoutMs = 10 * 60_000)]                                                   // cron with seconds first: 6 fields
+public class Housekeeping(IHousekeeper housekeeper) : JobAsync<Housekeeping>
 {
-    public override Task PerformAsync(CancellationToken cancellationToken) => ...;
+    public override Task PerformAsync(CancellationToken cancellationToken) => housekeeper.RunAsync(cancellationToken);
 }
 ```
 
@@ -153,19 +157,25 @@ public class Housekeeping(AppDbContext db) : JobAsync<Housekeeping>
   repeats. `[JobRetry(0)]` sends a failure to the failed queue at once.
 - **When a job can never succeed** (the record is gone), return instead of throwing, or it's retried for weeks.
 - `IFailedJobs` (inject it) manages the failed queue: `CountAsync()`, `PeekAsync(max)`, `RequeueAsync(filter)` and
-  `PurgeAsync(filter)`, where filter is a `Func<FailedJob, bool>`. A requeued job starts over with a fresh retry count.
-  Nothing else reads the failed queue.
+  `PurgeAsync(filter)`, where filter is a `Func<FailedJob, bool>`. A requeued job starts over with a fresh retry count
+  and without its continuations: they ran, or were skipped, when it failed. Nothing else reads the failed queue.
+- On Redis, `IFailedJobs` holds nothing while it reads, so two requeues at the same time publish the same jobs twice.
+  Don't run them concurrently.
 
 ## Continuations
 
 ```csharp
 var import = JobInfo.For<ImportFile, int>(fileId);
-import.ContinueWith(JobInfo.For<RebuildReports>())                  // on success (default)
-      .ContinueWith(JobInfo.For<SendReport>(), delay: TimeSpan.FromHours(1));
+var rebuild = import.ContinueWith(JobInfo.For<RebuildReports>());                 // after the import succeeded (default)
+rebuild.ContinueWith(JobInfo.For<SendReport>(), delay: TimeSpan.FromHours(1));   // an hour after the rebuild succeeded
 import.ContinueWith(JobInfo.For<AlertOps, int>(fileId), JobContinuation.OnFailure);
 import.ContinueWith(JobInfo.For<CleanUpUpload, int>(fileId), JobContinuation.OnFinish);
 await publisher.PublishAsync(import);
 ```
+
+- **`ContinueWith` returns the continuation, not the job it was called on.** So
+  `a.ContinueWith(b).ContinueWith(c)` is a chain, where `c` continues `b`. To give one job several continuations, call
+  `ContinueWith` on that job each time.
 
 - A job has finished when it succeeded or went to the failed queue. A failed attempt that will be retried doesn't
   count.

@@ -164,8 +164,9 @@ The `CancellationToken` a job gets is cancelled when:
 - **its timeout is over.** A job published with a timeout (`jobTimeoutMs`, a positive number of milliseconds) that hasn't
   finished by then is abandoned a second later and counts as failed (it's retried). Its task keeps running until it
   notices the cancellation, and its services (its DI scope) stay usable until it ends.
-- **the default 5 seconds are over**, for a job published without a timeout. That's only a signal: such a job isn't
-  abandoned, and isn't failed for running longer.
+- **the default 5 seconds are over**, for a job published without a timeout. Such a job isn't abandoned, but if it
+  stops on the cancellation (it throws `OperationCanceledException`), the attempt counts as failed and is retried. Give
+  a job that can take longer than 5 seconds a timeout.
 - **the app is stopping** and the job didn't finish in time: see [stopping](../failures-and-retries/#stopping).
 
 ```csharp
