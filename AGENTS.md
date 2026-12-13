@@ -63,6 +63,7 @@ and the net11.0 package groups list only `Microsoft.Extensions.Diagnostics.Healt
 | `MassiveJobs.Core.Tests/` | MSTest 4 unit tests (cron, in-memory end-to-end, worker failure isolation). `WireFormat/` holds golden messages of the 1.0 wire format |
 | `MassiveJobs.RabbitMqBroker.Tests/` | MSTest 4 **integration** tests, need a live RabbitMQ with vhost `massivejobs.tests`. TFMs run one after another (`TestTfmsInParallel=false`) because they share queues. `RabbitMqSchedulingTest` runs several "apps" (service providers) against one broker, each test with its own queue prefix |
 | `MassiveJobs.Benchmarks/` | `drain`: publishes a backlog of no-op jobs, then measures how fast the workers empty it (in-memory, RabbitMQ or Redis). For comparing commits on one machine |
+| `skills/massivejobs/` | The agent skill for apps that use MassiveJobs (`SKILL.md`, the [skills](https://skills.sh) format: `npx skills add enadzan/massivejobs`). It follows the code like the docs pages: a change to the API, an option or a default updates it too, and its code samples must compile |
 | `website/` | The landing page and the docs (Astro 7 + Starlight, like XactJobs' site; its own look), plus `/llms.txt` and `/llms-full.txt`. See its README |
 | `MassiveJobs.slnx` | The solution (XML `.slnx` format; needs SDK 9.0.200+, VS 2022 17.13+ or current Rider) |
 | `Directory.Build.props` | Shared build settings and **all package metadata** (version, authors, license, icon, SourceLink, symbols). `IsMassiveJobsLibrary` marks the published libraries. The libraries and the generator treat warnings as errors in every build; the libraries also get the threading analyzers and PublicApiAnalyzers |
@@ -119,7 +120,7 @@ cd website && npm ci && npm run build    # the static site in website/dist; npm 
 ```
 
 The docs pages (`website/src/content/docs/docs/`) follow the code: a change to the API, an option or a default updates
-them too, and their code samples must compile against the current API (put them in a scratch project that references
+them too (and the agent skill, `skills/massivejobs/SKILL.md`), and their code samples must compile against the current API (put them in a scratch project that references
 Core, RabbitMqBroker and the generator, and build it).
 
 Queues are declared once with their arguments; RabbitMQ refuses a redeclaration with other arguments
